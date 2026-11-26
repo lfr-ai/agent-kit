@@ -11,10 +11,10 @@ target-version = "py313"
 
 [lint]
 select = [
-  "UP",   # pyupgrade: syntax that the target version makes obsolete
+  "DTZ",  # naive datetimes; pairs with UP017 datetime.UTC
   "FA",   # future annotations: only fires while the target is below 3.10
   "PTH",  # os.path to pathlib, when pathlib is the project policy
-  "DTZ",  # naive datetimes; pairs with UP017 datetime.UTC
+  "UP",   # pyupgrade: syntax that the target version makes obsolete
 ]
 # Batches that stay manual: rewrites that change runtime behavior for code that
 # introspects annotations or enum string output.
@@ -23,9 +23,3 @@ unfixable = [
   "UP046", # Generic[T] class to PEP 695 makes module-level TypeVars class-scoped
   "UP047", # TypeVar function to PEP 695 makes module-level TypeVars function-scoped
 ]
-
-[lint.pyupgrade]
-# Keep typing.Optional/Union and List spellings in files that import
-# "from __future__ import annotations" while targeting Python below 3.10,
-# because Pydantic or FastAPI evaluate those annotations at runtime.
-keep-runtime-typing = false

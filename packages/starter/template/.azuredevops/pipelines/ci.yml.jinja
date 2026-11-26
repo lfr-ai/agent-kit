@@ -22,4 +22,4 @@ extends:
   parameters:
     pythonVersion: "3.13"
     uvVersion: "0.13.3"
-    task: ci
+    task: {{ 'ci:python' if web == 'react' else 'ci' }}

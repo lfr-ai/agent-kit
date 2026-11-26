@@ -3,8 +3,8 @@
 A diagram earns its place when it shows structure or sequence that prose
 would need several paragraphs for: who calls whom, in what order, which
 states are legal, how data relates. Mermaid keeps diagrams as text next to the
-code, so they are reviewed in diffs and rendered by GitHub, GitLab, Azure
-DevOps, MkDocs and Sphinx plugins. Review date: 2026-10-23.
+code, so they are reviewed in diffs and rendered by GitHub, Azure DevOps,
+MkDocs and Sphinx plugins. Review date: 2026-10-23.
 
 ## When a diagram helps
 

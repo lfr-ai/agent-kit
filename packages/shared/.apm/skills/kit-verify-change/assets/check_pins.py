@@ -85,10 +85,13 @@ _COMMAND_RULES = (
         "install without a frozen lockfile",
     ),
     (
-        # A plain interpreter outside a project cannot synchronize its dependencies.
+        # A plain interpreter outside a project cannot synchronize its dependencies;
+        # only isolation and interpreter-selection flags may precede it.
         re.compile(
             r"\buv\s+(sync|run)\b(?!.*(--locked|--frozen|--no-sync))"
-            r"(?!\s+--no-project\s+python[0-9.]*(?:\.exe)?\s+[\w./\\-]+\.py\s*$)"
+            r"(?!\s+--no-project(?:\s+--no-python-downloads|\s+--offline"
+            r"|\s+--python\s+(?:\"[^\"]*\"|'[^']*'|\S+))*"
+            r"\s+python[0-9.]*(?:\.exe)?\s+[\w./\\-]+\.py\s*$)"
         ),
         "uv command without --locked or --frozen may re-resolve dependencies",
     ),

@@ -59,7 +59,7 @@ class Command:
 
     command: str
     exit_code: int
-    summary: str
+    summary: str | None
 
 
 @dataclass(frozen=True, kw_only=True, slots=True)
@@ -68,7 +68,7 @@ class Criterion:
 
     criterion: str
     status: str
-    evidence: str
+    evidence: str | None
 
 
 @dataclass(frozen=True, kw_only=True, slots=True)
@@ -77,7 +77,7 @@ class Evidence:
 
     task: str
     worker: str
-    summary: str
+    summary: str | None
     acceptance: tuple[Criterion, ...]
     commands: tuple[Command, ...]
     limitations: tuple[str, ...]
@@ -286,20 +286,32 @@ class EvidenceInputTypeError(TypeError):
         super().__init__(issue.value.format(label=label, index=index))
 
 
-def _text(value: object, label: str, *, required: bool = True) -> str:
-    """Validate a text field.
+def _optional_text(value: object, label: str) -> str | None:
+    """Validate an optional text field; return None when it is absent.
 
     Raises:
         EvidenceInputTypeError: The value is not a string.
-        EvidenceInputError: A required value is blank.
     """
-    if value is None and not required:
-        return ""
+    if value is None:
+        return None
     if not isinstance(value, str):
         raise EvidenceInputTypeError(EvidenceInputIssue.TEXT_REQUIRED, label=label)
-    if required and not value.strip():
-        raise EvidenceInputError(EvidenceInputIssue.TEXT_REQUIRED, label=label)
     return value.strip()
+
+
+def _text(value: object, label: str) -> str:
+    """Validate a required text field.
+
+    Raises:
+        EvidenceInputTypeError: The value is absent or not a string.
+        EvidenceInputError: The value is blank.
+    """
+    text = _optional_text(value, label)
+    if text is None:
+        raise EvidenceInputTypeError(EvidenceInputIssue.TEXT_REQUIRED, label=label)
+    if not text:
+        raise EvidenceInputError(EvidenceInputIssue.TEXT_REQUIRED, label=label)
+    return text
 
 
 def _required_text(item: dict[str, object], key: str, label: str) -> str:
@@ -362,7 +374,7 @@ def _command(raw: object, index: int) -> Command:
     return Command(
         command=_required_text(item, "command", f"commands[{index}].command"),
         exit_code=code,
-        summary=_text(item.get("summary"), "summary", required=False),
+        summary=_optional_text(item.get("summary"), "summary"),
     )
 
 
@@ -382,7 +394,7 @@ def _criterion(raw: object, index: int) -> Criterion:
     return Criterion(
         criterion=_required_text(item, "criterion", f"acceptance[{index}].criterion"),
         status=str(status),
-        evidence=_text(item.get("evidence"), "evidence", required=False),
+        evidence=_optional_text(item.get("evidence"), "evidence"),
     )
 
 
@@ -410,8 +422,8 @@ def parse_evidence(text: str) -> Evidence:
     }
     return Evidence(
         task=_required_text(data, "task", "task"),
-        worker=_text(data.get("worker"), "worker", required=False) or "unspecified",
-        summary=_text(data.get("summary"), "summary", required=False),
+        worker=_optional_text(data.get("worker"), "worker") or "unspecified",
+        summary=_optional_text(data.get("summary"), "summary"),
         acceptance=tuple(acceptance),
         commands=tuple(commands),
         limitations=lists["limitations"],
@@ -482,8 +494,10 @@ def gate_findings(
     return findings
 
 
-def _cell(value: str) -> str:
-    """Make text safe for a one-line Markdown table cell."""
+def _cell(value: str | None) -> str:
+    """Make text safe for a one-line Markdown table cell; ``-`` marks absent text."""
+    if value is None:
+        return "-"
     return " ".join(value.split()).replace("|", "\\|") or "-"
 
 

@@ -14,6 +14,7 @@ permissions:
 
 concurrency:
   group: build-${{ github.ref }}
+  # Default false; a newer push supersedes artifacts from the older ref state.
   cancel-in-progress: true
 
 jobs:
@@ -23,16 +24,18 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # Default true leaves the token in .git/config for later build steps.
           persist-credentials: false
-      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
           version: "0.13.3"
           python-version: "3.13"
+          # Default "auto" caches push and pull_request runs; artifact builds stay cache-free.
           enable-cache: false
       - name: Check pyproject metadata
         run: uv run --no-project python tools/check_pyproject.py pyproject.toml
       - name: Build sdist and wheel
-        run: uv build --out-dir dist/
+        run: uv build
       - name: Inspect artifact contents
         run: |
           uv run --no-project python -m zipfile -l dist/*.whl
@@ -53,10 +56,12 @@ jobs:
         with:
           name: distributions
           path: dist/
+          # Default warn would pass a job that produced no artifact.
           if-no-files-found: error
 
   frozen:
     strategy:
+      # Default true cancels other platforms; report every platform's result.
       fail-fast: false
       matrix:
         # Build on the oldest supported OS image for each platform.
@@ -66,11 +71,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # Default true leaves the token in .git/config for later build steps.
           persist-credentials: false
-      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
           version: "0.13.3"
           python-version: "3.13"
+          # Default "auto" caches push and pull_request runs; artifact builds stay cache-free.
           enable-cache: false
       - name: Install locked dependencies
         run: uv sync --locked --group freeze
@@ -92,4 +99,5 @@ jobs:
         with:
           name: frozen-${{ runner.os }}
           path: dist/order-tools-*.zip
+          # Default warn would pass a job that produced no artifact.
           if-no-files-found: error

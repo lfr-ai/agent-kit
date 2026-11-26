@@ -192,7 +192,7 @@ def test_renovate_template_delays_releases_but_not_security_fixes() -> None:
         (_SETUP / "assets/renovate.json.template").read_text(encoding="utf-8")
     )
     assert config["minimumReleaseAge"] == "7 days"
-    assert config["vulnerabilityAlerts"]["minimumReleaseAge"] is None
+    assert config["vulnerabilityAlerts"].get("minimumReleaseAge") is None
     assert "helpers:pinGitHubActionDigests" in config["extends"]
     major = [
         rule

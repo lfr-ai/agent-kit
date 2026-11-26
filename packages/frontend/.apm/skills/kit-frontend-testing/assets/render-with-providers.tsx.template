@@ -1,27 +1,53 @@
 // src/test/render-with-providers.tsx
 // One helper that renders a component with the same providers the app uses:
-// a fresh QueryClient per test and a memory router at a chosen URL.
+// a fresh QueryClient per test and a TanStack router on memory history at a
+// chosen URL. The router resolves the route asynchronously, so use findBy*
+// queries for the initial content.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider,
+} from "@tanstack/react-router";
 import { render, type RenderResult } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import type { ReactElement } from "react";
-import { createMemoryRouter, RouterProvider } from "react-router";
 
 export type RenderOptions = Readonly<{
   /** Initial URL, including search params. */
   route?: string;
-  /** Route pattern the element is mounted at, for components reading params. */
+  /** Mount path such as "/orders/$orderId", for components that read params. */
   path?: string;
   queryClient?: QueryClient;
   /** Pass vi.advanceTimersByTime when the test uses fake timers. */
   advanceTimers?: (delay: number) => void;
 }>;
 
+function createTestRouter(ui: ReactElement, path: string, route: string) {
+  const rootRoute = createRootRoute({
+    // Shown when the component navigates to a path it is not mounted at.
+    notFoundComponent: () => <p>Navigated away</p>,
+  });
+  const pageRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path,
+    component: () => ui,
+  });
+  return createRouter({
+    routeTree: rootRoute.addChildren([pageRoute]),
+    history: createMemoryHistory({ initialEntries: [route] }),
+  });
+}
+
+export type TestRouter = ReturnType<typeof createTestRouter>;
+
 export type RenderWithProvidersResult = RenderResult &
   Readonly<{
     user: UserEvent;
     queryClient: QueryClient;
-    router: ReturnType<typeof createMemoryRouter>;
+    router: TestRouter;
   }>;
 
 export function createTestQueryClient(): QueryClient {
@@ -33,16 +59,16 @@ export function createTestQueryClient(): QueryClient {
   });
 }
 
-export function renderWithProviders(ui: ReactElement, options: RenderOptions = {}): RenderWithProvidersResult {
+export function renderWithProviders(
+  ui: ReactElement,
+  options: RenderOptions = {},
+): RenderWithProvidersResult {
   const queryClient = options.queryClient ?? createTestQueryClient();
-  const router = createMemoryRouter(
-    [
-      { path: options.path ?? "*", element: ui },
-      { path: "*", element: <p>Navigated away</p> },
-    ],
-    { initialEntries: [options.route ?? "/"] },
+  // "$" is a splat: without a path, the element renders at any URL.
+  const router = createTestRouter(ui, options.path ?? "$", options.route ?? "/");
+  const user = userEvent.setup(
+    options.advanceTimers ? { advanceTimers: options.advanceTimers } : {},
   );
-  const user = userEvent.setup(options.advanceTimers ? { advanceTimers: options.advanceTimers } : {});
   const result = render(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />

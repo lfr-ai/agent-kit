@@ -48,25 +48,19 @@ def check_root_symlinks(snapshot: CatalogSnapshot, findings: list[Finding]) -> N
 def check_source_unicode(snapshot: CatalogSnapshot, findings: list[Finding]) -> None:
     """Reject hidden Unicode in catalog, policy, manifest, and bundle content."""
     if snapshot.catalog_document is not None:
-        check_hidden_unicode(
-            snapshot.catalog_document.text or "", "catalog.json", findings
-        )
+        check_hidden_unicode(snapshot.catalog_document.text, "catalog.json", findings)
     check_hidden_unicode(snapshot.catalog, "catalog.json", findings)
     if snapshot.policy_document is not None:
-        check_hidden_unicode(
-            snapshot.policy_document.text or "", "apm-policy.yml", findings
-        )
+        check_hidden_unicode(snapshot.policy_document.text, "apm-policy.yml", findings)
     check_hidden_unicode(snapshot.policy, "apm-policy.yml", findings)
     for bundle in snapshot.bundles:
         manifest_path = f"{bundle.path}/apm.yml"
-        check_hidden_unicode(
-            bundle.manifest_document.text or "", manifest_path, findings
-        )
+        check_hidden_unicode(bundle.manifest_document.text, manifest_path, findings)
         check_hidden_unicode(bundle.manifest, manifest_path, findings)
         for document in bundle.files:
             path = f"{bundle.path}/.apm/{document.relative_path}"
             check_hidden_unicode(document.relative_path, path, findings)
-            check_hidden_unicode(document.text or "", path, findings)
+            check_hidden_unicode(document.text, path, findings)
             check_hidden_unicode(document.frontmatter, path, findings)
             check_hidden_unicode(document.yaml_value, path, findings)
 
@@ -139,7 +133,7 @@ def check_root_documentation(
                 "root documentation is unreadable or not UTF-8 text",
                 document.relative_path,
             )
-        check_hidden_unicode(document.text or "", document.relative_path, findings)
+        check_hidden_unicode(document.text, document.relative_path, findings)
         check_links(document, root_available, findings, base_is_bundle=False)
 
 
@@ -214,10 +208,13 @@ def check_native_assets(
 def check_bundle_source(
     definition: Bundle,
     source: BundleSource,
-    source_paths: dict[str, BundleSource],
     findings: list[Finding],
 ) -> None:
-    """Require a captured bundle to match its declaration and safe ``.apm`` root."""
+    """Require a captured bundle to match its declaration and safe ``.apm`` root.
+
+    A symlink anywhere on the bundle or ``.apm`` path is reported once, as
+    ``bundle.root``.
+    """
     if source.path != definition.path or source.kind != definition.kind:
         add_finding(
             findings,
@@ -231,11 +228,4 @@ def check_bundle_source(
             "bundle.root",
             "bundle .apm source root is missing or contains a symlink",
             f"{definition.path}/.apm",
-        )
-    if definition.path in source_paths and source.root_is_symlink:
-        add_finding(
-            findings,
-            "source.symlink",
-            "bundle source path contains a symlink",
-            definition.path,
         )

@@ -18,6 +18,7 @@ authentication and state.
 | Part | Reason |
 | --- | --- |
 | Flexible server | PostgreSQL 18, Entra-only authentication, `storageSizeGB` (default 32 GiB) storage with autogrow. Only non-default settings are declared. |
+| Transport security | `require_secure_transport` `on` and `ssl_min_protocol_version` `TLSv1.2` in every stage, pinned so a redeployment reverts drift. |
 | Entra administrator | The supplied user, group or service principal; it creates the app's database role. |
 | Application database | One database named by `databaseName`, with the server's default charset and collation. |
 | Extension allowlist | Only when `extensions` is supplied, for example `vector` (pgvector) or `age` (Apache AGE graph). |
@@ -106,10 +107,47 @@ Outputs: server ID, `fqdn` and database name.
    `https://ossrdbms-aad.database.windows.net/.default` with its managed identity
    (for example `DefaultAzureCredential`, or `ManagedIdentityCredential` with a
    user-assigned identity's *client* ID). It connects to `fqdn` with
-   `sslmode=require` and uses the role name as the user and the token as the
-   password. Tokens expire, so request one for each new connection, for example
-   in the pool's connect hook; the credential caches and refreshes it. This
-   package adds no client dependency.
+   `sslmode=require` over TLS 1.2 or later, which the server enforces, and uses
+   the role name as the user and the token as the password. Tokens expire, so
+   request one for each new connection, for example in the pool's connect hook;
+   the credential caches and refreshes it. This package adds no client
+   dependency.
+
+### Schema migrations and future objects
+
+Use a separate migrator role for schema ownership and DDL, not the runtime
+identity or the server administrator. The operator creates its Entra mapping
+and grants the schema rights it needs. Run migrations once per release from an
+approved runner that can reach the private database, before promoting code that
+requires the new schema. Serialize executions and set finite job, lock and
+statement timeouts; never migrate in every web-replica startup. Keep
+expand/contract changes compatible with the previous app revision.
+An explicitly adopted Container Apps Job is an alternative execution location,
+not a prerequisite or an automatically provisioned service.
+
+`GRANT ... ON ALL TABLES` above affects existing tables only. As the actual
+migration owner (or an authorized member), arrange privileges on future tables:
+
+```sql
+alter default privileges for role "app-migrator" in schema public
+  grant select, insert, update, delete on tables to "app-identity-name";
+```
+
+Scope grants to the application's schema. If the app uses sequences directly,
+also grant their required privileges for existing and future sequences:
+
+```sql
+grant usage on all sequences in schema public to "app-identity-name";
+alter default privileges for role "app-migrator" in schema public
+  grant usage on sequences to "app-identity-name";
+```
+
+Replace `app-migrator` with the role that actually creates the objects: default
+privileges are not inherited from its memberships. After a migration, verify a
+new connection as the runtime identity can use the new tables and cannot run
+DDL. These SQL grants and data changes are not undone by reverting IaC.
+See PostgreSQL's [default privileges](https://www.postgresql.org/docs/18/sql-alterdefaultprivileges.html)
+and Azure's [Container Apps Jobs](https://learn.microsoft.com/azure/container-apps/jobs).
 
 ## Verify and adopt
 
@@ -120,7 +158,7 @@ uv run --locked pytest tests\integration\delivery\infra\test_postgresql.py -q
 ```
 
 The tests use the same Bicep 0.39.26 / Terraform 1.11.3 baseline and
-**Azure/azapi 2.13.0** pin as Container Apps. Full Terraform validation reuses
+**Azure/azapi 2.13.0** baseline as Container Apps. Full Terraform validation reuses
 the `CONTAINER_APPS_AZAPI_MIRROR` provider mirror. Missing tools or providers
 are skips, not live validation.
 

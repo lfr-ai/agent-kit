@@ -14,7 +14,6 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
     import subprocess
 
-pytestmark = pytest.mark.integration
 SOURCE: Final[Path] = (
     Path(__file__).resolve().parents[4] / "packages/delivery/infra/container-registry"
 )
@@ -144,9 +143,11 @@ NATIVE_TERRAFORM_CASES: Final[tuple[tuple[dict[str, object], str | None], ...]] 
     ({"name": "a" * (NAME_LENGTH[0] - 1)}, "name"),
     ({"name": "a" * (NAME_LENGTH[1] + 1)}, "name"),
     ({"pull_principal_id": "not-a-guid"}, "pull_principal_id"),
+    ({"pull_principal_id": "z" * 36}, "pull_principal_id"),
     ({"push_principal_id": PUSHER}, None),
     ({"push_principal_id": None}, None),
     ({"push_principal_id": "not-a-guid"}, "push_principal_id"),
+    ({"push_principal_id": "z" * 36}, "push_principal_id"),
     ({"sku": "Classic"}, "sku"),
     ({"stage": "production"}, "stage"),
     ({"location": " "}, "location"),

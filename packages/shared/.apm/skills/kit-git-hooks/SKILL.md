@@ -27,22 +27,26 @@ convenience layer. The required checks live in CI and branch protection.
    staged files run at `pre-commit`; message rules at `commit-msg`;
    whole-project type checks, unit tests and the dependency lock check at
    `pre-push`; slow, networked or full-history scans at `manual` and in CI.
-   Start from the [pre-commit template](assets/pre-commit-config.yaml.template).
+   Start from the `kit-verify-change` skill's pre-commit template, which is the
+   single maintained hook configuration.
 4. Keep hooks check-only for code. A hook that rewrites files may fix only
-   whitespace and line endings; code formatters run as an explicit local action
-   so a commit never silently changes reviewed code.
+   whitespace and line endings. pre-commit fails a hook that modifies files and
+   leaves the fix unstaged, so code formatters run as an explicit local action
+   whose diff is reviewed before it is staged.
 5. Validate the commit message with Conventional Commits and commitizen
    ([commit messages and secrets](references/commit-msg-and-secrets.md),
    [contributor guidance](assets/commit-msg-guidance.md.template)). Under squash
    merges, CI validates the pull-request title instead of every commit.
-6. Add secret scanning with one primary scanner and one baseline. This
-   repository family uses detect-secrets with an audited baseline; gitleaks
+6. Add secret scanning with one primary scanner and one baseline:
+   detect-secrets with an audited baseline suits working-tree scans; gitleaks
    suits history scans. The same scanner runs in CI over all files
    ([scanner choice](references/commit-msg-and-secrets.md#choosing-the-scanner)).
 7. Pin every hook revision to a full commit SHA with a version comment, update
    it only with `pre-commit autoupdate --freeze` in a reviewed change, and run
-   project-local tools through the lockfile (`uv run --locked`, `bun run --bun`)
-   so hooks, CI and the editor share one version.
+   project-local tools from the locked environment the bootstrap step built
+   (`uv run --locked --no-sync` after `uv sync --locked`; `bun run <script>`
+   after `bun install --frozen-lockfile`) so hooks, CI and the editor share one
+   version and a commit never installs packages.
 8. Install hooks in the bootstrap step, not on the first commit. Declare
    `default_install_hook_types` so one command installs `pre-commit`,
    `commit-msg` and `pre-push`. A set `core.hooksPath` blocks the pre-commit
@@ -84,8 +88,8 @@ convenience layer. The required checks live in CI and branch protection.
 ## Failure modes
 
 - Hooks are slow, so contributors skip them and then skip them always.
-- Hooks rewrite code during the commit, so the committed tree differs from the
-  reviewed one.
+- Hooks rewrite code, the commit fails, and the unreviewed fix is staged
+  wholesale on the retry.
 - A hook runs a different tool version from CI, so local and CI results diverge.
 - A secret baseline is regenerated to make a hook pass, which accepts the leak.
 - Hook revisions float on tags, so a moved tag changes behavior

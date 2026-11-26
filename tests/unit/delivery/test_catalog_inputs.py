@@ -29,8 +29,6 @@ from delivery_tools.documents import DocumentError, mapping, parse_yaml, read_js
 if TYPE_CHECKING:
     from pathlib import Path
 
-pytestmark = pytest.mark.unit
-
 _WORKFLOW = "delivery-python-ci.yml"
 _ACTION = "actions/python-check/action.yml"
 

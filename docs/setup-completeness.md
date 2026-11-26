@@ -235,10 +235,14 @@ notification delivery are separate dependencies.
 
 There is deliberately no universal settings file for both Python and Azure.
 Keep each value with its owner; deployment passes the required outputs into
-the app. Choose `iac=none` to omit IaC capability selection. The starter does
-not generate infrastructure resources even when Bicep or Terraform guidance
-is selected. Infrastructure can live in another repository or remain
-operator-managed.
+the app. Choose `iac=none` to omit generated infrastructure. By default, the
+starter also emits no deployment workflow in that mode. API projects can
+optionally select `deployment_target=existing-container-app` to build and
+deploy a digest-pinned image to a platform-provisioned Container App and ACR.
+That path updates only the existing app's image; the platform still owns the
+app, registry, managed identities, networking, DNS, permissions and protected
+deployment environments. Infrastructure can live in another repository or
+remain operator-managed.
 
 ### Ordered completion checklist
 
@@ -246,7 +250,7 @@ operator-managed.
 | --- | --- | --- |
 | 1 | Done 2026-11-16: Copier's `jinja2-ansible-filters` license finding, accepted as a dated development-only exception | The unchanged license gate passes; a lock test keeps the package out of shipped closures |
 | 2 | Publish an approved release containing the runtime, starter and generated profiles | A clean consumer resolves every immutable pin without local replacements |
-| 3 | Choose GitHub Actions or Azure Pipelines, cloud target, IaC ownership and initial services | A short consumer contract with no unresolved deployment inputs |
+| 3 | Choose GitHub Actions or Azure Pipelines, cloud target, IaC ownership (or an existing platform-owned Container App) and initial services | A short consumer contract with no unresolved deployment inputs |
 | 4 | Supply the selected service configuration, compose additional infrastructure and add migrations | Local positive/negative integration tests, then a reviewed non-production preview |
 | 5 | Bootstrap cloud trust, network and state; configure environment gates | OIDC/WIF login with least privilege; unauthorized deployment is denied |
 | 6 | Connect image build, scan, immutable promotion and deployment | One successful hosted run, post-deploy health checks and a tested rollback |
@@ -254,21 +258,27 @@ operator-managed.
 | 8 | Exercise production operational controls | Restore drill, backup/retention policy, secret rotation, load/rate-limit checks and named incident owners |
 | 9 | Certify the selected agent and AI behavior | Intended-host discovery/permissions checks and use-case evaluations, not just file validation |
 
-The [delivery inventory](../packages/delivery/catalog.json) supplies 17 separate
-Azure compositions and GitHub/Azure Pipelines entry points. The optional
+The [delivery inventory](../packages/delivery/catalog.json) lists the separate
+Azure compositions (`azureInfrastructure`) and the GitHub/Azure Pipelines entry
+points. The optional
 [API deployment scaffold](../packages/starter/DEPLOYMENT.md) connects a
 development Container App, telemetry and optional alerts; it is not an assembled
-production application stack. Application Blob Storage and Terraform-state
-storage are separate modules. Cosmos DB is an opt-in composition; Service Bus,
-App Configuration and AKS are not shipped compositions.
-Non-Azure ECS and Cloud Run APM examples are adaptation templates, not a
-configured alternate deployment selected by Copier.
+production application stack. For platform-provisioned resources, the Starter
+also offers an opt-in existing-Container-App image deployment that creates no
+infrastructure and transfers resource, identity and network ownership to the
+platform team. Application Blob Storage and Terraform-state storage are separate
+modules. Cosmos DB is an opt-in composition; Service Bus,
+App Configuration and AKS are not shipped compositions. Kubernetes manifests,
+Helm charts and cluster-setup procedures are also deliberately absent from the
+current capabilities. Future cluster support requires a separate reviewed
+opt-in extension, not activation of hidden defaults. Azure is the only
+supported cloud provider.
 
 ### Application feature boundaries
 
 | Area | Available building block | Still required in the application |
 | --- | --- | --- |
-| HTTP | FastAPI runtime, health routes, safe error responses, request IDs and structured access logging | Business routes and readiness probes for additional dependencies |
+| HTTP | FastAPI runtime, health routes, safe error responses, request IDs and structured access logging; or a Django 5.2 service with health middleware, problem-JSON errors and `check --deploy` settings | Business routes and readiness probes for additional dependencies |
 | Authentication | Optional generated Entra bearer lifecycle and protected technical route; runtime browser-session/callback implementation | App registration, consent, business route authorization, browser-session wiring/storage and callback origins; other OIDC providers need an adapter |
 | Rate limiting | Optional generated in-memory or Redis counters and Redis lifecycle | Quotas, trusted proxies and failure policy; outages currently fail open |
 | Data | Optional generated PostgreSQL lifecycle/readiness and local Compose service profiles; runtime Redis identity/rate-limit adapters | Schema/migrations, credentials, TLS, backups and general cache behavior |
@@ -309,8 +319,7 @@ They are not automatic CI-failure notifications. Use the
 
 - CI host and repository visibility/plan; confirm which hosted approval controls
   are available.
-- Azure region, environment names and service set; for non-Azure, name the
-  actual target rather than assuming a generic cloud deployment.
+- Azure region, environment names and service set.
 - Bicep, Terraform, external infrastructure, or no managed infrastructure.
 - Identity provider and client flow: API tokens, browser login/callbacks or
   both; tenant and role boundaries belong to the consumer.

@@ -1,5 +1,5 @@
 ---
-description: Add a live client connection with explicit connection states, schema-validated events, bounded jittered reconnects, cleanup, and visible staleness.
+description: Add a live connection with explicit states, validated events, jittered reconnects, and staleness.
 argument-hint: The live data and transport, e.g. "order status over WebSocket"
 agent: agent
 ---

@@ -22,7 +22,7 @@ change can. Start with the [review guide](references/guide.md).
 3. Map token scopes per job using
    [permissions and tokens](references/permissions-and-tokens.md). Confirm a
    top-level least-privilege block, job-level write grants, and `id-token:
-   write` only where a cloud login or attestation happens.
+   write` only where an Azure login or attestation happens.
 4. Trace every `${{` expression that reaches a `run:` script, a script action,
    or a file path back to its context using
    [untrusted input](references/untrusted-input.md). Require `env:` mapping
@@ -40,7 +40,7 @@ change can. Start with the [review guide](references/guide.md).
    zizmor's default policy.
 7. Confirm publish and deploy jobs depend on validation through `needs:`, run
    only on protected refs or tags, bind to protected environments, and use OIDC
-   with narrow subject claims instead of stored cloud secrets.
+   with narrow subject claims instead of stored Azure secrets.
 8. Check bounds with [operations](references/operations.md): job timeouts,
    bounded matrices, superseded-run cancellation for pull requests, and
    non-cancelling deployment concurrency.

@@ -52,7 +52,7 @@ in [duplication versus coincidence](judging-clones.md), and fixes in
 
 ## Prerequisites
 
-- Node.js for `npx jscpd`, or another supported jscpd installation.
+- A reviewed, pinned jscpd installation from the project's locked setup.
 - Python 3.11 or newer for the summarizer; no third-party packages.
 
 ## Assets

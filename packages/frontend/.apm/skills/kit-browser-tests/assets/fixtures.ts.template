@@ -16,7 +16,11 @@ const ignoredConsole: readonly RegExp[] = [
   // Add narrowly scoped, justified patterns only (for example a known third-party warning).
 ];
 
-function watchRuntimeErrors(page: Page, sink: string[], allowed: readonly RegExp[]): void {
+function watchRuntimeErrors(
+  page: Page,
+  sink: string[],
+  allowed: readonly RegExp[],
+): void {
   page.on("pageerror", (error) => sink.push(`pageerror: ${error.message}`));
   page.on("console", (message) => {
     if (message.type() !== "error") return;

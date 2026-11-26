@@ -9,13 +9,14 @@ from typing import TYPE_CHECKING
 import yaml
 
 from agent_kit.core.guards import is_json_object
+from agent_kit.infrastructure.documents import decode_frontmatter
 from scripts.checks.coverage.inputs import read_json, unsafe_asset
+from scripts.checks.filesystem import is_link, unlinked_files
 
 if TYPE_CHECKING:
     from collections.abc import Collection
     from pathlib import Path
 
-_FRONTMATTER_FENCES = 2  # split into empty prefix, metadata, and body
 _SCRIPT_DISPOSITIONS = {
     "superseded-by-apm-owned-drift",
     "consumer-owned",
@@ -43,18 +44,21 @@ def _collect_skills(root: Path, bundle: Path, skills: dict[str, Path]) -> list[s
         skills (dict[str, Path]): Collector mapping skill name to its ``SKILL.md``.
 
     Returns:
-        list[str]: One failure per skill whose metadata is unreadable or unnamed.
+        list[str]: One failure per skill whose metadata is unreadable or unnamed,
+        and one per name that an earlier skill already claimed.
     """
     failures: list[str] = []
-    for path in bundle.rglob("SKILL.md"):
-        parts = path.read_text(encoding="utf-8").split("---", _FRONTMATTER_FENCES)
-        if len(parts) != _FRONTMATTER_FENCES + 1:
+    for path in unlinked_files(bundle, "SKILL.md"):
+        metadata, error = decode_frontmatter(path.read_text(encoding="utf-8"))
+        if error or metadata is None:
             failures.append(f"{path.relative_to(root)}: invalid skill metadata")
             continue
-        metadata = yaml.safe_load(parts[1])
         name = metadata.get("name") if is_json_object(metadata) else None
         if not isinstance(name, str):
             failures.append(f"{path.relative_to(root)}: missing skill identity")
+            continue
+        if name in skills:
+            failures.append(f"duplicate skill {name}")
             continue
         skills[name] = path
     return failures
@@ -72,7 +76,7 @@ def _collect_roles(root: Path, bundle: Path, roles: set[str]) -> list[str]:
         list[str]: One failure per invalid role asset or duplicate role.
     """
     failures: list[str] = []
-    for path in bundle.rglob("agents.json"):
+    for path in unlinked_files(bundle, "agents.json"):
         asset = read_json(path)
         entries = asset.get("roles") if is_json_object(asset) else None
         if not isinstance(entries, list):
@@ -110,7 +114,7 @@ def _template_failures(root: Path, bundle: Path) -> list[str]:
         list[str]: One failure per template with invalid syntax.
     """
     failures: list[str] = []
-    for path in bundle.rglob("*.template"):
+    for path in unlinked_files(bundle, "*.template"):
         try:
             _parse_template(path)
         except (ValueError, SyntaxError, yaml.YAMLError):
@@ -122,20 +126,32 @@ def scan_bundles(root: Path) -> tuple[_Bundles, list[str]]:
     """Collect capability identities from the root and every package bundle.
 
     The result pairs the identities with the metadata, role and template failures
-    found while scanning.
+    found while scanning. Linked bundles, folders and files are skipped so a link
+    cannot import capabilities from outside the repository.
     """
     bundles = _Bundles(skills={}, instructions=set(), roles=set(), prompts=set())
     failures: list[str] = []
-    for bundle in [root / ".apm", *sorted((root / "packages").glob("*/.apm"))]:
+    packages = root / "packages"
+    candidates = [root / ".apm"]
+    if not is_link(packages):
+        candidates.extend(
+            sorted(path for path in packages.glob("*/.apm") if not is_link(path.parent))
+        )
+    for bundle in candidates:
+        if is_link(bundle) or not bundle.is_dir():
+            continue
         failures.extend(_collect_skills(root, bundle, bundles.skills))
         bundles.instructions.update(
             path.name.removesuffix(".instructions.md")
-            for path in bundle.rglob("*.instructions.md")
+            for path in unlinked_files(bundle, "*.instructions.md")
         )
-        bundles.prompts.update(
-            path.name.removesuffix(".prompt.md")
-            for path in bundle.glob("prompts/*.prompt.md")
-        )
+        prompts = bundle / "prompts"
+        if not is_link(prompts):
+            bundles.prompts.update(
+                path.name.removesuffix(".prompt.md")
+                for path in prompts.glob("*.prompt.md")
+                if path.is_file() and not is_link(path)
+            )
         failures.extend(_collect_roles(root, bundle, bundles.roles))
         failures.extend(_template_failures(root, bundle))
     return bundles, failures

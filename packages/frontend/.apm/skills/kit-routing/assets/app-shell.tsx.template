@@ -1,0 +1,82 @@
+// src/app/app-shell.tsx
+// Standard single-page application frame: skip link, header with brand,
+// primary navigation and a top-right actions slot (theme toggle, user menu),
+// main content, and a footer with a note slot (copyright, version) and links.
+// Landmarks: one header (banner), labelled navigation regions, main, and
+// footer (content information). Styling uses semantic design-system tokens
+// only, so the light and dark themes in theme.css apply without changes here.
+import type { ReactElement, ReactNode } from "react";
+
+export const MAIN_CONTENT_ID = "main";
+
+export type AppShellProps = Readonly<{
+  /** Product name or logo link, usually to the home route. */
+  brand: ReactNode;
+  /** Primary navigation links (the router Link sets aria-current on the active one). */
+  navigation: ReactNode;
+  /** Top-right controls such as ThemeToggle and UserMenu. */
+  actions?: ReactNode;
+  /** Live navigation progress text; announced politely, empty when idle. */
+  status?: ReactNode;
+  /** Copyright and version text. */
+  footerNote: ReactNode;
+  /** Secondary links such as privacy, accessibility statement, and support. */
+  footerLinks?: ReactNode;
+  children: ReactNode;
+}>;
+
+export function AppShell({
+  brand,
+  navigation,
+  actions,
+  status,
+  footerNote,
+  footerLinks,
+  children,
+}: AppShellProps): ReactElement {
+  return (
+    <div className="flex min-h-dvh flex-col bg-surface text-foreground">
+      <a
+        className="skip-link sr-only rounded-md bg-primary px-4 py-2 text-primary-foreground focus-visible:not-sr-only focus-visible:fixed focus-visible:left-4 focus-visible:top-4 focus-visible:z-50"
+        href={`#${MAIN_CONTENT_ID}`}
+      >
+        Skip to content
+      </a>
+      <header className="border-b border-border-subtle bg-surface-raised">
+        <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-4 px-4 py-2">
+          <div className="font-semibold">{brand}</div>
+          <nav
+            aria-label="Primary"
+            className="flex flex-1 flex-wrap items-center gap-4 text-sm"
+          >
+            {navigation}
+          </nav>
+          <div className="ml-auto flex items-center gap-2">{actions}</div>
+        </div>
+        <p
+          role="status"
+          className="navigation-progress mx-auto max-w-5xl px-4 text-sm text-muted-foreground"
+        >
+          {status}
+        </p>
+      </header>
+      <main
+        id={MAIN_CONTENT_ID}
+        tabIndex={-1}
+        className="mx-auto w-full max-w-5xl flex-1 px-4 py-6"
+      >
+        {children}
+      </main>
+      <footer className="border-t border-border-subtle bg-surface-raised text-sm text-muted-foreground">
+        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-4 px-4 py-4">
+          <p>{footerNote}</p>
+          {footerLinks ? (
+            <nav aria-label="Footer" className="flex flex-wrap gap-4">
+              {footerLinks}
+            </nav>
+          ) : null}
+        </div>
+      </footer>
+    </div>
+  );
+}

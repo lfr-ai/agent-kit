@@ -33,11 +33,12 @@ The tier, not the body, decides which tools a role receives:
 | `implementer` | `read`, `search`, `edit`, `execute`, `todo` | `Read`, `Grep`, `Glob`, `Edit`, `Write`, `Bash` |
 | `coordinator` | `read`, `search`, `edit`, `execute`, `agent`, `todo` | Explicit `Agent(worker, ...)`, plus implementer tools |
 
-Every role can read and search files and run offline commands, so analysis,
-review and verification roles can inspect history, diffs and focused checks
-even when their source-editing intent is read-only. There is no tier without a
-shell. A `verifier` receives no edit or delegation tools. Existing role-specific restrictions on live operations,
-model calls and other actions still apply.
+`verifier` is the read-only-intent tier for analysis, review and verification
+roles: it receives no edit or delegation tools, but keeps a shell so it can
+inspect history, diffs and focused offline checks. No tier withholds the shell;
+a role that must not run commands needs a host permission rule, not a tier.
+Role-specific restrictions on live operations, model calls and other actions
+still apply.
 
 Tool availability is not a command sandbox. A shell can modify files, access the
 network or invoke other programs even without an edit tool. Verifier bodies
@@ -81,7 +82,7 @@ controls. `agents: [...]` names exact, case-sensitive worker names; listing a
 name explicitly can override that target's `disable-model-invocation: true`.
 Only coordinators receive an `agents` allowlist and the delegation tool.
 
-Repository refresh still validates the previous ownership hashes before moving
+In Agent Kit, repository refresh still validates the previous ownership hashes before moving
 an attested nested file to its flat destination. It refuses independently edited
 workers and unowned destination files. Legacy `subagents/` paths are accepted
 only in the previous ledger for guarded reads, removal and rollback; they never
@@ -110,9 +111,9 @@ reference and keep the body procedural.
 2. For Agent Kit's canonical role source, maintainers run
    `task verify -- source` to validate the schema and links. Consumers use
    their repository's applicable validation.
-3. Audit repository projection drift with
-   `uv run --locked python -m scripts.render_native`, then explicitly refresh
-   with `--write` only after review. Source-driven drift is expected after a
+3. Audit projection drift with the repository's owning renderer (in Agent Kit,
+   `uv run --locked --no-sync python -m scripts.render_native`), then explicitly
+   refresh with its write mode only after review. Source-driven drift is expected after a
    change; independently edited outputs must be resolved by their owner.
    Unchanged attested files and their unchanged ledger are not rewritten.
    Review the projected diff; do not hand-edit generated agent files or locks.

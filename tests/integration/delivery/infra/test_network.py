@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import shutil
@@ -16,7 +15,6 @@ from tests.integration.delivery.infra import iac
 if TYPE_CHECKING:
     import subprocess
 
-pytestmark = pytest.mark.integration
 SOURCE: Final[Path] = (
     Path(__file__).resolve().parents[4] / "packages/delivery/infra/network"
 )
@@ -145,7 +143,7 @@ def test_sources_are_complete_pinned_and_equivalent(relocated: Path) -> None:
     assert 'module "' not in terraform
     assert 'provider "azapi"' not in terraform
     assert 'backend "' not in terraform
-    assert 'version = "= 2.13.0"' in terraform
+    assert 'version = ">= 2.13.0, < 3.0.0"' in terraform
     for forbidden in ("azapi_resource_action", 'response_export_values = ["*"]'):
         assert forbidden not in terraform
     types = re.compile(r"""(?:resource \w+ '|type\s*=\s*")([\w./]+@[\w-]+)""")
@@ -184,7 +182,7 @@ def test_bicep_format_lint_build_and_examples(relocated: Path) -> None:
     # The apps subnet merges the selected egress association into its base settings.
     assert subnets[0]["properties"] == (
         "[union(createObject("
-        "'addressPrefix', cidrSubnet(variables('prefix'), add(variables('prefixLength'), 1), 0), "
+        "'addressPrefix', variables('appsPrefix'), "
         "'networkSecurityGroup', createObject('id', "
         "resourceId('Microsoft.Network/networkSecurityGroups', "
         "format('{0}-apps-nsg', parameters('name')))), "
@@ -193,7 +191,7 @@ def test_bicep_format_lint_build_and_examples(relocated: Path) -> None:
         "'defaultOutboundAccess', false()), variables('appsEgress'))]"
     )
     assert subnets[1]["properties"] == {
-        "addressPrefix": "[cidrSubnet(variables('prefix'), add(variables('prefixLength'), 2), 2)]",
+        "addressPrefix": "[variables('privateEndpointsPrefix')]",
         "networkSecurityGroup": {"id": security_group.replace("{1}", "pe")},
         "privateEndpointNetworkPolicies": "Enabled",
         "defaultOutboundAccess": False,
@@ -201,6 +199,17 @@ def test_bicep_format_lint_build_and_examples(relocated: Path) -> None:
     assert (
         template["variables"]["prefixLength"] == "[parseCidr(variables('prefix')).cidr]"
     )
+    assert {
+        name: template["variables"][name]
+        for name in ("appsPrefix", "privateEndpointsPrefix")
+    } == {
+        "appsPrefix": (
+            "[cidrSubnet(variables('prefix'), add(variables('prefixLength'), 1), 0)]"
+        ),
+        "privateEndpointsPrefix": (
+            "[cidrSubnet(variables('prefix'), add(variables('prefixLength'), 2), 2)]"
+        ),
+    }
     for group in ("appsSecurityGroup", "endpointsSecurityGroup"):
         assert "properties" not in resources[group]
     zones = {"name": "zones", "count": "[length(variables('zoneKeys'))]"}
@@ -567,25 +576,9 @@ def test_terraform_sources_are_canonically_formatted(relocated: Path) -> None:
 @pytest.fixture
 def initialized_terraform(relocated: Path) -> Path:
     """Initialize a relocated module from the existing provider mirror only."""
-    mirror = os.environ.get("CONTAINER_APPS_AZAPI_MIRROR")
-    if not mirror:
-        pytest.skip(
-            "Full AzAPI validation needs cached Azure/azapi 2.13.0 in "
-            "CONTAINER_APPS_AZAPI_MIRROR; no provider download attempted."
-        )
-    plugins = Path(mirror).resolve(strict=True)
-    assert plugins.is_dir()
     folder = relocated / "terraform"
-    _ok(
-        _run(
-            "terraform",
-            folder,
-            "init",
-            "-backend=false",
-            "-input=false",
-            "-get=false",
-            f"-plugin-dir={plugins}",
-        )
+    iac.init_from_mirror(
+        folder, _run, "-get=false", reason=iac.CACHED_MIRROR_SKIP_REASON
     )
     return folder
 

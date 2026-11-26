@@ -10,14 +10,12 @@
     "before 6am on monday"
   ],
   "minimumReleaseAge": "7 days",
-  "internalChecksFilter": "strict",
   "osvVulnerabilityAlerts": true,
   "labels": [
     "dependencies"
   ],
   "prConcurrentLimit": 5,
   "lockFileMaintenance": {
-    "enabled": true,
     "schedule": [
       "before 6am on monday"
     ]
@@ -26,10 +24,6 @@
     "labels": [
       "dependencies",
       "security"
-    ],
-    "minimumReleaseAge": null,
-    "schedule": [
-      "at any time"
     ]
   },
   "packageRules": [

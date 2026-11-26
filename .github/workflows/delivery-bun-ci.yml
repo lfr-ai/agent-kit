@@ -35,6 +35,7 @@ jobs:
     timeout-minutes: ${{ inputs.timeout-minutes }}
     defaults:
       run:
+        # Explicit bash adds --noprofile --norc -o pipefail (default: bash -e).
         shell: bash
         working-directory: ${{ inputs.working-directory }}
     steps:
@@ -45,7 +46,7 @@ jobs:
         with:
           bun-version: ${{ inputs.bun-version }}
       - name: Install locked dependencies
-        run: bun install --frozen-lockfile
+        run: bun install --frozen-lockfile --ignore-scripts
       - name: Run script
         env:
           SCRIPT_NAME: ${{ inputs.script }}

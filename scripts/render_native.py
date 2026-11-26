@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 import argparse
-from enum import Enum, unique
+from enum import StrEnum, unique
 import hashlib
-import json
 from pathlib import Path
 import re
 import sys
@@ -16,6 +15,7 @@ from agent_kit.composition.root import plan_composition
 from agent_kit.core.errors import InputTypeError
 from agent_kit.core.primitives import KIT_NAME_PATTERN, NativeRuntime
 from agent_kit.infrastructure.catalog import FileCatalogAdapter
+from agent_kit.infrastructure.documents import load_json
 from agent_kit.infrastructure.owned_output import (
     LEDGER_SCHEMA_VERSION,
     OwnedPathError,
@@ -54,7 +54,7 @@ AGENT_PREFIXES: Final[tuple[str, ...]] = tuple(
 
 
 @unique
-class _NativeRoleIssue(Enum):
+class _NativeRoleIssue(StrEnum):
     """Stable diagnostics for native projection ownership and source contracts."""
 
     PATH_NOT_CONTAINED = "native role path must be contained in an unlinked root"
@@ -66,7 +66,6 @@ class _NativeRoleIssue(Enum):
     INVALID_ROLE_PATH = "native role path must be a canonical runtime-specific filename"
     EDITED_ROLE = "native role was edited independently"
     EXISTING_UNOWNED_ROLE = "unowned native role already exists"
-    LINKED_OUTPUT = "native output cannot be a symbolic link"
 
 
 class _NativeRoleError(ValueError):
@@ -92,7 +91,22 @@ def _owned_path(root: Path, relative: str) -> Path:
     try:
         return owned_path(root, relative)
     except OwnedPathError as error:
-        raise _NativeRoleError(_PATH_ISSUES[error.issue]) from error
+        raise _NativeRoleError(_PATH_ISSUES[error.issue], path=relative) from error
+
+
+def _read_ledger(root: Path) -> object:
+    """Decode the ownership ledger; malformed or repeated keys raise ``_NativeRoleError``.
+
+    A missing ledger propagates ``FileNotFoundError``.
+    """
+    lock = _owned_path(root, _LOCK_PATH)
+    try:
+        return load_json(lock.read_text(encoding="utf-8"))
+    except (RecursionError, ValueError) as error:
+        # ValueError covers undecodable bytes, malformed JSON, and repeated keys.
+        raise _NativeRoleError(
+            _NativeRoleIssue.INVALID_LEDGER, path=_LOCK_PATH
+        ) from error
 
 
 def expected(root: Path) -> dict[str, bytes]:
@@ -122,14 +136,15 @@ def expected(root: Path) -> dict[str, bytes]:
 def check(root: Path) -> list[str]:
     """Require generated role hashes and exact current source projection."""
     output = expected(root)
-    ledger = json.loads(_owned_path(root, _LOCK_PATH).read_text(encoding="utf-8"))
+    ledger = _read_ledger(root)
     hashes = ledger_hashes(output)
     failures: list[str] = []
     if ledger != {"schema_version": LEDGER_SCHEMA_VERSION, "files": hashes}:
         failures.append("repository native role source/ownership ledger drifted")
     for name, data in output.items():
+        # _owned_path already refuses linked paths.
         path = _owned_path(root, name)
-        if path.is_symlink() or not path.is_file() or path.read_bytes() != data:
+        if not path.is_file() or path.read_bytes() != data:
             failures.append(f"native role projection differs: {name}")
     discovered: set[str] = set()
     for directory, suffix in _DISCOVERY_ROOTS.items():
@@ -176,10 +191,9 @@ def _is_projection_path(name: str, *, legacy: bool = False) -> bool:
 
 
 def _previous_roles(root: Path) -> dict[str, str]:
-    lock = _owned_path(root, _LOCK_PATH)
-    if not lock.exists():
+    if not _owned_path(root, _LOCK_PATH).exists():
         return {}
-    files = ledger_entries(json.loads(lock.read_text(encoding="utf-8")))
+    files = ledger_entries(_read_ledger(root))
     if files is None:
         raise _NativeRoleError(_NativeRoleIssue.INVALID_LEDGER)
     hashes = {name: digest for name, digest in files.items() if isinstance(digest, str)}
@@ -193,9 +207,7 @@ def _check_previous_roles(root: Path, previous: dict[str, str]) -> None:
         if not _is_projection_path(name, legacy=True):
             raise _NativeRoleError(_NativeRoleIssue.UNOWNED_LEDGER_PATH, path=name)
         path = _owned_path(root, name)
-        if path.exists() and (
-            path.is_symlink() or hashlib.sha256(path.read_bytes()).hexdigest() != digest
-        ):
+        if path.exists() and hashlib.sha256(path.read_bytes()).hexdigest() != digest:
             raise _NativeRoleError(_NativeRoleIssue.EDITED_ROLE, path=name)
 
 
@@ -208,8 +220,6 @@ def _check_planned_roles(
         path = _owned_path(root, name)
         if name not in previous and path.exists():
             raise _NativeRoleError(_NativeRoleIssue.EXISTING_UNOWNED_ROLE, path=name)
-        if path.is_symlink():
-            raise _NativeRoleError(_NativeRoleIssue.LINKED_OUTPUT)
 
 
 def write(root: Path) -> None:

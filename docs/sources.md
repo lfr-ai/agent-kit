@@ -18,6 +18,127 @@ The [pinned artifact uploader](https://github.com/actions/upload-artifact/blob/v
 preserves hierarchy for multiple paths, so release staging flattens the verified
 inventory before upload.
 
+## Framework and browser review, 2026-11-24
+
+The [framework review](framework-modernization.md) records the decisions,
+implementation plan and qualification limits. Public documentation and registry
+metadata were retrieved without uploading repository source or starting MCP
+servers. These sources are not evidence of a live deployed application.
+
+| Source | Applied constraint |
+| --- | --- |
+| [Django supported releases](https://www.djangoproject.com/download/), [Python compatibility](https://docs.djangoproject.com/en/stable/faq/install/), [5.2.19 release notes](https://docs.djangoproject.com/en/5.2/releases/5.2.19/), [PyPI release metadata](https://pypi.org/pypi/Django/5.2.19/json) | Keep the existing supported LTS series and require its reviewed security patch; do not silently replace it with a new major. |
+| [pytest-django changelog](https://pytest-django.readthedocs.io/en/latest/changelog.html), [release metadata](https://pypi.org/pypi/pytest-django/4.14.0/json) | Provision the framework test dependency explicitly instead of treating a skipped generated-Django test as qualification. |
+| [Django deployment checklist](https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/), [settings](https://docs.djangoproject.com/en/5.2/ref/settings/), [CSRF](https://docs.djangoproject.com/en/5.2/howto/csrf/), [static deployment](https://docs.djangoproject.com/en/5.2/howto/static-files/deployment/) | Preserve native settings/checks/CSRF; distinguish memory thresholds from raw-body limits and static collection from serving. |
+| [DRF permissions](https://www.django-rest-framework.org/api-guide/permissions/), [authentication](https://www.django-rest-framework.org/api-guide/authentication/), [pagination](https://www.django-rest-framework.org/api-guide/pagination/), [schemas](https://www.django-rest-framework.org/api-guide/schemas/), [throttling](https://www.django-rest-framework.org/api-guide/throttling/) | DRF is optional; choose explicit permissions, bounded pagination and schema tooling. Cache-backed throttles are approximate, not an abuse-prevention boundary. |
+| [FastAPI lifespan](https://fastapi.tiangolo.com/advanced/events/), [proxy handling](https://fastapi.tiangolo.com/advanced/behind-a-proxy/), [CORS](https://fastapi.tiangolo.com/tutorial/cors/), [container deployment](https://fastapi.tiangolo.com/deployment/docker/) | Keep lifecycle ownership, proxy trust and middleware composition explicit; no reload server in production. |
+| [Starlette middleware](https://starlette.dev/middleware/), [Uvicorn settings](https://uvicorn.dev/settings/) | Respect ASGI/contextvars behavior and verify documented middleware exists in the pinned version before replacing the runtime adapter. |
+| [OWASP CSRF prevention](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html), [DRF browser guidance](https://www.django-rest-framework.org/topics/ajax-csrf-cors/) | SameSite and CORS do not replace CSRF; login and cookie-authenticated unsafe requests need appropriate protection. |
+| [Vite server options](https://vite.dev/config/server-options), [static deployment](https://vite.dev/guide/static-deploy), [environment exposure](https://vite.dev/guide/env-and-mode) | Development proxying is not production routing; browser configuration is public and preview is not a production server. |
+| [Docker build practices](https://docs.docker.com/build/building/best-practices/), [Compose merge](https://docs.docker.com/compose/how-tos/multiple-compose-files/merge/), [production overrides](https://docs.docker.com/compose/how-tos/production/) | Retain digest pins, non-root builds and explicit production Compose file selection; do not accidentally apply development overrides. |
+| [ACA probes](https://learn.microsoft.com/en-us/azure/container-apps/health-probes), [jobs](https://learn.microsoft.com/en-us/azure/container-apps/jobs), [secrets](https://learn.microsoft.com/en-us/azure/container-apps/manage-secrets), [ingress](https://learn.microsoft.com/en-us/azure/container-apps/ingress-overview) | Qualify HTTP probes, host/HTTPS behavior, identity and migration jobs separately; generated resources are not an observed deployment. |
+| [ACA managed identity](https://learn.microsoft.com/en-us/azure/container-apps/managed-identity), [Bicep what-if](https://learn.microsoft.com/en-us/azure/azure-resource-manager/bicep/deploy-what-if), [PostgreSQL default privileges](https://www.postgresql.org/docs/current/sql-alterdefaultprivileges.html) | Identity selection is independent of telemetry; a Reader assignment alone does not establish preview authority. Future-object grants belong to the actual migration owner, separately from existing-table permissions. |
+| [Azure PostgreSQL Entra concepts](https://learn.microsoft.com/en-us/azure/postgresql/flexible-server/security-entra-concepts), [Front Door rate limiting](https://learn.microsoft.com/en-us/azure/web-application-firewall/afds/waf-front-door-rate-limit) | Tokens, connection renewal, per-edge counters and schema privileges have distinct lifecycles and guarantees. |
+| [Ansible check mode](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_checkmode.html), [logging](https://docs.ansible.com/projects/ansible/latest/reference_appendices/logging.html) | Host automation is opt-in, idempotence must be tested and secret protection includes debug/diff output; no managed hosts are generated here. |
+| [Copier updating](https://copier.readthedocs.io/en/stable/updating/), [configuration](https://copier.readthedocs.io/en/stable/configuring/) | Preserve answers and replayable revisions; do not add generation-time network tasks or silently overwrite update conflicts. |
+| [APM security](https://microsoft.github.io/apm/enterprise/security/), [lockfile specification](https://microsoft.github.io/apm/reference/lockfile-spec/), [policy](https://microsoft.github.io/apm/enterprise/apm-policy/), [MCP security](https://modelcontextprotocol.io/docs/tutorials/security/security_best_practices) | Provenance is not trust or sandboxing. Restrict the selected package/server closure and verify behavior with the pinned CLI. |
+| [Augment Cosmos skills](https://docs.augmentcode.com/cosmos/config-skills), [MCP access](https://docs.augmentcode.com/cosmos/config-mcp) | Project skill discovery does not prove native-role/hook compatibility; connection sharing and referenced-secret access require separate review. No Augment adapter or live session is implied. |
+| [markdownlint MD041](https://github.com/DavidAnson/markdownlint/blob/main/doc/md041.md), [inline configuration](https://github.com/DavidAnson/markdownlint#configuration) | An externally supplied page heading justifies a file-scoped level-2 rule, not ignoring the entire PR template. |
+| [VS Code instructions files](https://code.visualstudio.com/docs/agent-customization/custom-instructions), [Claude Code rules](https://code.claude.com/docs/en/memory), [markdownlint-cli2 overrides](https://github.com/DavidAnson/markdownlint-cli2#configuration) | Both hosts show an H1 after front matter, so instruction sources carry one; MD041 keeps its default options and needs no per-glob override. |
+
+Django 5.2.19 was published on 2026-11-03, clearing the repository's dependency
+cooldown; pytest-django 4.14.0 was published on 2026-08-10. Registry resolution
+alone was not used as installation approval: the changed repository lock was
+audited before synchronization. No unrelated major-version upgrade is implied.
+
+The second research pass also checked the current
+[FastAPI release notes](https://fastapi.tiangolo.com/release-notes/),
+[body limits](https://fastapi.tiangolo.com/advanced/request-body-limits/),
+[DRF release notes](https://www.django-rest-framework.org/community/release-notes/)
+and [Django application registry](https://docs.djangoproject.com/en/5.2/ref/applications/).
+New framework-native limit controls and newer Django/DRF releases are upgrade
+candidates, not evidence that the existing lock supports their APIs. Preserve
+the tested body-limit/error contract until an upgrade passes its boundary and
+streaming regressions. Native Django apps and FastAPI routers do not require
+identical internal layouts.
+
+## Chat and Azure provider review, 2026-11-24
+
+The [chat follow-up](framework-modernization.md#follow-up-chat-interfaces-and-azure-model-providers)
+distinguishes model terminology, message-based interfaces and application
+conversation state. Primary documentation and LiteLLM source were reviewed
+without sending prompts, credentials or repository source to a model service:
+
+- [Foundry endpoint concepts](https://learn.microsoft.com/azure/foundry/foundry-models/concepts/endpoints)
+  and [SDK overview](https://learn.microsoft.com/azure/foundry/how-to/develop/sdk-overview):
+  endpoint families and deployment names are explicit contracts; SDK presence
+  does not imply support for every model or operation.
+- [Claude on Foundry](https://learn.microsoft.com/azure/foundry/foundry-models/how-to/use-foundry-models-claude)
+  and [Claude capabilities](https://learn.microsoft.com/azure/foundry/foundry-models/concepts/claude-models):
+  Anthropic Messages uses `/anthropic`, not Azure OpenAI `/openai/v1`.
+  Authentication, hosting versions and parameter support require separate review.
+- [Partner models](https://learn.microsoft.com/azure/foundry/foundry-models/concepts/models-from-partners):
+  Mistral catalog entries differ in capabilities; a catalog label is not
+  universal OpenAI API compatibility.
+- [Azure OpenAI reasoning](https://learn.microsoft.com/azure/foundry/openai/how-to/reasoning):
+  reasoning deployments have role and token/sampling-parameter constraints.
+- [OpenTelemetry GenAI attributes](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/registry/attributes/gen-ai.md):
+  provider identity describes the instrumented protocol and may differ from
+  a proxy's upstream vendor. Direct routes retain `azure.ai.openai`; gateway
+  traces use the compatible `openai` flavor without guessing the upstream.
+- [Azure AI Inference migration](https://learn.microsoft.com/azure/foundry/how-to/model-inference-to-openai-migration):
+  SDK retirement does not establish that every prior endpoint is unavailable
+  or that Claude shares the replacement protocol.
+- [LiteLLM v1.104.2 source](https://github.com/BerriAI/litellm/tree/v1.104.2/litellm):
+  includes the Azure AI Claude dispatch branch. The reference worktree's
+  hard-coded Azure OpenAI route is not general multi-provider configuration.
+  Reviewing this tag is not an upgrade or certification of the gateway image.
+- [LiteLLM Azure AI](https://docs.litellm.ai/docs/providers/azure_ai)
+  and [Azure Anthropic](https://docs.litellm.ai/docs/providers/azure/azure_anthropic):
+  confirm `azure_ai/claude-*` with an `/anthropic` base, and document Azure
+  Mistral examples with a serverless `inference.ai.azure.com` base. These live
+  docs also describe newer/pre-release routing; do not infer that an older
+  pinned gateway supports their newer `/openai/v1` behavior. Their Claude
+  key-header and token-audience examples differ from Microsoft's guidance,
+  requiring actual version-specific wire/authentication qualification.
+- [PEP 8 naming](https://peps.python.org/pep-0008/#naming-conventions)
+  and [Protocol types](https://peps.python.org/pep-0544/):
+  Python does not mandate `Port` or `Adapter` suffixes. Use intent-bearing
+  symbols, actual package ownership and structural/type checks.
+
+The review did not execute a real LiteLLM proxy or Azure model request.
+In particular, model availability, Mistral endpoint compatibility, Claude
+key headers/Entra renewal in the selected gateway release and output quality
+remain deployment qualification, not deductions from static configuration.
+
+## Windows workstation review, 2026-11-24
+
+The [workstation decision](platform-implementation.md#windows-workstation-setup-is-not-application-deployment)
+uses native tools without adding machine provisioning to the application kit.
+The following official sources were retrieved without installing software or
+changing any workstation:
+
+- [Ansible Windows hosts](https://docs.ansible.com/projects/ansible/latest/os_guide/intro_windows.html)
+  and [installation requirements](https://docs.ansible.com/projects/ansible/latest/installation_guide/intro_installation.html):
+  distinguish a Windows target from a supported control node. Ansible's ability
+  to manage hosts is not a requirement to use it for managed Azure containers.
+- [WinGet Configuration overview](https://learn.microsoft.com/windows/package-manager/configuration/),
+  [command reference](https://learn.microsoft.com/windows/package-manager/winget/configure)
+  and [trust review](https://learn.microsoft.com/windows/package-manager/configuration/check):
+  use a package list for simple installation; review DSC resources and request
+  explicit operator approval before machine configuration. A state check may
+  load resources; it is not a no-side-effect sandbox.
+- [DSC overview](https://learn.microsoft.com/powershell/dsc/overview?view=dsc-3.0):
+  declarative desired state does not require an always-running local service.
+  No new DSC dependency was added here.
+- [Dev Containers](https://code.visualstudio.com/docs/devcontainers/containers#_system-requirements),
+  [WSL installation](https://learn.microsoft.com/windows/wsl/install) and
+  [Docker Desktop licensing](https://docs.docker.com/subscription-billing/desktop-license/):
+  host prerequisites, elevation/reboots and organizational licensing remain
+  separate from a reproducible container environment.
+- [Dev Home retirement](https://learn.microsoft.com/windows/dev-home/):
+  do not introduce the unsupported Dev Home application into a new setup.
+
 ## Infrastructure and feedback-loop review, 2026-11-16
 
 Current official documentation was consulted for the focused cleanup, without
@@ -33,7 +154,7 @@ features are not evidence that an existing environment is correctly configured.
 | [Container Apps log options](https://learn.microsoft.com/en-us/azure/container-apps/log-options), [retention](https://learn.microsoft.com/en-us/azure/azure-monitor/logs/data-retention-archive), [OpenTelemetry](https://learn.microsoft.com/en-us/azure/azure-monitor/app/opentelemetry-enable) | Console collection owns logs; optional Insights owns traces. Avoid duplicate instrumentation/exporters. Live streaming is not retained history. |
 | [Container Apps metrics](https://learn.microsoft.com/en-us/azure/container-apps/metrics), [metric alerts](https://learn.microsoft.com/en-us/azure/azure-monitor/alerts/alerts-metric-overview), [action groups](https://learn.microsoft.com/en-us/azure/azure-monitor/alerts/action-groups) | Use supported Requests/RestartCount metrics; reference a caller-owned Teams-capable group or create email receivers. Test real delivery separately. |
 | [Activity Log](https://learn.microsoft.com/en-us/azure/azure-monitor/essentials/activity-log) | Subscription control-plane export is distinct from Entra, resource-internal and business auditing; source retention and exported-data retention differ. |
-| [VS Code customization](https://code.visualstudio.com/docs/copilot/copilot-customization), [scoped instructions](https://code.visualstudio.com/docs/copilot/customization/custom-instructions), [pytest cache](https://docs.pytest.org/en/stable/how-to/cache.html), [pre-commit](https://pre-commit.com/), [Task up-to-date checks](https://taskfile.dev/docs/guide/up-to-date) | Prefer task-relevant context and focused tests; reuse installed tool environments. Do not add caching to correctness gates without proving complete input coverage. |
+| [VS Code customization](https://code.visualstudio.com/docs/agent-customization/overview), [scoped instructions](https://code.visualstudio.com/docs/agent-customization/custom-instructions), [pytest cache](https://docs.pytest.org/en/stable/how-to/cache.html), [pre-commit](https://pre-commit.com/), [Task up-to-date checks](https://taskfile.dev/docs/guide/up-to-date) | Prefer task-relevant context and focused tests; reuse installed tool environments. Do not add caching to correctness gates without proving complete input coverage. |
 
 No preview metric, new orchestration layer or automatic platform detection was
 adopted. Native IDE discovery, cloud reachability, notification delivery and
@@ -54,7 +175,7 @@ No dependency or host version was upgraded by this review.
 | [GitHub Actions permissions](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#permissions) | Keep explicit least-privilege tokens and human publication boundaries; committed configuration is not evidence that hosted enforcement was exercised. |
 | [Demystifying evaluations for agents](https://www.anthropic.com/research/demystifying-evals-for-ai-agents) | Separate task, trial, grader and observed outcome; inspect artifacts, retain regressions and investigate grader disagreements. Vendor guidance is not a measured improvement for this kit. |
 | [Infrastructure noise in coding evaluations](https://www.anthropic.com/research/infrastructure-noise) | Harness resource limits can change measured outcomes. Record the environment, budgets and infrastructure failures; do not attribute every score change to the prompt or model. The reported benchmark effects are not universal thresholds. |
-| [Skill authoring best practices](https://docs.anthropic.com/en/docs/agents-and-tools/agent-skills/best-practices#evaluation-and-iteration) | Build representative evaluations and a baseline before extensive instructions; iterate using observed task outcomes and test the models intended for use. This is vendor guidance, not evidence that this toolkit improves behavior. |
+| [Skill authoring best practices](https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices#evaluation-and-iteration) | Build representative evaluations and a baseline before extensive instructions; iterate using observed task outcomes and test the models intended for use. This is vendor guidance, not evidence that this toolkit improves behavior. |
 
 The [repository evaluation cases and run instructions](../tests/evals/README.md)
 define synthetic tasks and a results format; the cases are not observations.
@@ -151,7 +272,7 @@ Fetched independently of a private local comparison; nothing was copied.
 | --- | --- |
 | [Agent Skills](https://agentskills.io/specification.md), [VS Code skills](https://code.visualstudio.com/docs/agent-customization/agent-skills), [Claude skills](https://code.claude.com/docs/en/skills) | Portable metadata subset; resources load on demand |
 | [VS Code agents](https://code.visualstudio.com/docs/agent-customization/custom-agents), [Claude subagents](https://code.claude.com/docs/en/sub-agents), [Claude permissions](https://code.claude.com/docs/en/permissions) | Tool access needs host evidence; workers are not sandboxes |
-| [Context engineering](https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents) | Just-in-time retrieval, compact handoffs |
+| [Context engineering](https://www.anthropic.com/research/effective-context-engineering-for-ai-agents) | Just-in-time retrieval, compact handoffs |
 | [Langfuse versions](https://langfuse.com/docs/prompt-management/features/prompt-version-control), [datasets](https://langfuse.com/docs/evaluation/experiments/datasets) | Versions differ from labels; missing labels fail |
 | [Hydra](https://github.com/hydra-ecosystem/hydra), [multirun](https://hydra.cc/docs/tutorials/basic/running_your_app/multi-run/), [instantiation](https://hydra.cc/docs/advanced/instantiate_objects/overview/) | Bound calls and cost; reject untrusted targets; 1.4 is a release candidate |
 | [DSPy Predict](https://dspy.ai/current/api/modules/Predict/), [MIPROv2](https://dspy.ai/current/api/optimizers/MIPROv2/), [saving](https://dspy.ai/current/tutorials/saving/) | Input-only candidate; reject untrusted executable serialization |
@@ -167,7 +288,7 @@ Fetched independently of a private local comparison; nothing was copied.
 | [VS Code MCP](https://code.visualstudio.com/docs/agent-customization/mcp-servers) | Local servers can execute code; review trust, auth and tools |
 | [Claude settings](https://code.claude.com/docs/en/settings), [hooks](https://code.claude.com/docs/en/hooks) | Multiple permission scopes; hooks run with user permissions |
 
-The pinned [compiler](https://github.com/microsoft/apm/blob/v0.33.0/src/apm_cli/compilation/agents_compiler.py)
+The then-pinned APM 0.33.0 [compiler](https://github.com/microsoft/apm/blob/v0.33.0/src/apm_cli/compilation/agents_compiler.py)
 and [lock](https://github.com/microsoft/apm/blob/v0.33.0/src/apm_cli/install/locking.py)
 were inspected: with skill-tree exclusions, a disposable fullstack fixture kept
 all 53 skills and compiled in about 11 seconds (diagnostic only). Endpoints for
@@ -175,8 +296,8 @@ all 11 integrations are linked from the
 [integration procedure](../packages/shared/.apm/skills/kit-editor/references/mcp.md);
 `REVIEWED_*` placeholders remain until consumer approval.
 
-Census 2026-10-23: 79 skills, 51 instructions, 27 native roles, 40 prompt files,
-11 integration names, five asset categories, three hooks (source-tree counts).
+For the current per-skill resource census, run
+`uv run --locked python -m scripts.checks.resources --json`.
 
 ## Primary sources
 
@@ -188,7 +309,7 @@ APM and agent hosts:
 [manifest](https://microsoft.github.io/apm/reference/manifest-schema/) (virtual
 packages use `owner/repo/path#ref`),
 [audit](https://microsoft.github.io/apm/reference/cli/audit/),
-[0.33.0 policy discovery](https://github.com/microsoft/apm/blob/v0.33.0/src/apm_cli/policy/discovery.py),
+[0.35.0 policy discovery](https://github.com/microsoft/apm/blob/v0.35.0/src/apm_cli/policy/discovery.py),
 [VS Code instructions](https://code.visualstudio.com/docs/agent-customization/custom-instructions),
 [Claude memory](https://code.claude.com/docs/en/memory),
 [Agent Plugins](https://agent-plugins.org/),
@@ -201,8 +322,8 @@ GitHub governance:
 [dependency graph](https://docs.github.com/en/code-security/concepts/supply-chain-security/dependency-graph),
 [dependency review](https://docs.github.com/en/code-security/concepts/supply-chain-security/dependency-review),
 [dependency review action 5.0.0](https://github.com/actions/dependency-review-action/releases/tag/v5.0.0),
-[private vulnerability reporting](https://docs.github.com/en/code-security/security-advisories/working-with-repository-security-advisories/configuring-private-vulnerability-reporting-for-a-repository),
-[Actions hardening](https://docs.github.com/en/actions/security-for-github-actions/security-guides/security-hardening-for-github-actions),
+[private vulnerability reporting](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/configure-vulnerability-reporting/configure-for-a-repository),
+[Actions hardening](https://docs.github.com/en/actions/reference/security/secure-use),
 [reusable workflows](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows),
 [artifact attestations](https://docs.github.com/en/actions/concepts/security/artifact-attestations),
 [gh release create](https://cli.github.com/manual/gh_release_create),
@@ -211,7 +332,8 @@ GitHub governance:
 [Scorecard action 2.4.4](https://github.com/ossf/scorecard-action/releases/tag/v2.4.4),
 [Codecov YAML](https://docs.codecov.com/docs/codecov-yaml),
 [Codecov status](https://docs.codecov.com/docs/commit-status),
-[CodeRabbit configuration](https://docs.coderabbit.ai/guides/configure-coderabbit),
+[CodeRabbit configuration](https://docs.coderabbit.ai/configuration/file),
+[CodeRabbit file selection](https://docs.coderabbit.ai/pr-reviews/which-files),
 [CodeRabbit reference](https://docs.coderabbit.ai/reference/configuration).
 
 Python data libraries and markup:

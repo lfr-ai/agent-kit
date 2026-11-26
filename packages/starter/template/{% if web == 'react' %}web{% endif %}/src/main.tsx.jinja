@@ -1,0 +1,68 @@
+// Boot order: apply the stored theme, load and validate the runtime
+// configuration, create the clients that depend on it, then render. A startup
+// failure renders an accessible static error instead of a half-configured app.
+{%- if identity %}
+import { MsalProvider } from "@azure/msal-react";
+{%- endif %}
+import { RouterProvider } from "@tanstack/react-router";
+import { StrictMode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+{%- if identity %}
+import { createMsal } from "@/auth/msal";
+{%- endif %}
+import { router } from "@/router";
+import { loadRuntimeConfig, RuntimeConfigError } from "@/runtime-config";
+import { applyTheme, readTheme } from "@/theme-toggle";
+import "./styles.css";
+
+const CONFIG_URL = import.meta.env.VITE_CONFIG_URL ?? "/config.json";
+
+function renderStartupError(root: Root, error: unknown): void {
+  // Diagnostic detail goes to the console for operators; users get a plain message.
+  console.error(
+    "The application could not start",
+    error instanceof RuntimeConfigError ? error.issues : error,
+  );
+  root.render(
+    <main className="startup-error">
+      <h1>The application could not start</h1>
+      <p>Reload the page, or try again later.</p>
+      <button type="button" className="button" onClick={() => window.location.reload()}>
+        Reload
+      </button>
+    </main>,
+  );
+}
+
+async function start(): Promise<void> {
+  applyTheme(readTheme());
+  const container = document.getElementById("root");
+  if (container === null) {
+    throw new Error("Missing #root element in index.html");
+  }
+  const root = createRoot(container);
+  try {
+{%- if identity %}
+    const config = await loadRuntimeConfig(CONFIG_URL);
+    const msal = await createMsal(config.auth);
+    root.render(
+      <StrictMode>
+        <MsalProvider instance={msal}>
+          <RouterProvider router={router} />
+        </MsalProvider>
+      </StrictMode>,
+    );
+{%- else %}
+    await loadRuntimeConfig(CONFIG_URL);
+    root.render(
+      <StrictMode>
+        <RouterProvider router={router} />
+      </StrictMode>,
+    );
+{%- endif %}
+  } catch (error) {
+    renderStartupError(root, error);
+  }
+}
+
+void start();

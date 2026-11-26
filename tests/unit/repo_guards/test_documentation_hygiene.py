@@ -1,11 +1,15 @@
 """Root artifact checks inspect untracked files without deleting user content."""
 
 from pathlib import Path
+import sys
 
 import pytest
 from scripts.checks.docs import _REQUIRED, check
 
 from agent_kit.infrastructure.catalog import ROOT_DOCUMENTS
+
+if sys.platform == "win32":
+    import _winapi
 
 
 def test_repository_ownership_file_is_a_root_document() -> None:
@@ -82,5 +86,26 @@ def test_nested_authored_documents_are_not_root_artifacts(
     site = documented_root / "site"
     site.mkdir()
     (site / "index.html").write_text("<h1>Authored site</h1>\n", encoding="utf-8")
+
+    assert check(documented_root) == []
+
+
+def _link_directory(link: Path, target: Path) -> None:
+    """Point ``link`` at ``target`` with a junction on Windows or a symlink elsewhere."""
+    try:
+        if sys.platform == "win32":
+            _winapi.CreateJunction(str(target), str(link))
+        else:
+            link.symlink_to(target, target_is_directory=True)
+    except OSError as error:
+        pytest.skip(f"cannot create a directory link: {error}")
+
+
+def test_linked_directories_outside_the_root_are_not_scanned(
+    documented_root: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    outside = tmp_path_factory.mktemp("outside")
+    (outside / "notes.md").write_text("[gone](missing.md)\n", encoding="utf-8")
+    _link_directory(documented_root / "docs", outside)
 
     assert check(documented_root) == []

@@ -27,6 +27,7 @@ CAPABILITIES: Final[tuple[str, ...]] = (
     "bicep-check",
     "terraform-check",
     "azure-deploy",
+    "existing-container-app",
 )
 WORKFLOW_FILES: Final[tuple[str, ...]] = tuple(
     f"delivery-{name}.yml" for name in CAPABILITIES
@@ -469,7 +470,7 @@ def build(root: Path = ROOT, *, workflow_root: Path) -> dict[str, object]:
 
     Args:
         root: Installed or exported delivery package; defaults to this package.
-        workflow_root: Explicit directory of all five workflows; no fallback lookup.
+        workflow_root: Explicit directory of all six workflows; no fallback lookup.
 
     Returns:
         A complete schema-v4 catalog with typed defaults and stable source paths.

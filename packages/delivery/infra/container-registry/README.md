@@ -91,7 +91,7 @@ uv run --locked pytest tests\integration\delivery\infra\test_container_registry.
 ```
 
 The tests use the Bicep 0.39.26 / Terraform 1.11.3 baseline and the
-**Azure/azapi 2.13.0** pin. Full Terraform validation reuses the
+**Azure/azapi 2.13.0** baseline. Full Terraform validation reuses the
 `CONTAINER_APPS_AZAPI_MIRROR` provider mirror. Missing tools or providers are
 skips, not live validation.
 

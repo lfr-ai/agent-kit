@@ -1,0 +1,19 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "API",
+      "type": "debugpy",
+      "request": "launch",
+{%- if framework == 'django' %}
+      "program": "${workspaceFolder}/manage.py",
+      "args": ["runserver", "127.0.0.1:8080"],
+      "django": true,
+{%- else %}
+      "module": "uvicorn",
+      "args": ["app.main:app", "--reload", "--reload-dir", "src", "--host", "127.0.0.1", "--port", "8080", "--no-access-log"],
+{%- endif %}
+      "justMyCode": false
+    }
+  ]
+}

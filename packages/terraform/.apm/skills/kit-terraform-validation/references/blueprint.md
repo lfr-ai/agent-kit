@@ -47,32 +47,32 @@ starting point; the consumer owns the result.
 | [terraform-docs](../assets/blueprint/.terraform-docs.yml.template) | `infra/.terraform-docs.yml` |
 | [plan workflow](../assets/blueprint/github/terraform-plan.yml.template) | `.github/workflows/terraform-plan.yml` |
 | [plan reviewer](../assets/review_plan.py) | `tools/review_plan.py` |
-| [OpenTofu plan workflow](../assets/blueprint/github/tofu-plan.yml.template) | `.github/workflows/tofu-plan.yml` |
 
-## Other clouds
+## Azure scope
 
-AWS and Google Cloud variants live in `assets/blueprint/aws/` and
-`assets/blueprint/gcp/`: versions, providers with default tags or labels, an
-S3 backend with `use_lockfile` or a GCS backend, a minimal private bucket,
-variables, and outputs. The full table and per-cloud settings are in
-[providers and clouds](providers-and-clouds.md). Reuse the shared TFLint,
-Trivy, and terraform-docs templates, switching the TFLint ruleset plugin to
-the cloud in use.
+The blueprint targets Azure only: AzureRM 5.x with Entra ID storage access,
+an `azurerm` backend locked by blob lease, OIDC credentials in CI, and the
+TFLint `azurerm` ruleset. Add AzAPI resources or Azure Verified Modules only
+as described in [Azure providers](azure-providers.md).
 
 ## Adoption check
 
 1. `terraform fmt -check -recursive` passes.
 2. `terraform init -backend=false && terraform validate && terraform test`
    passes in `infra/` and in each module directory.
-3. `tflint --recursive` and `trivy config --config trivy.yaml .` pass.
-4. The plan workflow has every `PIN_FULL_COMMIT_SHA` replaced.
-5. The first real plan is reviewed with the plan reviewer before any apply.
+3. `tflint --recursive` in `infra/` and, from the repository root,
+   `trivy config --config infra/trivy.yaml infra` pass.
+4. The plan workflow has every `PIN_FULL_COMMIT_SHA` replaced, and each plan
+   environment defines `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, and
+   `AZURE_SUBSCRIPTION_ID`; `prod-plan` allows only `main`.
+5. Each plan identity holds `Reader` on its subscription and
+   `Storage Blob Data Reader` on its state container, nothing more.
+6. The first real plan is reviewed with the plan reviewer before any apply.
 
 ## Sources
 
 - <https://developer.hashicorp.com/terraform/language/modules/develop/structure>
 - <https://developer.hashicorp.com/terraform/tutorials/automation/github-actions>
 - <https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/storage_account>
-- <https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/s3_bucket>
-- <https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/storage_bucket>
-- <https://github.com/opentofu/setup-opentofu>
+- <https://learn.microsoft.com/azure/developer/terraform/store-state-in-azure-storage>
+- <https://learn.microsoft.com/azure/developer/terraform/authenticate-to-azure>

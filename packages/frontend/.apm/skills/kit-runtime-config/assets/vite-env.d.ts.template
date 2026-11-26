@@ -10,6 +10,7 @@ interface ViteTypeOptions {
 }
 
 interface ImportMetaEnv {
+  // Optional; main.tsx falls back to /config.json when it is unset.
   readonly VITE_CONFIG_URL?: string;
   readonly VITE_APP_NAME: string;
 }

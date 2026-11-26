@@ -3,8 +3,7 @@
   "hooks": {
     "sessionStart": [
       {
-        "type": "command",
-        "command": "uv run --locked --no-sync python scripts/session_context.py",
+        "command": "uv run --locked --no-sync python scripts/session_context.py copilot",
         "timeoutSec": 10
       }
     ]

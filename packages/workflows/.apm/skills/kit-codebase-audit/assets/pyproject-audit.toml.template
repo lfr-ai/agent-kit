@@ -4,37 +4,20 @@
 # Replace "shop" and the module names with the real package layout. Every
 # ignore entry needs a comment with a reason.
 
-[tool.vulture]
-# vulture --config pyproject.toml   (paths below are scanned)
-paths = ["src", "tests"]
-# Revision entry points are loaded by the migration tool; generated code is
-# maintained through its generator rather than dead-code edits.
-exclude = ["*/migrations/*", "*/generated/*"]
-min_confidence = 80
-sort_by_size = true
-# Framework entry points that are called by name, not by import.
-ignore_decorators = ["@app.get", "@app.post", "@pytest.fixture"]
-# Visitor methods and Pydantic configuration are looked up by name.
-ignore_names = ["visit_*", "model_config"]
-
 [tool.deptry]
 # deptry . --json-output $AUDIT_DIR/deptry.json
-known_first_party = ["shop"]
 # Documentation and maintainer scripts are outside app dependencies.
 extend_exclude = ["docs", "scripts"]
+known_first_party = ["shop"]
 
 [tool.deptry.per_rule_ignores]
 # DEP002 unused: loaded as a plugin through an entry point, never imported.
 DEP002 = ["uvicorn"]
 
-[tool.ty.environment]
-# ty check --output-format gitlab --exit-zero > $AUDIT_DIR/ty.json
-python-version = "3.13"
-
 [tool.importlinter]
 # lint-imports   (reads this table when no .importlinter file exists)
-root_package = "shop"
 include_external_packages = true
+root_package = "shop"
 
 [[tool.importlinter.contracts]]
 name = "Presentation over application over domain"
@@ -54,3 +37,20 @@ source_modules = ["shop.presentation", "shop.application"]
 forbidden_modules = ["shop.infrastructure"]
 # Reason: shop.presentation.main is the composition root that wires adapters.
 ignore_imports = ["shop.presentation.main -> shop.infrastructure.**"]
+
+[tool.ty.environment]
+# ty check --output-format gitlab --exit-zero > $AUDIT_DIR/ty.json
+python-version = "3.13"
+
+[tool.vulture]
+# vulture --config pyproject.toml   (paths below are scanned)
+# Revision entry points are loaded by the migration tool; generated code is
+# maintained through its generator rather than dead-code edits.
+exclude = ["*/migrations/*", "*/generated/*"]
+# Framework entry points that are called by name, not by import.
+ignore_decorators = ["@app.get", "@app.post", "@pytest.fixture"]
+# Visitor methods and Pydantic configuration are looked up by name.
+ignore_names = ["visit_*", "model_config"]
+min_confidence = 80
+paths = ["src", "tests"]
+sort_by_size = true

@@ -83,7 +83,7 @@ On Premium, add the runner or office ranges to `allowedIpRanges`.
 ## Offline checks and pins
 
 Checked tool baseline: **Bicep 0.39.26** and **Terraform 1.11.3**. Terraform
-pins **Azure/azapi 2.13.0**. API versions:
+allows **Azure/azapi 2.x from 2.13.0**. API versions:
 `Microsoft.ContainerRegistry/registries` 2025-11-01 (newest GA), role
 assignments 2022-04-01, `Microsoft.Network` 2025-01-01 (newest in the local
 Bicep type index), locks 2020-05-01 and

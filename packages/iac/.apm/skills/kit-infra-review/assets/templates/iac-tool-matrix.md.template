@@ -7,22 +7,22 @@
 
 Facts verified on: <YYYY-MM-DD>
 
-| Criterion | H | Weight | Terraform | OpenTofu | Bicep | CloudFormation or CDK | Pulumi | <other> |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Cloud coverage | H | 3 | | | | | | |
-| Support status | H | 3 | | | | | | |
-| Licensing | H | 3 | | | | | | |
-| Reviewable preview in CI | H | 3 | | | | | | |
-| Team skills | | 2 | | | | | | |
-| State ownership and security | | 2 | | | | | | |
-| Policy integration | | 2 | | | | | | |
-| Module or construct ecosystem | | 2 | | | | | | |
-| Drift reporting or correction | | 1 | | | | | | |
-| New-feature latency | | 1 | | | | | | |
-| Operating cost | | 1 | | | | | | |
-| Exit cost | | 1 | | | | | | |
-| **Weighted total** | | | | | | | | |
-| **Eliminated by** | | | | | | | | |
+| Criterion | H | Weight | Bicep | Terraform (AzureRM) | Terraform (AzureRM and AzAPI) | <other> |
+| --- | --- | --- | --- | --- | --- | --- |
+| Azure coverage | H | 3 | | | | |
+| Support status | H | 3 | | | | |
+| Licensing | H | 3 | | | | |
+| Reviewable preview in CI | H | 3 | | | | |
+| Team skills | | 2 | | | | |
+| State ownership and security | | 2 | | | | |
+| Policy integration | | 2 | | | | |
+| Module ecosystem (for example AVM) | | 2 | | | | |
+| Drift reporting or correction | | 1 | | | | |
+| New-feature latency | | 1 | | | | |
+| Operating cost | | 1 | | | | |
+| Exit cost | | 1 | | | | |
+| **Weighted total** | | | | | | |
+| **Eliminated by** | | | | | | |
 
 ## Evidence per score
 

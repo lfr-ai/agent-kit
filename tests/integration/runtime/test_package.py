@@ -9,10 +9,6 @@ import tarfile
 import tomllib
 from zipfile import ZipFile
 
-import pytest
-
-pytestmark = pytest.mark.integration
-
 _INSTALLED_SMOKE = """
 import asyncio
 from importlib import metadata, resources
@@ -87,12 +83,6 @@ def test_offline_distributions_work_without_checkout_source(tmp_path: Path) -> N
     project = tomllib.loads((source / "pyproject.toml").read_text(encoding="utf-8"))
     version = project["project"]["version"]
     assert isinstance(version, str)
-    root = tomllib.loads((checkout / "pyproject.toml").read_text(encoding="utf-8"))
-    constraints = tmp_path / "build-constraints.txt"
-    constraints.write_text(
-        "\n".join(root["tool"]["uv"]["build-constraint-dependencies"]) + "\n",
-        encoding="utf-8",
-    )
     wheels = tmp_path / "wheels"
     _run(
         command=(
@@ -102,8 +92,6 @@ def test_offline_distributions_work_without_checkout_source(tmp_path: Path) -> N
             "--offline",
             "--python",
             sys.executable,
-            "--build-constraints",
-            str(constraints),
             "--out-dir",
             str(wheels),
         ),
@@ -125,6 +113,7 @@ def test_offline_distributions_work_without_checkout_source(tmp_path: Path) -> N
             f"{prefix}/README.md",
             *(f"{prefix}/docs/{guide}.md" for guide in guides),
             f"{prefix}/LICENSE",
+            f"{prefix}/pyproject.toml.orig",
         } <= set(archive.getnames())
     (wheel,) = wheels.glob("*.whl")
     with ZipFile(wheel) as archive:

@@ -24,6 +24,8 @@ _DEPENDABOT_VERSION = 2
 _DEPENDABOT_ECOSYSTEMS = frozenset(
     {"uv", "bun", "docker", "github-actions", "pre-commit", "devcontainers"}
 )
+_HEX_COLOUR_DIGITS = 6
+_HEX_COLOUR = re.compile(rf"[0-9a-f]{{{_HEX_COLOUR_DIGITS}}}")
 
 
 def _labels(root: Path) -> set[str] | None:
@@ -42,7 +44,7 @@ def _labels(root: Path) -> set[str] | None:
             not is_json_object(item)
             or set(item) != {"name", "description", "color"}
             or not all(isinstance(value, str) for value in item.values())
-            or re.fullmatch(r"[0-9a-f]{6}", str(item["color"])) is None
+            or _HEX_COLOUR.fullmatch(str(item["color"])) is None
             or item["name"] in names
         ):
             return None

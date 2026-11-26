@@ -9,8 +9,14 @@ from urllib.parse import urlsplit
 LOCALHOST: Final[str] = "localhost"
 _QUERY_DELIMITER = "?"
 _FRAGMENT_DELIMITER = "#"
+_SELECTOR_SEPARATOR = "/"
 _OPENAI_PROVIDER_PREFIX = "openai/"
-_OPENAI_V1_PATH = "/openai/v1/"
+_GATEWAY_PROVIDER_PREFIX = "gateway/"
+_GATEWAY_V1_SUFFIXES = ("/v1", "/v1/")
+OPENAI_V1_PATH: Final[str] = "/openai/v1/"
+_ROOT_PATHS = frozenset({"", "/"})
+# The v1 GA API takes no dated versions; ``preview`` opts into preview features.
+_V1_API_VERSIONS = frozenset({"latest", "preview"})
 
 
 @unique
@@ -23,9 +29,102 @@ class URLScheme(StrEnum):
     REDISS = auto()
 
 
+@unique
+class AzureModelRoute(StrEnum):
+    """Direct Azure deployment selector prefixes, also used for embeddings.
+
+    Every route calls the Azure OpenAI v1 API (``/openai/v1/``) through the
+    OpenAI SDK, which also serves compatible Foundry models sold by Azure. ``azure``
+    (Azure OpenAI) and ``azure_ai`` (Foundry) are kept for configuration
+    compatibility and take a resource endpoint without a path, to which
+    ``/openai/v1/`` is appended. ``openai`` takes the full base URL ending in
+    ``/openai/v1/``, or any path on a loopback development server.
+    """
+
+    AZURE = auto()
+    AZURE_AI = auto()
+    OPENAI = auto()
+
+
 def is_nonblank(value: object) -> bool:
     """Return whether ``value`` is printable text with a non-whitespace character."""
     return isinstance(value, str) and bool(value.strip()) and value.isprintable()
+
+
+def is_azure_model_selector(value: object) -> bool:
+    """Return whether ``value`` is ``<route>/<deployment>`` for a supported route."""
+    if not is_nonblank(value) or not isinstance(value, str):
+        return False
+    route, separator, deployment = value.partition(_SELECTOR_SEPARATOR)
+    named_deployment = bool(separator) and bool(deployment.strip())
+    return named_deployment and route in AzureModelRoute
+
+
+def is_gateway_model_selector(value: object) -> bool:
+    """Return whether ``value`` names a printable, nonblank gateway job alias.
+
+    Aliases are operator-owned identifiers, not a registry of model vendors.
+    """
+    if not isinstance(value, str) or not is_nonblank(value):
+        return False
+    return value.startswith(_GATEWAY_PROVIDER_PREFIX) and bool(
+        value.removeprefix(_GATEWAY_PROVIDER_PREFIX).strip()
+    )
+
+
+def is_gateway_v1_base(value: object) -> bool:
+    """Return whether ``value`` is a plain HTTPS v1 base, or loopback HTTP.
+
+    Paths may have a prefix but must end in ``/v1`` or ``/v1/``. The caller
+    passes the validated URL unchanged; this predicate establishes neither
+    upstream protocol support nor Azure residency.
+    """
+    if not is_service_endpoint(value, allow_loopback_http=True):
+        return False
+    return isinstance(value, str) and urlsplit(value).path.endswith(
+        _GATEWAY_V1_SUFFIXES
+    )
+
+
+def split_model_selector(model: str) -> tuple[str, str]:
+    """Return ``(route, name)``, preserving the deployment or job alias suffix."""
+    route, _, deployment = model.partition(_SELECTOR_SEPARATOR)
+    return route, deployment
+
+
+def is_v1_api_version(value: object) -> bool:
+    """Return whether ``value`` is an ``api-version`` the Azure v1 API accepts."""
+    return value in _V1_API_VERSIONS
+
+
+def is_azure_v1_base(
+    *, model: str, api_base: object, allow_loopback_http: bool = False
+) -> bool:
+    """Return whether ``api_base`` reaches the Azure v1 API for a valid selector.
+
+    ``azure``/``azure_ai`` require a resource endpoint without a path, so no
+    gateway prefix is silently dropped. ``openai`` requires the path to be
+    exactly ``/openai/v1/``, except on a loopback development server, so public
+    non-Azure OpenAI-compatible endpoints are rejected. The host itself is not
+    restricted: custom domains and private endpoints are valid Azure origins.
+
+    Args:
+        model (str): Validated ``<route>/<deployment>`` selector.
+        api_base (object): Candidate endpoint.
+        allow_loopback_http (bool): Also accept ``http`` on a loopback host.
+
+    Returns:
+        bool: True when the endpoint has the shape required by the route.
+    """
+    if not is_service_endpoint(api_base, allow_loopback_http=allow_loopback_http):
+        return False
+    if not isinstance(api_base, str):
+        return False
+    parsed = urlsplit(api_base)
+    route, _ = split_model_selector(model)
+    if route != AzureModelRoute.OPENAI:
+        return parsed.path in _ROOT_PATHS
+    return parsed.path == OPENAI_V1_PATH or is_loopback_host(parsed.hostname)
 
 
 def is_int_in_range(value: object, *, low: int, high: int) -> bool:
@@ -62,10 +161,12 @@ def is_bounded_seconds(value: object, *, maximum: float) -> bool:
 
 def is_loopback_host(host: str | None) -> bool:
     """Return whether ``host`` is ``localhost`` or a literal loopback IP address."""
+    if host is None:
+        return False
     if host == LOCALHOST:
         return True
     try:
-        return ip_address(host or "").is_loopback
+        return ip_address(host).is_loopback
     except ValueError:
         return False
 
@@ -123,12 +224,12 @@ def is_service_endpoint(value: object, *, allow_loopback_http: bool = False) -> 
 def is_openai_v1_deployment(*, model: object, api_base: object) -> bool:
     """Return whether settings name a deployment on an HTTPS ``/openai/v1/`` base.
 
-    Keyless Microsoft Entra calls through LiteLLM's ``openai/`` provider need
-    this shape: the provider sends the token as a bearer header and no API
-    version, which the Azure OpenAI v1 API accepts.
+    Keyless Microsoft Entra calls require this explicit shape: the SDK sends
+    the token as a bearer header and no API version, which the Azure OpenAI
+    v1 API accepts.
 
     Args:
-        model (object): LiteLLM selector; must be ``openai/<deployment>`` with a
+        model (object): Deployment selector; must be ``openai/<deployment>`` with a
             non-blank deployment name.
         api_base (object): Endpoint; must be a plain HTTPS service URL whose
             path is exactly ``/openai/v1/``. Loopback HTTP is rejected.
@@ -141,4 +242,4 @@ def is_openai_v1_deployment(*, model: object, api_base: object) -> bool:
     deployment = model.removeprefix(_OPENAI_PROVIDER_PREFIX)
     if not deployment.strip() or not is_service_endpoint(api_base):
         return False
-    return isinstance(api_base, str) and urlsplit(api_base).path == _OPENAI_V1_PATH
+    return isinstance(api_base, str) and urlsplit(api_base).path == OPENAI_V1_PATH

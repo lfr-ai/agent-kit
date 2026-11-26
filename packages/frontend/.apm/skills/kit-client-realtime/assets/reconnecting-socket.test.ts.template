@@ -57,7 +57,9 @@ describe("ReconnectingSocket", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  function create(overrides: Partial<ConstructorParameters<typeof ReconnectingSocket>[0]> = {}) {
+  function create(
+    overrides: Partial<ConstructorParameters<typeof ReconnectingSocket>[0]> = {},
+  ) {
     const transport = fakeTransport();
     const onMessage = vi.fn();
     const onInvalidMessage = vi.fn();
@@ -95,7 +97,11 @@ describe("ReconnectingSocket", () => {
     latest(sockets).handlers.open();
 
     latest(sockets).handlers.close(1006, "");
-    expect(socket.getStatus()).toEqual({ kind: "reconnecting", attempt: 1, delayMs: 250 });
+    expect(socket.getStatus()).toEqual({
+      kind: "reconnecting",
+      attempt: 1,
+      delayMs: 250,
+    });
 
     vi.advanceTimersByTime(249);
     expect(sockets).toHaveLength(1);
@@ -113,7 +119,10 @@ describe("ReconnectingSocket", () => {
       latest(sockets).handlers.close(1006, "");
       vi.runOnlyPendingTimers();
     }
-    expect(socket.getStatus()).toEqual({ kind: "failed", reason: "retry budget exhausted" });
+    expect(socket.getStatus()).toEqual({
+      kind: "failed",
+      reason: "retry budget exhausted",
+    });
     expect(sockets).toHaveLength(3);
   });
 

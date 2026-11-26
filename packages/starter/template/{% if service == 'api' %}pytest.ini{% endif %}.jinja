@@ -1,0 +1,14 @@
+[pytest]
+# Collect only application tests, never installed capability files.
+testpaths = tests
+# Enforce config, markers, parameter IDs and xfail; pytest is exactly pinned.
+strict = true
+# Keep failure evidence without accumulating successful test workspaces.
+tmp_path_retention_policy = failed
+# Any warning fails its test, so deprecations surface before they break.
+filterwarnings = error
+{%- if framework == 'django' %}
+# pytest-django loads these before collecting tests: synthetic values over the
+# production settings module.
+DJANGO_SETTINGS_MODULE = tests.settings
+{%- endif %}

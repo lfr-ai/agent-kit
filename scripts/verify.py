@@ -2,14 +2,16 @@
 
 ``all`` checks the lock first, then runs the read-only static gates in parallel and
 prints each gate's output in declaration order with a timing summary. Tests run last,
-only after every static gate passes, because they already use every core.
+only after every static gate passes, to avoid competing with those gates.
 ``static`` runs only the parallel static gates; the pre-push hook uses it so pushes
 and CI share one gate registry.
 """
 
 import argparse
+from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 import contextlib
+from dataclasses import dataclass
 import io
 import os
 from pathlib import Path
@@ -20,7 +22,16 @@ import sys
 import threading
 import time
 
+# Task invokes this file directly; sibling maintainer modules use package imports.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 from agent_kit.infrastructure.apm import APM_ENVIRONMENT_FLAGS
+from scripts.workload import (
+    LOCAL_WORKER_LIMIT,
+    WAIT_SECONDS,
+    WorkloadError,
+    hold_workload,
+)
 
 _ROOT = Path(__file__).resolve().parent.parent
 _PYTHON = sys.executable
@@ -30,11 +41,35 @@ _FIRST = "lock"
 _LAST = "tests"
 # A gate that exceeds its bound is reported as failed instead of hanging the loop.
 _GATE_TIMEOUT_SECONDS = 900
-_TESTS_TIMEOUT_SECONDS = 5400
+# pytest stops itself first so failures, counts and durations still print; coverage
+# does not report on that interrupt. Workers check the deadline between tests, so
+# the margin covers one per-test timeout plus collection. Local runs allow twice
+# the CI time because they use at most two workers.
+_TESTS_SESSION_TIMEOUT_SECONDS = 4500 if os.environ.get("CI") == "true" else 9000
+_TESTS_SUMMARY_MARGIN_SECONDS = 900
+# pytest's session clock starts after its workload-slot wait, so allow that time too.
+_TESTS_RUN_LOCK_WAIT_SECONDS = WAIT_SECONDS
+_TESTS_TIMEOUT_SECONDS = (
+    _TESTS_SESSION_TIMEOUT_SECONDS
+    + _TESTS_SUMMARY_MARGIN_SECONDS
+    + _TESTS_RUN_LOCK_WAIT_SECONDS
+)
+# List the slowest tests on every run so suite-time regressions stay visible.
+_SLOWEST_TESTS_REPORTED = 25
+_SLOW_TEST_REPORT_SECONDS = 5
+# Dedicated CI runners use every CPU; local runs leave headroom for the editor.
+_CPUS = os.cpu_count() or 1
+_WORKERS = _CPUS if os.environ.get("CI") == "true" else min(LOCAL_WORKER_LIMIT, _CPUS)
 _DRAIN_SECONDS = 10
+# Column widths of the static-gate summary table.
+_SUMMARY_GATE_WIDTH = 14
+_SUMMARY_STATUS_WIDTH = 12
+_SUMMARY_SECONDS_WIDTH = 7
 _running: set[subprocess.Popen[str]] = set()
 _RUNNING_LOCK = threading.Lock()
 _TASKKILL = Path(os.environ.get("SYSTEMROOT", r"C:\Windows")) / "System32/taskkill.exe"
+# Windows sets these to the synced roots of personal and work OneDrive accounts.
+_SYNC_ROOT_VARIABLES = ("OneDrive", "OneDriveCommercial", "OneDriveConsumer")
 _CHECKS = {
     "lock": ("uv", "lock", "--check"),
     "format": (_PYTHON, "-m", "ruff", "format", "--check"),
@@ -45,6 +80,8 @@ _CHECKS = {
     "profiles": (_PYTHON, "scripts/build_profiles.py"),
     "native": (_PYTHON, "-m", "scripts.checks.native"),
     "roles": (_PYTHON, "-m", "scripts.render_native"),
+    # Capability coverage against .agents/agentic-setup/coverage.json; the tests
+    # gate owns code coverage through --cov.
     "coverage": (_PYTHON, "-m", "scripts.checks.coverage"),
     "conventions": (_PYTHON, "-m", "scripts.checks.conventions"),
     "suppressions": (_PYTHON, "-m", "scripts.checks.suppressions"),
@@ -73,7 +110,15 @@ _CHECKS = {
         _PYTHON,
         "-m",
         "pytest",
-        "--numprocesses=auto",
+        # An explicit count, because -n auto counts physical cores once psutil is
+        # installed; the later --maxprocesses overrides the pytest.ini cap.
+        f"--numprocesses={_WORKERS}",
+        f"--maxprocesses={_WORKERS}",
+        # Test durations span milliseconds to minutes; idle workers steal queued tests.
+        "--dist=worksteal",
+        f"--session-timeout={_TESTS_SESSION_TIMEOUT_SECONDS}",
+        f"--durations={_SLOWEST_TESTS_REPORTED}",
+        f"--durations-min={_SLOW_TEST_REPORT_SECONDS}",
         "--cov",
         "--cov-report=term-missing:skip-covered",
     ),
@@ -88,11 +133,33 @@ def _timeout(name: str) -> int:
     return _TESTS_TIMEOUT_SECONDS if name == _LAST else _GATE_TIMEOUT_SECONDS
 
 
-def _command(name: str, command: tuple[str, ...]) -> list[str] | None:
+class _MissingExecutableError(RuntimeError):
+    """Report a gate whose first command word is not on ``PATH``."""
+
+
+@dataclass(frozen=True, kw_only=True, slots=True)
+class _GateResult:
+    """Outcome of one captured gate.
+
+    Attributes:
+        code (int): Process exit code; ``1`` when the gate could not start.
+        output (str): Combined standard output and error of the gate.
+        seconds (float): Wall time spent on the gate.
+        error (str): Reason the gate never ran; empty when it ran.
+    """
+
+    code: int
+    output: str
+    seconds: float
+    error: str = ""
+
+
+def _command(name: str, command: tuple[str, ...]) -> list[str]:
+    """Resolve the gate executable; raise ``_MissingExecutableError`` when absent."""
     executable = shutil.which(command[0])
     if executable is None:
-        sys.stderr.write(f"{name}: required executable {command[0]} is missing\n")
-        return None
+        message = f"{name}: required executable {command[0]} is missing"
+        raise _MissingExecutableError(message)
     return [executable, *command[1:]]
 
 
@@ -120,7 +187,7 @@ def _kill_tree(process: subprocess.Popen[str]) -> None:
 def _run_gate(
     name: str, resolved: list[str], env: dict[str, str], *, capture: bool
 ) -> tuple[int, str]:
-    """Run one resolved gate with its timeout; return code and captured output."""
+    """Run one non-interactive gate with its timeout; return code and output."""
     try:
         with _RUNNING_LOCK:
             process = subprocess.Popen(  # noqa: S603 - fixed repository commands, no shell
@@ -128,6 +195,7 @@ def _run_gate(
                 cwd=_ROOT,
                 # Python gates otherwise write the locale code page into the UTF-8 pipe.
                 env=env | {"PYTHONIOENCODING": "utf-8"} if capture else env,
+                stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE if capture else None,
                 stderr=subprocess.STDOUT if capture else None,
                 text=True,
@@ -169,8 +237,10 @@ def _interrupt(_signum: int, _frame: object) -> None:
 
 def _stream(name: str, command: tuple[str, ...], env: dict[str, str]) -> int:
     """Run one gate with inherited output so interactive use stays live."""
-    resolved = _command(name, command)
-    if resolved is None:
+    try:
+        resolved = _command(name, command)
+    except _MissingExecutableError as error:
+        sys.stderr.write(f"{error}\n")
         return 1
     sys.stdout.write(f"Gate: {name}\n")
     sys.stdout.flush()
@@ -179,16 +249,18 @@ def _stream(name: str, command: tuple[str, ...], env: dict[str, str]) -> int:
     return code
 
 
-def _captured(
-    name: str, command: tuple[str, ...], env: dict[str, str]
-) -> tuple[int, str, float]:
-    """Run one gate with captured output; return code, output and seconds."""
+def _captured(name: str, command: tuple[str, ...], env: dict[str, str]) -> _GateResult:
+    """Run one gate with captured output; a missing executable becomes its error."""
     started = time.monotonic()
-    resolved = _command(name, command)
-    if resolved is None:
-        return 1, "", 0.0
+    try:
+        resolved = _command(name, command)
+    except _MissingExecutableError as error:
+        message = str(error)
+        return _GateResult(
+            code=1, output=f"{message}\n", seconds=_elapsed(started), error=message
+        )
     code, output = _run_gate(name, resolved, env, capture=True)
-    return code, output, _elapsed(started)
+    return _GateResult(code=code, output=output, seconds=_elapsed(started))
 
 
 def _elapsed(started: float) -> float:
@@ -198,7 +270,7 @@ def _elapsed(started: float) -> float:
 def _run_static(env: dict[str, str]) -> int:
     """Run every read-only static gate in parallel and print a summary."""
     static = [name for name in _CHECKS if name not in {_FIRST, _LAST}]
-    workers = min(len(static), os.cpu_count() or 1)
+    workers = min(len(static), _WORKERS)
     pool = ThreadPoolExecutor(max_workers=workers)
     try:
         futures = {
@@ -211,15 +283,22 @@ def _run_static(env: dict[str, str]) -> int:
         raise
     pool.shutdown()
     for name in static:
-        _, output, _ = results[name]
-        sys.stdout.write(f"Gate: {name}\n{output}")
+        sys.stdout.write(f"Gate: {name}\n{results[name].output}")
     sys.stdout.write("\nSummary:\n")
     for name in static:
-        code, _, seconds = results[name]
-        status = "pass" if code == 0 else f"FAIL ({code})"
-        sys.stdout.write(f"  {name:<14}{status:<12}{seconds:7.1f} s\n")
+        sys.stdout.write(_summary_row(name, results[name]))
     sys.stdout.flush()
-    return next((results[name][0] for name in static if results[name][0]), 0)
+    return next((results[name].code for name in static if results[name].code), 0)
+
+
+def _summary_row(name: str, result: _GateResult) -> str:
+    """Return one summary line, followed by the reason a gate never ran."""
+    status = "pass" if result.code == 0 else f"FAIL ({result.code})"
+    row = (
+        f"  {name:<{_SUMMARY_GATE_WIDTH}}{status:<{_SUMMARY_STATUS_WIDTH}}"
+        f"{result.seconds:{_SUMMARY_SECONDS_WIDTH}.1f} s"
+    )
+    return f"{row}  {result.error}\n" if result.error else f"{row}\n"
 
 
 def _run_all(env: dict[str, str]) -> int:
@@ -233,6 +312,19 @@ def _run_all(env: dict[str, str]) -> int:
     return _stream(_LAST, _CHECKS[_LAST], env)
 
 
+def _sync_root_warning(root: Path, env: Mapping[str, str]) -> str | None:
+    """Return a move-the-clone warning when ``root`` is inside a OneDrive folder."""
+    for variable in _SYNC_ROOT_VARIABLES:
+        value = env.get(variable)
+        if value and root.is_relative_to(Path(value)):
+            return (
+                f"warning: {root} is inside OneDrive ({value}); sync and real-time "
+                "scanning process every generated file and slow these gates. Move the "
+                "clone to a local path such as C:\\dev (see docs/devtools.md).\n"
+            )
+    return None
+
+
 def main() -> int:
     """Run one named gate or every deterministic gate and report failures."""
     checks = {**_CHECKS, **_NETWORK_CHECKS}
@@ -241,13 +333,21 @@ def main() -> int:
         "gate", choices=[_ALL, _STATIC, *checks], nargs="?", default=_ALL
     )
     args = parser.parse_args()
-    env = dict(os.environ)
-    env.update(APM_ENVIRONMENT_FLAGS)
-    if args.gate == _ALL:
-        return _run_all(env)
-    if args.gate == _STATIC:
-        return _run_static(env)
-    return _stream(args.gate, checks[args.gate], env)
+    warning = _sync_root_warning(_ROOT, os.environ)
+    if warning is not None:
+        sys.stderr.write(warning)
+    try:
+        with hold_workload():
+            env = dict(os.environ)
+            env.update(APM_ENVIRONMENT_FLAGS)
+            if args.gate == _ALL:
+                return _run_all(env)
+            if args.gate == _STATIC:
+                return _run_static(env)
+            return _stream(args.gate, checks[args.gate], env)
+    except WorkloadError as error:
+        sys.stderr.write(f"{error}\n")
+        return 1
 
 
 if __name__ == "__main__":

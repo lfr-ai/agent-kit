@@ -31,8 +31,13 @@ Language-neutral principles that apply beyond Python:
   adopted, not a Python requirement; use the
   [layout decisions](module-layout.md) before splitting or nesting files.
 - **Name by meaning, not by type or layer**: `open_invoices`, not
-  `invoice_list` or `invoice_dto_array`. Layer suffixes (`Repository`,
-  `Gateway`, `Adapter`) are fine when they name a role.
+  `invoice_list` or `invoice_dto_array`. Use meaningful roles such as
+  `Repository`, `Gateway` or `Client`; avoid generic `Port`, `Adapter` and
+  `Impl` suffixes when the package already identifies the architectural role.
+  For example, `chat.core.ChatClient` and
+  `chat.infrastructure.litellm.LiteLLMChatClient` describe the contract and
+  technology without repeating the layer. This is a local readability
+  convention, not a requirement of Python or Hexagonal Architecture.
 - **One word per concept.** If the domain says "customer", do not mix in
   "client", "account" and "user" for the same thing. Record synonyms that are
   *not* the same concept.
@@ -44,6 +49,13 @@ Language-neutral principles that apply beyond Python:
   (PEP 8) keeps acronyms uppercase (`HTTPClient`); TypeScript, Java and C# guides
   treat them as words (`HttpClient`).
 - **Booleans** read as predicates: `is_payable`, `has_reference`, `allow_extra`.
+
+Architectural folders should reflect real ownership, not exist only to shorten
+a name. A small contract can remain in `chat/core.py`; use `core/ports/` only
+when a larger package benefits from that grouping. Detect ports through their
+`Protocol` contracts and dependency direction, not a name ending in `Port`.
+Preserve established public imports or provide an explicit migration when
+renaming them; do not rename unrelated contracts as collateral cleanup.
 
 ## Names that tools depend on
 
@@ -87,8 +99,8 @@ python check_naming.py --self-test
 2. Decide per directory: rename now, exempt with a dated `--ignore`, or change
    the convention. Renames of public modules need re-export shims or a
    deprecation window.
-3. Rename with a refactoring tool (or `git mv` plus import updates), one
-   package per change, and run the full test suite.
+3. Rename with the editor's rename refactoring so imports update with the
+   file, one package per change, and run the full test suite.
 4. Add the checker to the gate only after the baseline is clean, so new code
    cannot regress.
 

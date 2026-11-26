@@ -2,7 +2,7 @@
 
 Copy to ``src/PACKAGE/mcp_server.py``, rename the tools for the real domain,
 and pin ``mcp`` to an exact version in the project manifest. Run it with
-``uv run --locked python -m PACKAGE.mcp_server`` and inspect it with the MCP
+``uv run --locked --no-sync python -m PACKAGE.mcp_server`` and inspect it with the MCP
 Inspector before configuring a host.
 
 Written for the v2 Python SDK (``mcp.server.MCPServer``). The v1 SDK used

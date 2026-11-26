@@ -25,7 +25,8 @@ Make the tree say what the system does and where each rule lives.
    file or more than about a dozen unrelated files.
 4. Propose the target tree as a short table (old path, new path, reason).
    Group by cohesion, not by file type. Get approval before large moves.
-5. Move in small steps with `git mv`; update imports, tests, config, entry
+5. Move in small steps with the editor's rename or move refactoring; update
+   imports, tests, config, entry
    points, docs, and import contracts in the same change.
 6. Run the architecture checker, linter, type checker, and tests after each
    step.

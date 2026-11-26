@@ -9,10 +9,14 @@ Input: one JSON document from a file path or ``-`` for standard input.
 - LiteLLM config (top-level ``model_list``): convert the YAML first, for
   example with PyYAML or yq. Findings: credential fields whose value is not an
   ``os.environ/`` reference, string values that look like provider keys,
-  deployments without a positive timeout when no global timeout is set,
-  ``:latest`` models, untagged Ollama models, fallback targets that are not
-  defined aliases, and production aliases (``--production``, repeatable)
-  without a fallback.
+  deployments without a positive timeout when no global timeout is set, model
+  routes outside the Azure allow-list (``azure/``, ``azure_ai/``, and
+  ``openai/`` against an Azure v1 endpoint), literal ``api_base`` values that
+  are not safe https Azure hosts, missing route-specific endpoints or explicit
+  non-``azure/`` credentials, unsupported Claude/Mistral endpoint shapes,
+  parameter dropping or content-policy fallback,
+  fallback targets that are not defined aliases, and
+  production aliases (``--production``, repeatable) without a fallback.
 - Compose file (top-level ``services``): pipe the JSON output of
   ``docker compose config --format json`` into ``-`` so resolved secrets are
   never stored. Findings: images without a ``sha256`` digest that use no tag,
@@ -33,6 +37,7 @@ from pathlib import Path
 import re
 import sys
 from typing import Final
+from urllib.parse import SplitResult, urlsplit
 
 EXIT_CLEAN: Final[int] = 0
 EXIT_FINDINGS: Final[int] = 1
@@ -46,11 +51,8 @@ SENSITIVE_KEYS: Final[frozenset[str]] = frozenset(
         "database_url",
         "password",
         "redis_password",
-        "aws_access_key_id",
-        "aws_secret_access_key",
         "azure_ad_token",
         "client_secret",
-        "vertex_credentials",
         "langfuse_public_key",
         "langfuse_secret_key",
     }
@@ -64,7 +66,16 @@ SENSITIVE_SUFFIXES: Final[tuple[str, ...]] = (
 FLOATING_TAGS: Final[frozenset[str]] = frozenset(
     {"latest", "main-latest", "main-stable", "stable", "main", "nightly", "dev", "edge"}
 )
-LOCAL_PREFIXES: Final[tuple[str, ...]] = ("ollama/", "ollama_chat/")
+AZURE_ROUTE_PREFIXES: Final[tuple[str, ...]] = ("azure/", "azure_ai/", "openai/")
+AZURE_HOST_SUFFIXES: Final[tuple[str, ...]] = (
+    ".openai.azure.com",
+    ".services.ai.azure.com",
+    ".cognitiveservices.azure.com",
+    ".inference.ai.azure.com",
+)
+_OPENAI_ROUTE = "openai/"
+_AZURE_AI_ROUTE = "azure_ai/"
+_ENV_NAME = re.compile(r"os\.environ/[A-Za-z_][A-Za-z0-9_]*\Z")
 _KEY_LIKE = re.compile(r"^(sk-|sk_|pk-lf-|sk-lf-)[A-Za-z0-9_-]{8,}")
 _DIGEST = re.compile(r"@sha256:[0-9a-f]{64}$")
 _SHA256_HEX_CHARS = 64
@@ -94,11 +105,9 @@ def secret_findings(document: Mapping[str, object]) -> list[str]:
     """Report literal credentials and key-like strings by location only."""
     findings: list[str] = []
     for path, key, value in _walk(document, ""):
-        if not isinstance(value, str):
-            continue
-        if key and _sensitive(key) and not value.startswith(ENV_REFERENCE):
+        if key and _sensitive(key) and not _env_reference(value):
             findings.append(f"{path}: credential must be an {ENV_REFERENCE} reference")
-        elif _KEY_LIKE.match(value):
+        elif isinstance(value, str) and _KEY_LIKE.match(value):
             findings.append(f"{path}: value looks like a literal provider key")
     return findings
 
@@ -137,18 +146,92 @@ def _timeout_problem(timeout: object, *, has_global_timeout: bool) -> str | None
     return None
 
 
-def _model_problem(model: object) -> str | None:
+def _env_reference(value: object) -> bool:
+    return isinstance(value, str) and _ENV_NAME.fullmatch(value) is not None
+
+
+def _azure_base(value: str) -> SplitResult | None:
+    if re.search(r"[\s\x00-\x20\x7f\\?#]", value):
+        return None
+    try:
+        parts = urlsplit(value)
+        port = parts.port
+    except ValueError:
+        return None
+    host = parts.hostname or ""
+    invalid_authority = "@" in parts.netloc or port == 0 or parts.netloc.endswith(":")
+    valid_host = parts.scheme == "https" and host.endswith(AZURE_HOST_SUFFIXES)
+    if invalid_authority or not valid_host:
+        return None
+    if parts.path.split("/").count("v1") > 1:
+        return None
+    return parts
+
+
+def _endpoint_matches(model: str, parts: SplitResult) -> bool:
+    host = parts.hostname or ""
+    path = parts.path.removesuffix("/")
+    if "claude" in model:
+        return host.endswith(".services.ai.azure.com") and path in {
+            "/anthropic",
+            "/anthropic/v1/messages",
+        }
+    if path.startswith("/anthropic"):
+        return False
+    if model.startswith(_AZURE_AI_ROUTE):
+        # Foundry /openai/v1 support needs a separately reviewed newer proxy.
+        return "/openai/v1" not in path and path.split("/").count("v1") <= 1
+    if host.endswith(".inference.ai.azure.com"):
+        return False
+    return not model.startswith(_OPENAI_ROUTE) or path == "/openai/v1"
+
+
+def _base_problem(model: str, value: object) -> str | None:
+    if value is None:
+        if model.startswith((_OPENAI_ROUTE, _AZURE_AI_ROUTE)):
+            route = model.split("/", maxsplit=1)[0]
+            return f"api_base: {route}/ routes need an Azure v1 endpoint or provider-specific endpoint"
+        return None
+    if _env_reference(value):
+        return None
+    parts = _azure_base(value) if isinstance(value, str) else None
+    if parts is None:
+        return (
+            "api_base: must be an https Azure endpoint or a named environment reference"
+        )
+    if not _endpoint_matches(model, parts):
+        return "api_base: endpoint path or host is unsupported for this route"
+    return None
+
+
+def _model_problem(params: Mapping[str, object]) -> str | None:
+    model = params.get("model")
     if not isinstance(model, str) or not model:
         return "model: model is required"
-    if model.endswith(":latest"):
-        return "model: floating latest tag"
-    if model.startswith(LOCAL_PREFIXES) and ":" not in model.split("/", 1)[1]:
-        return "model: local model needs a tag"
+    if not model.startswith(AZURE_ROUTE_PREFIXES):
+        allowed = ", ".join(AZURE_ROUTE_PREFIXES)
+        return f"model: route is not Azure; use one of {allowed}"
+    if "claude" in model and not model.startswith("azure_ai/claude-"):
+        return "model: Claude requires azure_ai/claude-<reviewed-deployment>"
+    return _base_problem(model, params.get("api_base"))
+
+
+def _auth_problem(params: Mapping[str, object]) -> str | None:
+    model = params.get("model")
+    if not isinstance(model, str) or model.startswith("azure/"):
+        return None
+    fields = (
+        ("api_key", "azure_ad_token")
+        if model.startswith(_AZURE_AI_ROUTE)
+        else ("api_key",)
+    )
+    if not any(_env_reference(params.get(field)) for field in fields):
+        return "auth: route needs an explicit credential reference; azure/ refresh does not apply"
     return None
 
 
 def deployment_findings(document: Mapping[str, object]) -> list[str]:
-    """Report missing aliases, missing timeouts and unpinned models."""
+    """Report missing aliases, missing timeouts and non-Azure model routes."""
     has_global_timeout = _positive_number(
         _section(document, "router_settings").get("timeout")
     ) or _positive_number(_section(document, "litellm_settings").get("request_timeout"))
@@ -160,11 +243,22 @@ def deployment_findings(document: Mapping[str, object]) -> list[str]:
             _timeout_problem(
                 params.get("timeout"), has_global_timeout=has_global_timeout
             ),
-            _model_problem(params.get("model")),
+            _model_problem(params),
+            _auth_problem(params),
         )
         findings.extend(
             f"{location}.litellm_params.{problem}" for problem in problems if problem
         )
+    return findings
+
+
+def _policy_findings(document: Mapping[str, object]) -> list[str]:
+    findings: list[str] = []
+    for path, key, value in _walk(document, ""):
+        if key == "drop_params" and value is not False:
+            findings.append(f"{path}: unsupported parameters must fail closed")
+        if key == "content_policy_fallbacks" and value != []:
+            findings.append(f"{path}: refusal fallback is not permitted")
     return findings
 
 
@@ -273,6 +367,7 @@ def check(document: Mapping[str, object], *, production: Sequence[str]) -> list[
             *secret_findings(document),
             *deployment_findings(document),
             *fallback_findings(document, production=production),
+            *_policy_findings(document),
         ]
     elif "services" in document:
         findings = image_findings(document)
@@ -294,10 +389,10 @@ def _load(source: str) -> Mapping[str, object]:
 def _self_test_cases() -> list[tuple[str, Mapping[str, object], str | None]]:
     # pragma: allowlist nextline secret: synthetic rejection fixture
     secret = "sk-" + "synthetic-selftest-value"
-    env_key = ENV_REFERENCE + "PROVIDER_KEY"
+    env_key = ENV_REFERENCE + "AZURE_API_KEY"
 
     def config(**params: object) -> dict[str, object]:
-        deployment = {"model": "openai/model-snapshot", "api_key": env_key, **params}
+        deployment = {"model": "azure/deployment", "api_key": env_key, **params}
         return {"model_list": [{"model_name": "chat", "litellm_params": deployment}]}
 
     covered = {
@@ -314,14 +409,41 @@ def _self_test_cases() -> list[tuple[str, Mapping[str, object], str | None]]:
         ),
         ("missing timeout", config(), "no timeout configured"),
         (
-            "latest model",
-            config(model="ollama/m:latest", timeout=_SELF_TEST_TIMEOUT),
-            "latest",
+            "non-Azure route",
+            config(model="example/model", timeout=_SELF_TEST_TIMEOUT),
+            "route is not Azure",
         ),
         (
-            "untagged local model",
-            config(model="ollama/m", timeout=_SELF_TEST_TIMEOUT),
-            "needs a tag",
+            "openai route without Azure base",
+            config(model="openai/deployment", timeout=_SELF_TEST_TIMEOUT),
+            "need an Azure v1 endpoint",
+        ),
+        (
+            "openai route on a foreign host",
+            config(
+                model="openai/deployment",
+                api_base="https://models.example/v1",
+                timeout=_SELF_TEST_TIMEOUT,
+            ),
+            "must be an https Azure endpoint",
+        ),
+        (
+            "azure route on a foreign host",
+            config(
+                model="azure/deployment",
+                api_base="https://api.example.com",
+                timeout=_SELF_TEST_TIMEOUT,
+            ),
+            "must be an https Azure endpoint",
+        ),
+        (
+            "azure route over plain http",
+            config(
+                model="azure/deployment",
+                api_base="http://res.openai.azure.com",
+                timeout=_SELF_TEST_TIMEOUT,
+            ),
+            "must be an https Azure endpoint",
         ),
         ("no fallback", config(timeout=_SELF_TEST_TIMEOUT), "has no fallback"),
         ("pinned image", {"services": {"s": {"image": pinned}}}, None),

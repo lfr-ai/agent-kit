@@ -89,7 +89,6 @@ jobs:
       url: ${{ steps.target.outputs.url }}
     concurrency:
       group: deploy-orders-${{ inputs.environment }}
-      cancel-in-progress: false
     permissions:
       contents: read
       id-token: write
@@ -97,7 +96,13 @@ jobs:
       RG: ${{ vars.AZURE_RESOURCE_GROUP }}
       DIGEST: ${{ inputs.digest }}
       REVISION: ${{ inputs.revision }}
-      HEALTH_PATH: /healthz
+      HEALTH_PATH: /health/ready
+      # Revision provisioning wait: polls x interval.
+      PROVISION_POLLS: '60'
+      POLL_INTERVAL_SECONDS: '10'
+      CURL_MAX_TIME_SECONDS: '10'
+      SMOKE_RETRIES: '12'
+      SMOKE_RETRY_DELAY_SECONDS: '5'
     steps:
       - name: Azure login (OIDC, environment-scoped subject)
         uses: azure/login@PIN_FULL_COMMIT_SHA # v3
@@ -150,14 +155,14 @@ jobs:
           set -euo pipefail
           az containerapp revision activate -n "${APP}" -g "${RG}" --revision "${TARGET}" -o none
           state=""
-          for _ in $(seq 1 60); do
+          for _ in $(seq 1 "${PROVISION_POLLS}"); do
             state="$(az containerapp revision show -n "${APP}" -g "${RG}" \
               --revision "${TARGET}" --query properties.provisioningState -o tsv)"
             case "${state}" in
               Provisioned) break ;;
               Failed) echo "::error::${TARGET} failed to provision"; exit 1 ;;
             esac
-            sleep 10
+            sleep "${POLL_INTERVAL_SECONDS}"
           done
           [ "${state}" = "Provisioned" ] || { echo "::error::${TARGET} did not provision"; exit 1; }
 
@@ -179,9 +184,9 @@ jobs:
         env:
           URL: ${{ steps.target.outputs.url }}
         run: |
-          curl --fail --silent --show-error --max-time 10 \
-            --retry 12 --retry-delay 5 --retry-all-errors \
-            "${URL}${HEALTH_PATH}" > /dev/null
+          curl --fail --silent --show-error --max-time "${CURL_MAX_TIME_SECONDS}" \
+            --retry "${SMOKE_RETRIES}" --retry-delay "${SMOKE_RETRY_DELAY_SECONDS}" \
+            --retry-all-errors "${URL}${HEALTH_PATH}" > /dev/null
 
       - name: Record the rollback for the incident timeline
         if: always()

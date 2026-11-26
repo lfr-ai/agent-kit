@@ -15,10 +15,20 @@
 
 ## Enforcement
 
+APM 0.35.0 defaults `enforcement` to `warn`, not `block`; the explicit
+`enforcement: block` is an intentional override. `fetch_failure: block` separately
+rejects policy-fetch failures and does not replace rule enforcement.
+APM defaults `mcp.trust_transitive` to `false`; source and consumer templates omit
+it to use that default. The toolkit treats omission as `false`, accepts explicit
+`false` for compatibility, and rejects `true` and false-like values.
+Unknown policy keys are also rejected. These defaults are checked against the pinned
+APM parser and its [versioned policy schema](https://github.com/microsoft/apm/blob/v0.35.0/docs/src/content/docs/reference/policy-schema.md);
+recheck them when upgrading APM.
+
 ```powershell
 task verify -- source
 task verify -- profiles
-uv run apm policy status --policy-source ./apm-policy.yml --check --json
+uv run --locked apm policy status --policy-source ./apm-policy.yml --check --json
 ```
 
 Run APM policy commands from the repository being inspected. Consumers use
@@ -48,7 +58,13 @@ baseline does not set.
 
 ## Scope
 
-- `APM_NO_SCRIPTS=1` is required for the controlled APM process.
+- `APM_NO_SCRIPTS=1` disables APM lifecycle scripts in controlled processes.
+  APM describes it as a [test safety switch](https://github.com/microsoft/apm/blob/v0.35.0/docs/src/content/docs/reference/environment-variables.md),
+  not a production trust policy or a general sandbox.
+- `APM_NON_INTERACTIVE=1` disables interactive authentication and executable
+  approval prompts, but not every APM prompt: the [APM workflow runner](https://github.com/microsoft/apm/blob/v0.35.0/src/apm_cli/workflow/runner.py)
+  can still request missing parameters. The APM adapter, verification gates,
+  and smoke commands also close stdin and enforce timeouts.
 - Root first-party content is trusted by APM; review it as executable context.
 - Native host authorization remains separate from this policy. Its MCP
   allowlist checks server identities, not endpoint equivalence, authentication,
@@ -58,8 +74,8 @@ baseline does not set.
   native approval modes, least-privilege identities, and managed controls.
 - Never use force, strip, disabled policy, or weakened hashes to make a gate pass.
 - Generated profile meta-packages resolve pinned source-package dependencies.
-  Their own manifest declares the selected MCP servers directly, so consumer
-  policy can keep `mcp.trust_transitive: false`.
+  Their own manifest declares the selected MCP servers directly, so APM's
+  default false transitive-trust policy is sufficient.
 - Consumer policies should allow only the Agent Kit profile and source-package
   paths needed by the selected profile, plus its reviewed MCP names. Keep the
   consumer lockfile under review; the source-repository policy is not inherited.
@@ -82,9 +98,9 @@ allowlist for Agent Kit profile packages and their source dependencies. These
 sections do not mean "deny `git add`." The Git rules live in the delivered hook
 policy below.
 
-APM 0.33 has no per-file SHA-256 allowlist for executables, and its
-`executables.deny_all` would also park the hook and MCP servers this kit delivers,
-so the policy omits it. Executable content is constrained by the closed schemas
+APM 0.35.0 policy `executables` rules are package-scoped, not a per-file
+SHA-256 allowlist, and `executables.deny_all` would also block the hook and
+self-defined MCP servers this kit delivers, so the policy omits it. Executable content is constrained by the closed schemas
 that the repository's `task verify -- source` gate enforces (see below), not by
 a consumer-facing Agent Kit command.
 
@@ -113,6 +129,23 @@ Hooks and MCP are delivered by APM, not copied by hand:
   known default names (`main`, `master`, `trunk`, `HEAD`), implicit targets,
   refspecs, tags and hook bypass stay denied. Check the actual remote default
   branch separately. Configuration never authorizes a push in a session by itself.
+- **Tooling and comments.** Shared instructions require explicit user
+  authorization before changing tooling, dependency files, agent configuration,
+  CI or repository metadata, including generated changes. They also preserve
+  correct comments unless a rewrite is requested or related behavior makes them
+  inaccurate. The hook asks for recognized writes and generators; stronger
+  denials still apply. The exact covered names, conservative matches and bypasses
+  are in the [guard reference](../packages/shared/.apm/skills/kit-agent-runtime/references/guards.md).
+  In Copilot cloud and CLI autopilot, `ask` is denied rather than prompting.
+- **Activation.** Editing canonical source does not update the existing
+  user-scope installation used by this checkout. Audit the owned output before
+  an update; an operator must approve and perform the user-scope update. Verify
+  the installed revision and behavior in each actual host after the update.
+  Once a reviewed package containing the change is available, the operator can
+  preview its update with `apm update --global --dry-run <installed-package>`;
+  this may contact the package source. Review the plan and existing output
+  before approving the exact update. An uncommitted source edit is not itself
+  an installed or published package.
 - **Safety rules.** The same hook also denies credential-file access, recursive
   deletion, disk formatting, downloaded/encoded script execution, TLS bypass,
   privilege escalation, environment dumps, database mutations and unaudited
@@ -135,13 +168,15 @@ Hooks and MCP are delivered by APM, not copied by hand:
   or exits non-zero as a denial, but a timeout is always fail-open, so the
   registration sets an explicit `timeoutSec` of 10 (the host default is 30) and
   the schema caps it at 30. Claude Code blocks only on exit code 2; any other
-  failing status, including a Python traceback (exit 1) or a missing
-  interpreter, is a non-blocking error. The launcher and engine therefore
-  return 2 for every unreadable payload, invalid policy, or engine that cannot be loaded.
-  Claude Code 2.1.295 and later also accept `"onFailure": "block"` on a command
-  hook, which would cover a missing interpreter too; the closed schema in
-  `executables.py` does not accept that field yet, so adding it is a reviewed
-  schema change.
+  failing status is a non-blocking error unless the hook sets `onFailure`. The
+  hook sets `"onFailure": "block"` (Claude Code 2.1.295 and later), so a
+  missing interpreter or a traceback also blocks; the closed schema in
+  `executables.py` accepts only `block` for that field. The launcher and engine
+  still return 2 for every unreadable payload, invalid policy, or engine that
+  cannot be imported. The source hook omits `type`, because `command` is the
+  default; APM adds it for Claude. `git-guard.policy` sets only its rules and
+  relies on the engine defaults for `fail_mode`, `mode` and `max_input_bytes`
+  (see the [guard reference](../packages/shared/.apm/skills/kit-agent-runtime/references/guards.md)).
 - **Approval.** To require review before executables land, add an
   `executables: {allow: {}}` block to the consumer `apm.yml`, then run
   `apm approve <package>` (`--user` for user scope).
@@ -174,6 +209,7 @@ selected source-package closure.
 
 Sources: [APM governance](https://microsoft.github.io/apm/consumer/governance-on-the-consumer-ramp/),
 [APM hooks and commands](https://microsoft.github.io/apm/producer/author-primitives/hooks-and-commands/),
-[Copilot hooks](https://docs.github.com/en/copilot/reference/hooks-configuration)
-and [Claude hooks](https://code.claude.com/docs/en/hooks). Delivery was verified
-with APM 0.33.0 in disposable folders; native host activation remains a separate check.
+[Copilot hooks](https://docs.github.com/en/copilot/reference/hooks-reference)
+and [Claude hooks](https://code.claude.com/docs/en/hooks). `task apm:smoke`
+checks delivery with the pinned APM CLI in disposable folders; native host
+activation remains a separate check.

@@ -22,29 +22,12 @@ __pycache__/
 build/
 dist/
 
-# Virtual environments and tool caches
-.venv/
-venv/
-.tox/
-.nox/
-.uv-cache/
-.ruff_cache/
-.pytest_cache/
-.hypothesis/
-.import_linter_cache/
-.ty/
-.cspellcache
+# Tool output that does not ignore itself. The .venv, .tox and other cache
+# folders write their own `*` .gitignore, as does coverage's htmlcov/;
+# coverage data goes to build/coverage/ (see .coveragerc).
 .lycheecache
-jscpd-report/
 node_modules/
-.pre-commit-cache/
 *.log
-
-# Coverage
-.coverage
-.coverage.*
-coverage.xml
-htmlcov/
 
 # APM install output
 apm_modules/

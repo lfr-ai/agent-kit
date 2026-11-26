@@ -12,14 +12,13 @@ from typing import TYPE_CHECKING, Final
 
 import pytest
 
-from delivery_tools.catalog import ROOT
+from delivery_tools.catalog import ROOT, parameters
 from delivery_tools.documents import read_yaml
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
-pytestmark = pytest.mark.unit
 GITHUB: Final[Path] = ROOT.parents[1] / ".github/workflows/delivery-azure-deploy.yml"
 ADO: Final[Path] = ROOT / "azure-devops/steps/azure-deploy.yml"
 SHARED: Final[tuple[str, ...]] = (
@@ -29,6 +28,12 @@ SHARED: Final[tuple[str, ...]] = (
     "image_pattern",
 )
 _ASSIGNMENT = re.compile(r"^\s*(\w+_pattern)='([^']*)'\s*$")
+# GitHub "Check health" step variable -> Azure DevOps steps template parameter.
+HEALTH_BUDGET: Final[dict[str, str]] = {
+    "HEALTH_RETRIES": "healthRetries",
+    "HEALTH_RETRY_DELAY_SECONDS": "healthRetryDelaySeconds",
+    "HEALTH_MAX_TIME_SECONDS": "healthMaxTimeSeconds",
+}
 
 
 def _walk(value: object) -> Iterator[dict[str, object]]:
@@ -103,3 +108,36 @@ def test_shared_rules_present_in_both(scripts: tuple[str, str], rule: str) -> No
 @pytest.mark.parametrize("path", [GITHUB, ADO])
 def test_duplication_is_documented_at_both_copies(path: Path) -> None:
     assert "test_pipeline_input_parity.py" in path.read_text(encoding="utf-8")
+
+
+def test_health_check_retry_budget_defaults_are_identical() -> None:
+    (step,) = (
+        node
+        for node in _walk(read_yaml(GITHUB, workflow=True))
+        if node.get("name") == "Check health"
+    )
+    github = step["env"]
+    assert isinstance(github, dict)
+    ado = parameters(read_yaml(ADO))
+    for variable, parameter in HEALTH_BUDGET.items():
+        assert ado[parameter]["type"] == "number"
+        assert ado[parameter]["default"] == int(str(github[variable]))
+    text = ADO.read_text(encoding="utf-8")
+    for variable, parameter in HEALTH_BUDGET.items():
+        assert f"{variable}: ${{{{ parameters.{parameter} }}}}" in text
+
+
+@pytest.mark.parametrize(
+    ("path", "name", "key"),
+    [
+        (GITHUB, "Check health", "run"),
+        (ADO, "Check health ${{ parameters.environment }}", "bash"),
+    ],
+)
+def test_health_check_reads_its_retry_budget_from_the_environment(
+    path: Path, name: str, key: str
+) -> None:
+    script = _script(path, name, key)
+    for variable in HEALTH_BUDGET:
+        assert f'"${variable}"' in script
+    assert re.search(r"--(retry|retry-delay|max-time) \d", script) is None

@@ -1,0 +1,59 @@
+"""Liveness and readiness, answered before host validation and HTTPS redirects.
+
+Container Apps probes call the replica address over plain HTTP, so these paths
+must not depend on ``ALLOWED_HOSTS`` or ``SECURE_SSL_REDIRECT``.
+"""
+
+from collections.abc import Callable
+from http import HTTPStatus
+
+{% if data == 'postgresql' -%}
+from django.db import DatabaseError, connections
+{% endif -%}
+from django.http import HttpRequest, HttpResponse, JsonResponse
+
+from app.views import problem
+
+_PROBE_METHODS = frozenset({"GET", "HEAD"})
+
+
+class HealthMiddleware:
+    """Serve ``/health/live`` and ``/health/ready``; pass other requests on."""
+
+    def __init__(self, get_response: Callable[[HttpRequest], HttpResponse]) -> None:
+        """Keep the next handler in Django's middleware chain.
+
+        Args:
+            get_response (Callable[[HttpRequest], HttpResponse]): Next handler.
+        """
+        self._get_response = get_response
+
+    def __call__(self, request: HttpRequest) -> HttpResponse:
+        """Return the probe result, or the next handler's response otherwise."""
+        if request.method in _PROBE_METHODS:
+            if request.path == "/health/live":
+                return _status("ok")
+            if request.path == "/health/ready":
+                return (
+                    _status("ready")
+                    if _ready()
+                    else problem(HTTPStatus.SERVICE_UNAVAILABLE)
+                )
+        return self._get_response(request)
+
+
+def _status(value: str) -> JsonResponse:
+    return JsonResponse({"status": value}, headers={"Cache-Control": "no-store"})
+
+
+def _ready() -> bool:
+    """Return whether every dependency answers; liveness never calls this."""
+{%- if data == 'postgresql' %}
+    try:
+        with connections["default"].cursor() as cursor:
+            cursor.execute("SELECT 1")
+    except DatabaseError:
+        # Django discards the failed connection when the request finishes.
+        return False
+{%- endif %}
+    return True

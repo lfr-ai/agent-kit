@@ -13,7 +13,7 @@ license: MIT
 3. Follow the [task reference](references/replace-topic.md) for the decision at hand.
 4. Perform the smallest complete change using existing repository mechanisms;
    start copyable output from the [template](assets/replace-output.md.template).
-5. Run the [checker](assets/check_replace.py) with explicit paths, or the
+5. Run the [checker](scripts/check_replace.py) with explicit paths, or the
    repository's equivalent check, and fix every finding.
 6. Exercise ordinary, invalid and recovery cases.
 7. Stop and ask when ownership, approval or a destructive consequence is unclear.

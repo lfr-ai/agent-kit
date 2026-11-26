@@ -1,5 +1,7 @@
 # Changelog
 
+<!-- cspell:words Crossplane Pulumi -->
+
 Notable changes, following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
@@ -7,6 +9,13 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Final-answer guard:** `scripts/answer_guard.py` sends a turn back when its
+  Copilot Autopilot `task_complete` summary or Claude Stop message lacks the
+  `tldr;` handoff or points to an answer "above" or "below", because hosts
+  collapse earlier turn text. Registered through
+  `.github/hooks/answer-guard.json` and the Claude `Stop` hook, pinned by the
+  native contract; AGENTS.md and the consumer template now require a
+  self-contained last message.
 - **Executable starter options:** opt-in PostgreSQL, Redis rate limiting,
   Entra bearer validation and internal text generation with typed application
   settings, selected dependency lifecycles and local service profiles.
@@ -57,8 +66,9 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   endpoint, diagnostics and a deletion lock.
 - **PostgreSQL extensions:** an optional `extensions` input allow-lists server
   extensions such as `vector` and `age` in both Bicep and Terraform.
-- **Starter debugging:** API projects include one VS Code `API` launch that
-  runs the same Uvicorn command as `task start` under debugpy.
+- **Starter debugging:** generated API projects include one VS Code `API` launch
+  that runs the same Uvicorn command as the generated project's `task start`,
+  under debugpy.
 - **Azure-native selection guide:** infrastructure review and retrieval skills
   prefer managed, Entra-only Azure services (AI Search hybrid ranking with RRF,
   Storage without shared keys, Managed Redis) before self-hosted software.
@@ -124,6 +134,17 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Azure-only cloud scope:** AWS, Google Cloud, OpenTofu, Pulumi, CDK,
+  CloudFormation and Crossplane guidance, templates and blueprints are removed.
+  IaC is Bicep or Terraform `azurerm`/`azapi`; the runtime accepts only
+  `azure/`, `azure_ai/` and `openai/` model routes. The `test_azure_only` guard
+  rejects new non-Azure provider content.
+- **Azure OpenAI SDK:** the runtime `ai` extra calls the Azure OpenAI v1 endpoint
+  through the official `openai` SDK instead of LiteLLM, which removes boto3,
+  tokenizers and other non-Azure SDKs from the lock. `LiteLLMTextGenerator` and
+  `create_litellm_embedder` are now `AzureOpenAITextGenerator` and
+  `create_azure_openai_embedder`. The `kit-llm-client` template uses the same
+  SDK, and the `kit-llm-gateway` proxy accepts only Azure routes (Ollama removed).
 - **Runtime names:** public `platform_kit_runtime.ai` names and internal adapters
   use uppercase acronyms (`AIError`, `AIMessage`, `EntraJWTValidator`) before the
   first release; enum values and wire formats are unchanged.
@@ -150,14 +171,17 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   models that a host may not provide.
 - **Solo-maintainer reviews:** the committed default-branch ruleset permits an
   admin bypass through pull requests only. Applying it remains an operator step.
-- **Build backend updates:** `hatchling` is updated manually because Dependabot
-  does not synchronize its build constraint in the lockfile.
+- **Build backend:** both Python packages build with uv's dependency-free
+  `uv_build` backend, pinned with the CI uv, instead of Hatchling plus a
+  five-package build constraint. The root sdist now ships only its package
+  source, `pyproject.toml` and license, not the whole checkout. The root package
+  is marked `Private :: Do Not Upload` so PyPI refuses it.
 - **Experiment configuration:** typed templates use one schema for versioned
   LLM evaluation sweeps, including model, prompt, dataset, temperature and seed.
 - **Maintainer module layout:** module names no longer repeat their layer's
   role. Adapters live in `infrastructure/apm.py`, `catalog.py` and `output.py`;
   `application/services/` is flattened into `application/`; the unused catalog
-  port is removed; and the runtime LiteLLM adapter is `infrastructure/litellm.py`.
+  port is removed; and the runtime model adapter is `infrastructure/azure_openai.py`.
   `core/primitives.py` now owns source primitive file names and each native
   runtime's agent and prompt locations.
 
@@ -202,7 +226,10 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Private reporting:** public issue intake directs security reports to the
   private advisory channel.
 
-## 0.1.0 - 2026-10-08
+## 0.1.0 - Unreleased
+
+Not yet tagged or published; replace `Unreleased` with the release date when
+the operator publishes it.
 
 ### Added
 

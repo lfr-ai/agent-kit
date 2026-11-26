@@ -1,6 +1,6 @@
-"""Provider-neutral prompt selection. Copy to ``llm/managed_prompts.py``.
+"""Provider-neutral prompt selection. Copy to ``chat/application/managed_prompts.py``.
 
-Use with the existing ``llm.port`` contract. Application code imports this
+Use with the existing ``chat.core`` contract. Application code imports this
 module, not an SDK. No fallback or additional cache is installed by this asset.
 """
 
@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Literal, Protocol, final
 
-from llm.port import ChatMessage, PromptTemplate
+from chat.core import ChatMessage, PromptTemplate
 
 
 class ManagedPromptError(Exception):

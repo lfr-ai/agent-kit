@@ -10,11 +10,15 @@ from platform_kit_runtime.core.limits import (
     MAX_SDK_RETRIES,
 )
 from platform_kit_runtime.core.validation import (
+    is_azure_model_selector,
+    is_azure_v1_base,
     is_bounded_seconds,
+    is_gateway_model_selector,
+    is_gateway_v1_base,
     is_int_in_range,
     is_nonblank,
     is_openai_v1_deployment,
-    is_service_endpoint,
+    is_v1_api_version,
 )
 
 _DEFAULT_MAX_OUTPUT_TOKENS = 1024
@@ -138,25 +142,37 @@ class TextRequest:
 
 @dataclass(frozen=True, kw_only=True, slots=True)
 class TextGenerationConfig:
-    """Explicit SDK provider settings; no environment discovery by the runtime.
+    """Explicit chat settings; no environment discovery by the runtime.
 
     Attributes:
-        model (str): LiteLLM model selector, for example ``azure/deployment``.
+        model (str): Deployment selector ``<route>/<deployment>`` where the
+            route is ``azure`` (Azure OpenAI), ``azure_ai`` (Foundry) or
+            ``openai`` (full Azure v1 base URL). Alternatively,
+            ``gateway/<job-alias>`` calls an explicitly configured compatible
+            gateway, with no vendor registry or upstream discovery.
         api_key (str | None): Caller-resolved API key, never included in repr or
-            errors. Must be absent when ``entra_authentication`` is enabled.
-        api_base (str | None): Optional HTTPS endpoint; HTTP only for loopback.
-        api_version (str | None): Optional provider API version, notably Azure.
+            errors. Gateway mode requires its virtual key. Must be absent when
+            ``entra_authentication`` is enabled.
+        api_base (str): Required HTTPS endpoint; HTTP only for loopback. No
+            ambient base URL is used. ``azure``/``azure_ai`` take a resource
+            endpoint without a path and append ``/openai/v1/``; ``openai``
+            uses it unchanged and its path must be exactly ``/openai/v1/``
+            unless the host is loopback. ``gateway`` preserves the whole base,
+            including prefixes, and requires a path ending in ``/v1`` or ``/v1/``.
+        api_version (str | None): Optional v1 ``api-version``: ``preview`` or
+            ``latest`` for direct Azure. Gateway mode forbids every version.
+            Dated versions are rejected; the v1 API needs none.
         timeout_seconds (float): Positive finite overall and SDK deadline, at
             most 300 seconds, including SDK retries.
         num_retries (int): SDK retry cap from zero to three; defaults to zero.
         entra_authentication (bool): Require a caller-owned async token provider,
             an ``openai/<deployment>`` model and an HTTPS ``/openai/v1/`` base.
-            No API version or key is accepted. Defaults to ``False``.
+            No key is accepted. Defaults to ``False``.
     """
 
     model: str = field(repr=False)
     api_key: str | None = field(default=None, repr=False)
-    api_base: str | None = field(default=None, repr=False)
+    api_base: str = field(repr=False)
     api_version: str | None = field(default=None, repr=False)
     timeout_seconds: float = DEFAULT_REQUEST_TIMEOUT_SECONDS
     num_retries: int = 0
@@ -166,15 +182,10 @@ class TextGenerationConfig:
         """Validate settings before optional SDK import or network access.
 
         Raises:
-            AIConfigurationError: A supplied value is invalid.
+            AIConfigurationError: A value is missing or invalid.
         """
-        if not is_nonblank(self.model):
-            raise AIConfigurationError
-        if self.api_base is not None and not is_service_endpoint(
-            self.api_base, allow_loopback_http=True
-        ):
-            raise AIConfigurationError
-        if self.api_version is not None and not is_nonblank(self.api_version):
+        self._validate_endpoint()
+        if self.api_version is not None and not is_v1_api_version(self.api_version):
             raise AIConfigurationError
         bounded_timeout = is_bounded_seconds(
             self.timeout_seconds, maximum=MAX_REQUEST_TIMEOUT_SECONDS
@@ -183,6 +194,16 @@ class TextGenerationConfig:
         if not bounded_timeout or not bounded_retries:
             raise AIConfigurationError
         self._validate_authentication()
+
+    def _validate_endpoint(self) -> None:
+        if is_gateway_model_selector(self.model):
+            if not is_gateway_v1_base(self.api_base) or self.api_version is not None:
+                raise AIConfigurationError
+            return
+        if not is_azure_model_selector(self.model) or not is_azure_v1_base(
+            model=self.model, api_base=self.api_base, allow_loopback_http=True
+        ):
+            raise AIConfigurationError
 
     def _validate_authentication(self) -> None:
         if not isinstance(self.entra_authentication, bool):
@@ -194,7 +215,7 @@ class TextGenerationConfig:
         self._validate_entra_endpoint()
 
     def _validate_entra_endpoint(self) -> None:
-        if self.api_key is not None or self.api_version is not None:
+        if self.api_key is not None:
             raise AIConfigurationError
         if not is_openai_v1_deployment(model=self.model, api_base=self.api_base):
             raise AIConfigurationError
@@ -206,6 +227,24 @@ class AsyncTokenProvider(Protocol):
     async def __call__(self) -> str:
         """Return a current bearer token; adapters turn failures into safe errors."""
         ...
+
+
+def validate_token_provider(
+    *, config: TextGenerationConfig, token_provider: AsyncTokenProvider | None
+) -> None:
+    """Require authentication mode and the caller-owned provider to agree.
+
+    Args:
+        config (TextGenerationConfig): Validated authentication settings.
+        token_provider (AsyncTokenProvider | None): Supplier passed to the client.
+
+    Raises:
+        AIConfigurationError: The supplier is absent, unexpected or not callable.
+    """
+    if config.entra_authentication != (token_provider is not None):
+        raise AIConfigurationError
+    if token_provider is not None and not callable(token_provider):
+        raise AIConfigurationError
 
 
 @dataclass(frozen=True, kw_only=True, slots=True)

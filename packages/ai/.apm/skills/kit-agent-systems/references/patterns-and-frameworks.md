@@ -35,7 +35,8 @@ Rules that hold for every shape:
 
 ## Framework selection
 
-Primary framework documentation rechecked 2026-11-02. Select the existing
+Primary framework documentation rechecked 2026-11-02 (Microsoft Agent Framework
+2026-11-24). Select the existing
 consumer stack first. No toolkit installs, popularity ranking or universal
 framework set is implied.
 
@@ -46,6 +47,7 @@ framework set is implied.
 | DSPy | Optimizing a typed prediction program with a versioned metric/dataset | Production side effects and online train/test leakage |
 | LangChain | Existing model/tool integrations or a standard agent loop | Provider policy, tool authorization and hidden retries |
 | LangGraph | Explicit state, checkpoints, durable interrupts and approval | Non-idempotent effects inside replayed nodes |
+| Microsoft Agent Framework (`agent-framework` 1.x, GA) | Azure/Foundry agents, typed graph workflows, checkpoints and human approval | Provider policy, tool authorization and domain records |
 | Temporal | Durable business operations across workers and long waits | Model/network calls in deterministic Workflow code |
 | MCP | Tool interoperability across hosts | Control flow, authorization and durability |
 
@@ -84,10 +86,12 @@ Decision rules:
 
 ## Primary sources
 
+- [Microsoft: AI agent orchestration patterns](https://learn.microsoft.com/azure/architecture/ai-ml/guide/ai-agent-design-patterns)
 - [Anthropic: Building effective agents](https://www.anthropic.com/engineering/building-effective-agents)
 - [OpenAI: A practical guide to building agents](https://cdn.openai.com/business-guides-and-resources/a-practical-guide-to-building-agents.pdf)
 - [OpenAI Agents SDK](https://openai.github.io/openai-agents-python/) and [handoffs](https://openai.github.io/openai-agents-python/handoffs/)
 - [LangGraph overview](https://docs.langchain.com/oss/python/langgraph/overview)
+- [Microsoft Agent Framework overview](https://learn.microsoft.com/agent-framework/overview/)
 - [LangChain Python overview](https://docs.langchain.com/oss/python/langchain/overview)
 - [DSPy optimization](https://dspy.ai/learn/optimization/overview/)
 - [LlamaIndex framework](https://developers.llamaindex.ai/python/framework/)

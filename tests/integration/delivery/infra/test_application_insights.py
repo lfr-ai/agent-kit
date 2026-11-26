@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import re
 from typing import TYPE_CHECKING, Final
 import uuid
 
@@ -14,7 +15,6 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
     import subprocess
 
-pytestmark = pytest.mark.integration
 SOURCE: Final[Path] = (
     Path(__file__).resolve().parents[4] / "packages/delivery/infra/application-insights"
 )
@@ -39,7 +39,15 @@ MESSAGES: Final[dict[str, str]] = {
         "principalId must be the object (principal) ID GUID of the existing app "
         "identity."
     ),
+    "local_auth": (
+        "allowLocalAuth is only for dev; test, staging and prod accept Entra ID "
+        "authenticated ingestion only."
+    ),
 }
+# Terraform redacts the connection string; with dev local auth it alone can ingest.
+SENSITIVE_CONNECTION_STRING: Final[re.Pattern[str]] = re.compile(
+    r'output "connection_string" \{[^}]*\n\s*sensitive\s*=\s*true\n[^}]*\}'
+)
 # Platform defaults that the sources must never restate.
 RESTATED_DEFAULTS: Final[tuple[str, ...]] = (
     "Flow_Type",
@@ -52,6 +60,7 @@ RESTATED_DEFAULTS: Final[tuple[str, ...]] = (
     "DisableIpMasking",
 )
 _Case = tuple[str, str | None]
+_LocalAuthCase = tuple[str, bool, str | None]
 # Shared positive/negative tables drive both the Bicep and Terraform guards.
 WORKSPACE_CASES: Final[tuple[_Case, ...]] = (
     (WORKSPACE, None),
@@ -66,11 +75,23 @@ PRINCIPAL_CASES: Final[tuple[_Case, ...]] = (
     ("A1B2C3D4-0000-4000-8000-00000000000F", None),
     ("", "principal"),
     ("not-a-guid", "principal"),
+    ("zzzzzzzz-0000-0000-0000-000000000000", "principal"),
     ("00000000000000000000000000000000", "principal"),
     (
         f"{GROUP}/providers/Microsoft.ManagedIdentity/userAssignedIdentities/app",
         "principal",
     ),
+)
+# Connection-string-only ingestion is an explicit dev opt-in that no other stage accepts.
+LOCAL_AUTH_CASES: Final[tuple[_LocalAuthCase, ...]] = (
+    ("dev", True, None),
+    ("dev", False, None),
+    ("test", False, None),
+    ("staging", False, None),
+    ("prod", False, None),
+    ("test", True, "local_auth"),
+    ("staging", True, "local_auth"),
+    ("prod", True, "local_auth"),
 )
 
 
@@ -88,6 +109,10 @@ def _bicep_cases() -> list[tuple[str, str | None]]:
             (f"requirePrincipalId('{value}')", error)
             for value, error in PRINCIPAL_CASES
         ),
+        *(
+            (f"requireLocalAuth('{stage}', {str(allow).lower()})", error)
+            for stage, allow, error in LOCAL_AUTH_CASES
+        ),
     ]
 
 
@@ -104,6 +129,13 @@ def _terraform_cases() -> list[tuple[Mapping[str, object], str | None]]:
             ({"principal_id": value}, error and "principal_id")
             for value, error in PRINCIPAL_CASES
         ),
+        *(
+            ({"stage": stage, "allow_local_auth": allow}, error and "allow_local_auth")
+            for stage, allow, error in LOCAL_AUTH_CASES
+        ),
+        # Omitted (or null) selects the false default, which is valid in every stage.
+        ({"stage": "prod", "allow_local_auth": None}, None),
+        ({"stage": "dev"}, None),
         ({"stage": "test"}, None),
         ({"stage": "staging"}, None),
         ({"stage": "prod"}, None),
@@ -145,7 +177,7 @@ def test_bicep_format_lint_build_and_examples(relocated: Path) -> None:
     assert component["properties"] == {
         "Application_Type": "web",
         "WorkspaceResourceId": "[variables('workspaceId')]",
-        "DisableLocalAuth": "[not(equals(parameters('stage'), 'dev'))]",
+        "DisableLocalAuth": "[not(variables('localAuth'))]",
     }
     publisher = resources["publisher"]["properties"]
     assert publisher["principalType"] == "ServicePrincipal"
@@ -159,8 +191,15 @@ def test_bicep_format_lint_build_and_examples(relocated: Path) -> None:
     for required in ("location", "name", "stage", "logAnalyticsWorkspaceId"):
         assert "defaultValue" not in parameters[required]
     assert "defaultValue" not in parameters["principalId"]
+    # Local auth is an explicit dev-only opt-in; the default is off in every stage.
+    assert parameters["allowLocalAuth"]["type"] == "bool"
+    assert parameters["allowLocalAuth"]["defaultValue"] is False
     # Guards stay in the template, so a direct deployment fails ARM validation too.
-    assert iac.guarded(template["variables"]) == {"workspaceId", "objectId"}
+    assert iac.guarded(template["variables"]) == {
+        "workspaceId",
+        "objectId",
+        "localAuth",
+    }
     iac.build_examples(folder, _run)
 
 
@@ -173,6 +212,11 @@ def test_bicep_format_lint_build_and_examples(relocated: Path) -> None:
             "requirePrincipalId('not-a-guid')",
             "principal",
         ),
+        (
+            r"requireLocalAuth\(stage, false\)",
+            "requireLocalAuth(stage, true)",
+            "local_auth",
+        ),
     ],
 )
 def test_bicep_production_example_rejects_unsafe_values(
@@ -184,7 +228,7 @@ def test_bicep_production_example_rejects_unsafe_values(
 
 
 def test_bicep_guards_accept_and_reject_shared_cases(relocated: Path) -> None:
-    imports = ("requirePrincipalId", "requireWorkspaceId")
+    imports = ("requireLocalAuth", "requirePrincipalId", "requireWorkspaceId")
     expected_name = uuid.uuid5(
         ARM_GUID_NAMESPACE, f"{COMPONENT}-{PRINCIPAL}-{PUBLISHER_ROLE}"
     )
@@ -207,6 +251,12 @@ def test_bicep_guards_accept_and_reject_shared_cases(relocated: Path) -> None:
 
 def test_terraform_sources_are_canonically_formatted(relocated: Path) -> None:
     iac.ok(_run("terraform", relocated / "terraform", "fmt", "-check", "-recursive"))
+
+
+def test_terraform_connection_string_output_is_sensitive() -> None:
+    """Provider-free pin; the mocked plan also asserts ``issensitive``."""
+    outputs = (SOURCE / "terraform/outputs.tf").read_text(encoding="utf-8")
+    assert SENSITIVE_CONNECTION_STRING.search(outputs), outputs
 
 
 def test_terraform_variable_contract_without_provider(tmp_path: Path) -> None:

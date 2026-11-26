@@ -19,7 +19,7 @@ and [design rationale](design-rationale.md).
 | frontend | shared, frontend | Accessible React and TypeScript clients |
 | fullstack | shared, backend, frontend, coordination | Applications maintained across client and server |
 | iac | shared, iac | Infrastructure, containers, CI and observability |
-| terraform | shared, iac, terraform | Terraform or OpenTofu |
+| terraform | shared, iac, terraform | Terraform on Azure |
 | bicep | shared, iac, bicep | Bicep and ARM on Azure |
 | remote-access | shared, iac, remote-access | SSH, bastion and remote access |
 | workflows | shared, workflows | Specification, code-graph, duplication and simplification workflows |
@@ -48,12 +48,30 @@ dependencies:
   apm:
     - lfr-ai/agent-kit/profiles/backend#v0.1.0
   mcp: []
+executables:
+  allow: {}
 ```
 
-Then use APM to install, compile and audit. Commit the consumer's manifest and
-APM lockfile. See the [complete walkthrough](../../docs/setup-completeness.md)
-for policy, updates, rollback and the distinction between source and consumer
-repositories.
+Keep `executables: {allow: {}}` at the top level of the **consumer's root
+manifest** before installation. This is the executable approval boundary,
+separate from `apm-policy.yml`; see
+[delivered hooks and MCP approval](../../docs/policy.md#delivered-hooks-and-mcp-servers).
+
+1. Install the pinned profile with that boundary in place and inspect the
+   selected packages and requested hooks/MCP definitions.
+2. After explicit operator approval, run `apm approve <package>` for each
+   reviewed package requiring executable approval (`--user` for user scope).
+   Do not treat selecting or installing a profile as that approval.
+3. Compile and audit with the consumer's reviewed policy, then commit its
+   manifest and APM lockfile. Review native-host trust, authentication, tool
+   permissions and startup separately before connecting MCP servers.
+
+`dependencies.mcp: []` means the consumer adds no direct servers; the profile
+still declares its selected MCP definitions. Delivered, executable-approved,
+authenticated and actually started are distinct states; the manifest alone
+does not establish which servers are active. See the
+[complete walkthrough](../../docs/setup-completeness.md)
+for policy, updates, rollback and source-versus-consumer responsibilities.
 
 ## Native role packages
 

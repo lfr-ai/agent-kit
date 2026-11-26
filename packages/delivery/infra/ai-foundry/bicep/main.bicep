@@ -111,6 +111,8 @@ param name string
 param stage string
 
 @description('Object (principal) ID of the existing app identity that calls the models.')
+@minLength(36)
+@maxLength(36)
 param principalId string
 
 @description('Model deployments; none by default. Model, version and quota are regional.')

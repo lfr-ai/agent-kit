@@ -1,5 +1,40 @@
 # Decisions
 
+## 2026-11-23: Azure is the only cloud provider
+
+- Bicep (primary) and Terraform `azurerm`/`azapi` are the only IaC paths.
+  Other clouds' guidance, blueprints and workflows were removed, along with
+  multi-cloud IaC tools. Kubernetes (AKS), Helm, GitHub Actions and Azure
+  DevOps stay.
+- The runtime accepts only `azure/`, `azure_ai/` and `openai/` model routes.
+  They all call the Azure OpenAI / Foundry v1 API through the official
+  `openai` SDK, which replaced LiteLLM, so no non-Azure SDK remains in the lock.
+- Defensive mentions stay, such as credential-path deny lists and the
+  provider-lock write guard; each one is an explicit, still-used exemption.
+- Adding a cloud means adding IaC, delivery and gateway capabilities, plus a
+  deliberate change to the guard.
+- Evidence: the [Azure-only guard](../tests/unit/repo_guards/test_azure_only.py)
+  scans the whole checkout, including generated output.
+
+## 2026-11-23: uv_build builds both Python packages
+
+- Both packages pin `uv_build==0.13.3`, the backend the CI uv bundles. It has
+  no dependencies, so `build-constraint-dependencies` and the lock's
+  `[manifest] build-constraints` were removed.
+- Hatchling packed the whole checkout into the root sdist (2,176 entries,
+  including tests, `.github`, `.claude`, `memories` and `.secrets.baseline`).
+  uv_build ships only the module, `pyproject.toml`, `pyproject.toml.orig` and
+  declared files (57 entries).
+- The root package is a maintainer asset, not a PyPI product. A
+  `Private :: Do Not Upload` classifier replaces its index-only keywords,
+  classifiers and README description. The runtime keeps full index metadata.
+- The release checker requires the exact source bytes in `pyproject.toml.orig`
+  and a rewrite that parses equal, and accepts only empty wheel directory
+  entries that hold checked files.
+- Evidence: `task release:build`,
+  [release checks](../tests/unit/repo_guards/test_release_checks.py) and the
+  offline [runtime package test](../tests/integration/runtime/test_package.py).
+
 ## 2026-11-12: Tiered development loop
 
 - Edit: advisory file-scoped Ruff hook. Iterate: `task check` or one test.
@@ -44,7 +79,7 @@
   Delivery includes an opt-in general blob storage composition; Cosmos DB,
   Service Bus and App Configuration are not provided as compositions.
 - Evidence: [delivery inventory](../packages/delivery/README.md),
-  [cloud target guidance](../packages/iac/.apm/skills/kit-delivery-pipelines/references/cloud-targets.md)
+  [Azure target guidance](../packages/iac/.apm/skills/kit-delivery-pipelines/references/azure-targets.md)
   and the offline `tests/integration/delivery` module tests.
 
 ## 2026-11-06: Lean always-on context; reviewed second pass; checked acronyms
@@ -101,7 +136,13 @@
 - CI runs `verify`, `precommit` and `smoke` as parallel jobs with explicit
   timeouts. `Required toolkit checks` must need every other job, so a new job
   cannot fail without blocking merges; governance tests enforce both rules.
+- The squash-commit title check lives in its own workflow so the `edited`
+  trigger re-checks a retitled pull request without rerunning the CI matrix; the
+  ruleset requires `Conventional pull request title` as a second status. That
+  status is an `always()` summary of the audit and title jobs, because a
+  required check whose job is skipped after a failed dependency would pass.
 - Evidence: [CI workflow](../.github/workflows/toolkit-ci.yml),
+  [PR title workflow](../.github/workflows/toolkit-pr-title.yml),
   [governance regressions](../tests/unit/repo_guards/test_governance.py) and
   [toolchain alignment tests](../tests/unit/repo_guards/test_devcontainer.py).
 
@@ -198,15 +239,19 @@
   and guard facades call the canonical implementation.
 - Render shared role bodies with native permissions rather than copying one
   provider's frontmatter to another.
-- Evidence: [exclusions and disposition](../docs/capability-review.md#exclusions-and-disposition) and its coverage/native tests.
+- Evidence: [exclusions and
+  disposition](../docs/capability-review.md#exclusions-and-disposition) and its
+  coverage/native tests.
 
 ## 2026-10-26: One kit, installed once, improved at its source
 
 - Reusable guidance lives only in this repository. Projects install it at user
   scope and never keep local copies or workarounds; a fix is a reviewed pull
   request here, then `apm update -g`.
-- No write-capable MCP server and no paid agentic workflow: the agent's own file
-  and `gh` tools already do the work, and a server would bypass the checks.
+- No paid agentic workflow. The default MCP servers (`shared`) are documentation
+  lookups and a read-only GitHub server; servers that can change external state,
+  such as Postman, are opt-in through their package. See
+  [MCP adoption](../docs/mcp-adoption.md).
 - Git is allowed here only: commit on request; push, pull request and auto-merge
   after approval of the exact command. Prefix rules and terminal approvals are
   speed bumps; the boundary is hosted.
@@ -216,7 +261,9 @@
   approval, so the owner's review is the human gate. The only bypass is the
   admin role in `pull_request` mode, so the owner can merge their own pull
   requests and nobody can push directly.
-- Package manifests keep `dependencies: {}`; consumers name `shared` and each
-  profile package, because declaring siblings would relax a strict gate.
+- Source package manifests declare no APM package dependencies (only their MCP
+  servers). A consumer pins one generated profile meta-package, which pins
+  `shared` and the selected source packages; see the
+  [profile guide](../.agents/agentic-setup/profiles.md).
 - Evidence: [improvement loop](../docs/feedback.md), the native-rule behavior
   tests, and a user-scope install in a throwaway profile.

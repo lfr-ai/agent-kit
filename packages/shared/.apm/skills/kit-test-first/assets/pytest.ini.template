@@ -6,6 +6,8 @@
 [pytest]
 minversion = 8.0
 testpaths = tests
+# Preserve failure evidence, not successful tests' temporary trees.
+tmp_path_retention_policy = failed
 
 # -ra                     summary line for every non-passing outcome
 # --strict-markers        an unregistered or misspelled marker is an error
@@ -41,5 +43,3 @@ filterwarnings =
 
 # Dump tracebacks of a hung test after this many seconds (built-in faulthandler).
 faulthandler_timeout = 120
-
-log_level = INFO

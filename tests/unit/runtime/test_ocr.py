@@ -32,8 +32,6 @@ from platform_kit_runtime.infrastructure.retrieval.ocr import (
     open_document_intelligence,
 )
 
-pytestmark = pytest.mark.unit
-
 SENSITIVE: Final[str] = "service-diagnostic-with-token-abc123"
 CONFIG: Final[OCRConfig] = OCRConfig(endpoint="https://ocr.example.net")
 FIRST: Final[str] = "# Title\n\nBody"

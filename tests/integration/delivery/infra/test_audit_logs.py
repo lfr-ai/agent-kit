@@ -16,7 +16,6 @@ import pytest
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-pytestmark = pytest.mark.integration
 SOURCE: Final[Path] = (
     Path(__file__).resolve().parents[4] / "packages/delivery/infra/audit-logs"
 )
@@ -174,7 +173,7 @@ def test_sources_are_self_contained_and_never_restate_defaults(
         "activity-log.bicep"
     ]
     assert 'module "' not in terraform
-    assert 'version = "= 2.13.0"' in terraform
+    assert 'version = ">= 2.13.0, < 3.0.0"' in terraform
     for forbidden in ("listKeys", "listSecrets", "Microsoft.Authorization/locks"):
         assert forbidden not in bicep + terraform
     for forbidden in ("azapi_resource_action", 'response_export_values = ["*"]'):

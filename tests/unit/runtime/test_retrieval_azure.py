@@ -40,8 +40,6 @@ from platform_kit_runtime.infrastructure.retrieval.azure_search import (
     security_filter,
 )
 
-pytestmark = pytest.mark.unit
-
 type Item = dict[str, object]
 
 SENSITIVE: Final[str] = "service-diagnostic-with-token-abc123"

@@ -11,30 +11,17 @@ from opentelemetry.trace import Span, SpanKind, Status, StatusCode, Tracer
 from platform_kit_runtime.core.ai import AIError, TextResult
 from platform_kit_runtime.core.correlation import current_request_id
 from platform_kit_runtime.core.telemetry import InferenceSpan
+from platform_kit_runtime.core.validation import (
+    is_gateway_model_selector,
+    split_model_selector,
+)
 
 _INSTRUMENTATION_SCOPE = "platform_kit_runtime"
 _EXTRA_MODULES = ("opentelemetry.sdk.trace", "opentelemetry.exporter.otlp.proto.http")
 _OPERATION = "chat"
-# Gateway name when the model selector carries no provider prefix.
-_UNPREFIXED_PROVIDER = "litellm"
-# LiteLLM prefixes mapped to GenAI semantic-convention well-known provider names;
-# other prefixes are reported unchanged, as the convention permits.
-_PROVIDERS = {
-    "anthropic": "anthropic",
-    "azure": "azure.ai.openai",
-    "azure_ai": "azure.ai.inference",
-    "bedrock": "aws.bedrock",
-    "cohere": "cohere",
-    "deepseek": "deepseek",
-    "gemini": "gcp.gemini",
-    "groq": "groq",
-    "mistral": "mistral_ai",
-    "openai": "openai",
-    "perplexity": "perplexity",
-    "vertex_ai": "gcp.vertex_ai",
-    "watsonx": "ibm.watsonx.ai",
-    "xai": "x_ai",
-}
+# Provider names describe the instrumented protocol, not a gateway's upstream vendor.
+_AZURE_PROVIDER = "azure.ai.openai"
+_GATEWAY_PROVIDER = "openai"
 
 
 def tracing_available() -> bool:
@@ -91,15 +78,17 @@ class OpenTelemetryInferenceTracer:
         """Open a ``chat {model}`` client span with GenAI request attributes.
 
         Args:
-            model (str): LiteLLM selector; its prefix selects the provider name.
+            model (str): Validated selector; the deployment or gateway job alias
+                is reported as the request model.
             max_output_tokens (int): Requested output token cap.
 
         Yields:
             InferenceSpan: Recorder for the call's usage or failure type.
         """
-        prefix, separator, name = model.partition("/")
-        provider = _PROVIDERS.get(prefix, prefix) if separator else _UNPREFIXED_PROVIDER
-        request_model = name if separator else model
+        request_model = split_model_selector(model)[1]
+        provider = (
+            _GATEWAY_PROVIDER if is_gateway_model_selector(model) else _AZURE_PROVIDER
+        )
         with self._tracer.start_as_current_span(
             f"{_OPERATION} {request_model}",
             kind=SpanKind.CLIENT,

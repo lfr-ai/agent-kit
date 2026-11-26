@@ -118,8 +118,10 @@ class JWTPolicy:
         audience: Expected ``aud`` value identifying this API.
         algorithms: Allowed asymmetric ``alg`` values.
         leeway_seconds: Clock skew tolerated for ``exp``, ``nbf``, and ``iat``.
-        token_type: Expected ``typ`` header such as ``at+jwt`` (RFC 9068), or
-            ``None`` when the issuer does not set it.
+        token_type: Expected ``typ`` header such as ``at+jwt`` (RFC 9068), compared
+            case-insensitively. Microsoft Entra access tokens use ``JWT``, which
+            ID tokens share, so rely on ``audience`` to exclude them. ``None``
+            skips the check when the issuer does not set ``typ``.
         required_claims: Claims that must be present.
     """
 
@@ -191,6 +193,7 @@ class JwksKeyResolver:
             with self._lock:
                 now = self._clock()
                 if now - self._last_refresh >= self._min_refresh:
+                    # Throttle failed fetches to prevent issuer flooding.
                     self._last_refresh = now
                     key = self._find(kid, refresh=True)
         if key is None:
@@ -247,8 +250,8 @@ class PyJWTVerifier:
             raise TokenRejectedError(RejectionReason.UNSUPPORTED_ALGORITHM)
         expected = self._policy.token_type
         if expected is not None and str(header.get("typ", "")).lower() not in {
-            expected,
-            f"application/{expected}",
+            expected.lower(),
+            f"application/{expected.lower()}",
         }:
             raise TokenRejectedError(RejectionReason.WRONG_TYPE)
 

@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from agent_kit.application.provenance import ProvenanceService
+from agent_kit.application.provenance.workspace import json_value
 from agent_kit.core.models import CheckReport, ComposedSnapshot, SourceDocument
 
 _REQUIRED = ("apm.yml", "apm-policy.yml", "LICENSE")
@@ -227,6 +228,39 @@ def test_findings_are_sorted_by_path_code_and_message() -> None:
 
     keys = [(item.path, item.code, item.message) for item in report.findings]
     assert keys == sorted(keys)
+
+
+@pytest.mark.parametrize(
+    ("provenance", "provenance_error"),
+    [
+        (None, True),
+        (_provenance(source=None, files=["apm.yml"]), False),
+    ],
+    ids=["unreadable", "files-not-object"],
+)
+def test_early_failures_are_sorted_too(
+    provenance: object | None, *, provenance_error: bool
+) -> None:
+    """Reports that stop early use the same deterministic order."""
+    report = _verify(
+        provenance,
+        provenance_error=provenance_error,
+        root_is_symlink=True,
+        provenance_is_symlink=True,
+    )
+
+    keys = [(item.path, item.code, item.message) for item in report.findings]
+    assert len(keys) > 1
+    assert keys == sorted(keys)
+
+
+@pytest.mark.parametrize(
+    "text", ['{"hooks": {}, "hooks": {}}', '{"hooks": {"a": 1, "a": 2}}']
+)
+def test_captured_json_with_duplicate_keys_is_invalid(text: str) -> None:
+    """A repeated key has no single meaning, so the document is not trusted."""
+    assert json_value(_document("settings.json", text.encode())) is None
+    assert json_value(_document("settings.json", b'{"hooks": {}}')) == {"hooks": {}}
 
 
 def _lock(*deployments: object, version: object = "1") -> SourceDocument:

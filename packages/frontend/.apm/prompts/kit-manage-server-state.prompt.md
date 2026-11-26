@@ -1,5 +1,5 @@
 ---
-description: Assign remote data to the query cache with key factories, schema-parsed responses, freshness, invalidation, and race-safe optimistic updates.
+description: Put remote data in the query cache with key factories, parsed responses, invalidation, and safe updates.
 argument-hint: The data or screen to fix, e.g. "invoice list refetch and filters"
 agent: agent
 ---

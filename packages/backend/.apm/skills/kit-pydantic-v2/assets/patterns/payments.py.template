@@ -23,6 +23,11 @@ from pydantic import (
 
 _MONEY_MAX_DIGITS = 12
 _MONEY_DECIMAL_PLACES = 2
+# IBAN length: 15 (shortest national format) to 34 (ISO 13616 maximum).
+_IBAN_MIN_LENGTH = 15
+_IBAN_MAX_LENGTH = 34
+_INVOICE_NUMBER_MAX_LENGTH = 40
+_MAX_PAYMENTS_PER_INVOICE = 50
 
 Money = Annotated[
     Decimal,
@@ -57,7 +62,10 @@ class BankTransfer(_Contract):
     kind: Literal["bank_transfer"]
     amount: Money
     currency: CurrencyCode
-    iban: Annotated[str, StringConstraints(min_length=15, max_length=34)]
+    iban: Annotated[
+        str,
+        StringConstraints(min_length=_IBAN_MIN_LENGTH, max_length=_IBAN_MAX_LENGTH),
+    ]
 
 
 class StoredCredit(_Contract):
@@ -78,9 +86,13 @@ Payment = Annotated[
 class InvoicePayments(_Contract):
     """Payments applied to one invoice."""
 
-    invoice_number: Annotated[str, Field(strict=True, min_length=1, max_length=40)]
+    invoice_number: Annotated[
+        str, Field(strict=True, min_length=1, max_length=_INVOICE_NUMBER_MAX_LENGTH)
+    ]
     received_at: datetime
-    payments: Annotated[list[Payment], Field(min_length=1, max_length=50)]
+    payments: Annotated[
+        list[Payment], Field(min_length=1, max_length=_MAX_PAYMENTS_PER_INVOICE)
+    ]
 
     @field_serializer("received_at", when_used="json")
     def _serialize_received_at(self, value: datetime) -> str:

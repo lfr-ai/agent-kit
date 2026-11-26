@@ -1,7 +1,9 @@
 ---
-description: Apply to scenario.md files used to describe change requirements.
-applyTo: "**/scenario.md"
+description: Apply to requirements.md files that state a change's requirements as scenarios.
+applyTo: "**/requirements.md"
 ---
+
+# Change scenarios
 
 - Describe one observable behavior per scenario with explicit context, action, and outcome (Given, When, Then).
 - Use domain language and concrete synthetic examples that distinguish accepted behavior from nearby failure cases.

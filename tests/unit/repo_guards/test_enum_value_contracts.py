@@ -42,7 +42,7 @@ _CONTRACTS = (
         },
     ),
     (
-        "packages/ai/.apm/skills/kit-llm-client/assets/llm_port.py.template",
+        "packages/ai/.apm/skills/kit-llm-client/assets/core.py.template",
         "Role",
         {"SYSTEM": "system", "USER": "user", "ASSISTANT": "assistant"},
     ),
@@ -236,6 +236,7 @@ _CONTRACTS = (
             "HTTP_ERROR": "http_error",
             "INTERNAL_ERROR": "internal_error",
             "RATE_LIMITED": "rate_limited",
+            "CONTENT_TOO_LARGE": "content_too_large",
         },
     ),
     (

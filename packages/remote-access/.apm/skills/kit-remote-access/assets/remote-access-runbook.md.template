@@ -17,7 +17,7 @@ checks this worksheet, the named operator performs and records the access.
 
 | Item | Value |
 | --- | --- |
-| Method | Bastion and ProxyJump / Azure Bastion / just-in-time port opening / session manager / other |
+| Method | Bastion and ProxyJump / Azure Bastion / Microsoft Entra ID login (`az ssh vm`) / just-in-time port opening / other |
 | Entry point | <bastion host or managed service> |
 | Network rule opened, and when it closes | <rule, expiry> |
 | Host key or host certificate verification | <known_hosts entry, @cert-authority line, or managed> |

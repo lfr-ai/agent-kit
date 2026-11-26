@@ -1,143 +1,182 @@
 // src/app/router.tsx
-// Data-mode router (React Router v7+). The root layout keeps navigation visible,
-// a pathless child boundary catches page errors inside the layout, and the root
-// boundary is the last resort when the layout itself fails.
+// Code-based TanStack Router tree. The root layout renders the standard app
+// shell so navigation stays visible. Route error and not-found components
+// render inside that layout; the root route's own error component is the last
+// resort when the layout itself fails.
 import type { QueryClient } from "@tanstack/react-query";
 import {
-  createBrowserRouter,
-  data,
-  NavLink,
+  createRootRouteWithContext,
+  createRoute,
+  createRouter,
+  Link,
   Outlet,
   redirect,
-  ScrollRestoration,
-  useNavigation,
-  type LoaderFunctionArgs,
-  type RouteObject,
-} from "react-router";
+  stripSearchParams,
+  useRouterState,
+  type RouterHistory,
+} from "@tanstack/react-router";
 import type { ReactElement } from "react";
-import { RouteErrorBoundary } from "./route-error-boundary";
+import { z } from "zod";
+import { ThemeToggle } from "@/components/theme-toggle";
+import {
+  loadOrderDetail,
+  OrderDetailPage,
+} from "@/features/orders/routes/order-detail.route";
+import { AppShell } from "./app-shell";
+import { UserMenu } from "./auth/user-menu";
+import { NotFoundBoundary, RouteErrorBoundary } from "./route-error-boundary";
 import { RouteFocus } from "./route-focus";
-import { safeReturnTo } from "./search-params";
+import { ORDER_SEARCH_DEFAULTS, orderSearchSchema, safeReturnTo } from "./search-params";
+
+const APP_NAME = "Example App";
 
 export type Session = Readonly<{ userId: string; displayName: string }>;
 
-export type AppRouterDeps = Readonly<{
+export type RouterContext = Readonly<{
   queryClient: QueryClient;
   getSession: () => Promise<Session | null>;
 }>;
 
-/**
- * Navigation aid only: the API still authorizes every request. Redirects keep the
- * requested location so sign-in can return the user there.
- */
-export function requireSession(getSession: AppRouterDeps["getSession"]) {
-  return async ({ request }: LoaderFunctionArgs): Promise<Session> => {
-    const session = await getSession();
-    if (session === null) {
-      const url = new URL(request.url);
-      const returnTo = safeReturnTo(url.pathname + url.search);
-      throw redirect(`/sign-in?returnTo=${encodeURIComponent(returnTo)}`);
-    }
-    return session;
-  };
-}
-
 function RootLayout(): ReactElement {
-  const navigation = useNavigation();
+  const isPending = useRouterState({ select: (state) => state.status === "pending" });
+  // Link sets aria-current="page" on the active link.
   return (
     <>
-      <a className="skip-link" href="#main">
-        Skip to content
-      </a>
-      <header>
-        <nav aria-label="Primary">
-          <NavLink to="/orders">Orders</NavLink> <NavLink to="/invoices">Invoices</NavLink>
-        </nav>
-        <p role="status" className="navigation-progress">
-          {navigation.state === "loading" ? "Loading page…" : ""}
-        </p>
-      </header>
-      <main id="main" tabIndex={-1}>
+      <AppShell
+        brand={<Link to="/">{APP_NAME}</Link>}
+        navigation={<Link to="/orders">Orders</Link>}
+        actions={
+          <>
+            <ThemeToggle />
+            <UserMenu />
+          </>
+        }
+        status={isPending ? "Loading page…" : ""}
+        footerNote={`© ${APP_NAME}`}
+      >
         <Outlet />
-      </main>
-      <RouteFocus appName="Example App" />
-      <ScrollRestoration />
+      </AppShell>
+      <RouteFocus appName={APP_NAME} />
     </>
   );
 }
 
-function AppLoading(): ReactElement {
-  return <p role="status">Loading application…</p>;
+const rootRoute = createRootRouteWithContext<RouterContext>()({
+  component: RootLayout,
+  notFoundComponent: NotFoundBoundary,
+});
+
+const indexRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/",
+  beforeLoad: () => {
+    throw redirect({ to: "/orders", replace: true });
+  },
+});
+
+const signInRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "sign-in",
+  // The return path is validated once here; the page reads a safe value.
+  validateSearch: z.object({
+    returnTo: z
+      .string()
+      .optional()
+      .catch(undefined)
+      .transform((value) => safeReturnTo(value)),
+  }),
+  staticData: { title: "Sign in" },
+}).lazy(() =>
+  import("@/features/auth/routes/sign-in.lazy").then((module) => module.Route),
+);
+
+// Pathless layout: a navigation aid that redirects before any child loader
+// runs. The API still authorizes every request.
+const authenticatedRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  id: "authenticated",
+  beforeLoad: async ({ context, location }) => {
+    const session = await context.getSession();
+    if (session === null) {
+      throw redirect({
+        to: "/sign-in",
+        search: { returnTo: safeReturnTo(location.href) },
+      });
+    }
+    return { session };
+  },
+});
+
+const ordersRoute = createRoute({
+  getParentRoute: () => authenticatedRoute,
+  path: "orders",
+  validateSearch: orderSearchSchema,
+  search: { middlewares: [stripSearchParams(ORDER_SEARCH_DEFAULTS)] },
+  staticData: { title: "Orders" },
+}).lazy(() =>
+  import("@/features/orders/routes/orders-list.lazy").then((module) => module.Route),
+);
+
+const orderDetailRoute = createRoute({
+  getParentRoute: () => authenticatedRoute,
+  path: "orders/$orderId",
+  staticData: { title: "Order details" },
+  loader: ({ context, params }) => loadOrderDetail(context.queryClient, params.orderId),
+  component: OrderDetailPage,
+});
+
+const routeTree = rootRoute.addChildren([
+  indexRoute,
+  signInRoute,
+  authenticatedRoute.addChildren([ordersRoute, orderDetailRoute]),
+]);
+
+// The return type stays inferred: it carries the typed route tree to Register.
+export function createAppRouter(context: RouterContext, history?: RouterHistory) {
+  return createRouter({
+    routeTree,
+    context,
+    ...(history === undefined ? {} : { history }),
+    // Served below a sub-path? Set basepath to Vite's `base` without the
+    // trailing slash, for example "/app".
+    defaultPreload: "intent",
+    // TanStack Query owns freshness, so every load reaches the loader.
+    defaultPreloadStaleTime: 0,
+    scrollRestoration: true,
+    defaultErrorComponent: RouteErrorBoundary,
+    defaultNotFoundComponent: NotFoundBoundary,
+  });
 }
 
-export function appRoutes(deps: AppRouterDeps): RouteObject[] {
-  return [
-    {
-      id: "root",
-      path: "/",
-      Component: RootLayout,
-      HydrateFallback: AppLoading,
-      ErrorBoundary: RouteErrorBoundary,
-      children: [
-        {
-          // Pathless boundary: page errors render inside the layout.
-          ErrorBoundary: RouteErrorBoundary,
-          children: [
-            { index: true, loader: () => redirect("/orders") },
-            {
-              path: "sign-in",
-              handle: { title: "Sign in" },
-              lazy: async () => {
-                const module = await import("@/features/auth/routes/sign-in.route");
-                return { Component: module.SignInPage, action: module.signInAction };
-              },
-            },
-            {
-              id: "authenticated",
-              loader: requireSession(deps.getSession),
-              children: [
-                {
-                  path: "orders",
-                  handle: { title: "Orders" },
-                  lazy: async () => {
-                    const module = await import("@/features/orders/routes/orders-list.route");
-                    return { Component: module.OrdersListPage };
-                  },
-                },
-                {
-                  path: "orders/:orderId",
-                  handle: { title: "Order details" },
-                  lazy: async () => {
-                    const module = await import("@/features/orders/routes/order-detail.route");
-                    return {
-                      Component: module.OrderDetailPage,
-                      loader: module.orderDetailLoader(deps.queryClient),
-                    };
-                  },
-                },
-              ],
-            },
-            {
-              path: "*",
-              loader: () => {
-                throw data("Page not found", { status: 404 });
-              },
-            },
-          ],
-        },
-      ],
-    },
-  ];
+declare module "@tanstack/react-router" {
+  interface Register {
+    router: ReturnType<typeof createAppRouter>;
+  }
+  interface StaticDataRouteOption {
+    title?: string;
+  }
 }
 
-export function createAppRouter(deps: AppRouterDeps): ReturnType<typeof createBrowserRouter> {
-  return createBrowserRouter(appRoutes(deps));
-}
-
-// src/main.tsx wiring, after runtime config has loaded:
+// src/main.tsx wiring, after runtime config has loaded. UserMenu in the shell
+// reads useAuth, so AuthProvider (kit-client-auth) wraps the router:
+//   const source = createBffSessionSource();   // toolkit runtime /auth/* defaults
+//   const getSession = async () => {
+//     const user = await source.loadUser(new AbortController().signal);
+//     return user && { userId: user.id, displayName: user.name };
+//   };
 //   const router = createAppRouter({ queryClient, getSession });
+//   // API calls through kit-state-data reuse the session CSRF token from `me`:
+//   const authFetch = createAuthFetch({
+//     allowedOrigins: [window.location.origin],
+//     getCsrfToken: source.csrfToken,
+//     renew: async () => (await source.loadUser(new AbortController().signal)) !== null,
+//     onSessionExpired: () => queryClient.clear(),
+//   });
+//   // createHttpClient({ ..., fetchImpl: authFetch })
 //   root.render(
 //     <QueryClientProvider client={queryClient}>
-//       <RouterProvider router={router} />   // import from "react-router/dom"
+//       <AuthProvider source={source} onSignedOut={() => queryClient.clear()}>
+//         <RouterProvider router={router} />   // import from "@tanstack/react-router"
+//       </AuthProvider>
 //     </QueryClientProvider>,
 //   );

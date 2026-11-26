@@ -1,13 +1,118 @@
-"""Shared temporary source-tree fixtures and directory-based suite markers."""
+"""Shared source-tree fixtures, suite markers, run lock and fast-tier time budget."""
 
 from __future__ import annotations
 
+from contextlib import AbstractContextManager
 import json
+import os
 from pathlib import Path
 
 import pytest
+from scripts.workload import WorkloadError, hold_workload
 
 _SUITES = ("unit", "property", "integration")
+_RUN_LOCK = pytest.StashKey[AbstractContextManager[None]]()
+# Options that only report and never run tests, so they must not queue.
+_QUERY_OPTIONS = (
+    "collectonly",
+    "help",
+    "markers",
+    "showfixtures",
+    "show_fixtures_per_test",
+)
+# Unmarked fast-tier tests must stay under this setup, call and teardown total; slower
+# tests belong in the slow tier or need fewer process launches. CI fails over budget.
+_FAST_TIERS = ("unit", "property")
+_FAST_TIER_BUDGET_SECONDS = 60.0
+
+
+class FastTierBudget:
+    """Report fast-tier tests over budget and fail an enforcing run that has them."""
+
+    def __init__(self, *, enforce: bool) -> None:
+        self._enforce = enforce
+        self._seconds: dict[str, float] = {}
+
+    def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
+        """Add each setup, call and teardown phase to its fast-tier test total."""
+        keywords = report.keywords
+        if "slow" in keywords or not any(tier in keywords for tier in _FAST_TIERS):
+            return
+        total = self._seconds.get(report.nodeid, 0.0) + report.duration
+        self._seconds[report.nodeid] = total
+
+    def over_budget(self) -> dict[str, float]:
+        """Return fast-tier tests over budget, slowest first."""
+        over = (
+            (nodeid, seconds)
+            for nodeid, seconds in self._seconds.items()
+            if seconds > _FAST_TIER_BUDGET_SECONDS
+        )
+        return dict(sorted(over, key=lambda entry: entry[1], reverse=True))
+
+    def exit_status(self, status: int) -> int:
+        """Return ``status``, or a test failure for a passing enforcing run over budget."""
+        if self._enforce and status == pytest.ExitCode.OK and self.over_budget():
+            return pytest.ExitCode.TESTS_FAILED
+        return status
+
+    def report(self) -> list[str]:
+        """Return a section title and one line per test over budget, or nothing."""
+        over = self.over_budget()
+        if not over:
+            return []
+        mode = "fails this run" if self._enforce else "fails on CI"
+        return [
+            f"fast-tier budget {_FAST_TIER_BUDGET_SECONDS:.0f} s ({mode})",
+            *(f"{seconds:8.1f} s  {nodeid}" for nodeid, seconds in over.items()),
+            "Mark each test slow or batch its process launches (tests/README.md).",
+        ]
+
+    def pytest_sessionfinish(self, session: pytest.Session) -> None:
+        """Fail an otherwise passing enforcing run that has tests over budget."""
+        session.exitstatus = self.exit_status(session.exitstatus)
+
+    def pytest_terminal_summary(
+        self, terminalreporter: pytest.TerminalReporter
+    ) -> None:
+        """Print the over-budget report after the test summary."""
+        report = self.report()
+        if report:
+            title, *lines = report
+            terminalreporter.section(title)
+            for line in lines:
+                terminalreporter.write_line(line)
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_configure(config: pytest.Config) -> None:
+    """Install the run lock and fast-tier budget on the controller; workers need neither."""
+    if hasattr(config, "workerinput"):
+        return
+    config.pluginmanager.register(
+        FastTierBudget(enforce=os.environ.get("CI") == "true"), "fast-tier-budget"
+    )
+    hold_run_lock(config)
+
+
+def hold_run_lock(config: pytest.Config) -> None:
+    """Queue test controllers before xdist starts workers."""
+    if any(config.getoption(name) for name in _QUERY_OPTIONS):
+        return
+    slot = hold_workload()
+    try:
+        slot.__enter__()
+    except WorkloadError as error:
+        raise pytest.UsageError(str(error)) from error
+    config.stash[_RUN_LOCK] = slot
+
+
+def pytest_unconfigure(config: pytest.Config) -> None:
+    """Release the run lock held by this process."""
+    slot = config.stash.get(_RUN_LOCK, None)
+    if slot is not None:
+        del config.stash[_RUN_LOCK]
+        slot.__exit__(None, None, None)
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:

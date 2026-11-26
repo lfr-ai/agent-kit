@@ -96,7 +96,7 @@ ships; it was still an open, unmerged draft when checked on 2026-11-16.
 | Freshly published malicious release | Dependabot cooldowns delay version updates by 14 days; zizmor enforces the minimum | GitHub, pre-commit and CI |
 | Moved tags | Actions pinned to full SHAs, hook repositories frozen to commits, the link-check image pinned by digest, and same-repository workflows called with `$/` | Governance and hook regressions |
 | Unsafe workflow patterns | zizmor, actionlint, and the governance gate | Pre-commit and CI |
-| Hallucinated or malicious package installed by an agent | Claude Code denies literal installer and package-runner commands; VS Code always asks before them; the shared policy forbids ad-hoc installs | Native agent settings |
+| Hallucinated or malicious package installed by an agent | Claude Code denies literal installer and package-runner commands; VS Code Local rules ask for named commands, while Copilot requires User-level rules and can approve commands before evaluating them; the shared policy forbids ad-hoc installs | Native agent settings and active shared hook |
 
 ## Tool selection without duplicate gates
 
@@ -164,7 +164,7 @@ is the shared [check_pins.py](../packages/shared/.apm/skills/kit-verify-change/a
 | --- | --- | --- |
 | Development tools | `==` in `pyproject.toml` dependency groups, hashed in `uv.lock` | Dependabot `uv` |
 | Published dependency (PyYAML) | Bounded range for consumers; `uv.lock` pins the tested build | Dependabot `uv` |
-| Build backend | `hatchling==1.27.0` plus `build-constraint-dependencies` for its closure | Manual review: edit both pins, run `uv lock`. Dependabot ignores it because it cannot update the lock's build constraint |
+| Build backend | `uv_build==0.13.3` in both packages; it has no dependencies, so the pin is the whole build toolchain | Manual review with the CI uv pin and `required-version`; Dependabot ignores it |
 | tox provisioning | `==` matching the lock | Manual with the lock |
 | JavaScript tooling | Exact `package.json` version and integrity-hashed `bun.lock`; scripts disabled | Dependabot `bun` |
 | GitHub Actions | Full commit SHA with version comment; same-repository calls use `$/` | Dependabot `github-actions` |
@@ -178,8 +178,11 @@ is the shared [check_pins.py](../packages/shared/.apm/skills/kit-verify-change/a
 
 The published PyYAML range is deliberate: exact pins in package metadata would
 force conflicts on consumers and stop them from receiving security fixes. The
-interpreter minor version is also deliberate. Build constraints currently pin
-versions, not artifact hashes; do not treat them as a second hashed lock.
+interpreter minor version is also deliberate. `uv.lock` does not cover the
+isolated build environment, so the backend is pinned by version, not artifact
+hash. A uv whose version matches the pin uses its bundled backend and downloads
+nothing; any other uv version fetches that exact `uv_build` release. A repository
+guard keeps the backend pin, the dev container uv and the CI uv on one version.
 
 Wheel records prove that a binary artifact exists, not that it matches every
 interpreter/platform. The preflight is not an installer sandbox. Consumers that

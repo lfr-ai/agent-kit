@@ -77,7 +77,7 @@ post-deployment check on `disableLocalAuth`.
 ## Offline checks and pins
 
 Checked tool baseline: **Bicep 0.39.26** and **Terraform 1.11.3**. Terraform
-pins **Azure/azapi 2.13.0**. API versions: `Microsoft.Search` 2025-05-01,
+allows **Azure/azapi 2.x from 2.13.0**. API versions: `Microsoft.Search` 2025-05-01,
 `Microsoft.Network` 2025-01-01, role assignments 2022-04-01, locks 2020-05-01
 and `Microsoft.Insights/diagnosticSettings` 2021-05-01-preview (the version AVM
 and the sibling compositions use). These are the newest GA versions in the

@@ -1,0 +1,388 @@
+"""Health probes, error responses and transport security through Django's stack."""
+
+import json
+import logging
+import sys
+{% if data == 'postgresql' -%}
+from collections.abc import Generator
+from contextlib import contextmanager
+{% endif -%}
+from http import HTTPStatus
+{%- if data == 'postgresql' %}
+from typing import NoReturn, Self
+from unittest.mock import MagicMock
+{%- endif %}
+from uuid import UUID
+
+import pytest
+{%- if data == 'postgresql' %}
+from azure.core.exceptions import (
+    AzureError,
+    ClientAuthenticationError,
+    ServiceRequestError,
+    ServiceResponseError,
+)
+from django.db import OperationalError, connections
+{%- endif %}
+from django.http import HttpRequest, HttpResponse
+from django.middleware.csrf import CsrfViewMiddleware
+from django.test import Client, RequestFactory, override_settings
+from django.urls import ResolverMatch, path
+from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.http import require_safe
+
+from app.logging import JSONFormatter, RequestContextFilter
+from app.middleware import RequestContextMiddleware, current_request_id
+{%- if data == 'postgresql' %}
+from app.postgresql import base as entra
+{%- endif %}
+
+_PROBE_HOST = "10.0.0.4:8080"  # Container Apps probes use the replica address.
+# Valid for Django responses, but not a member of HTTPStatus.
+_UNDEFINED_STATUS = 599
+
+
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [("/health/live", {"status": "ok"}), ("/health/ready", {"status": "ready"})],
+)
+{%- if data == 'postgresql' %}
+@pytest.mark.usefixtures("available_database")
+{%- endif %}
+def test_probes_answer_over_http_for_any_host(
+    client: Client, path: str, body: dict[str, str]
+) -> None:
+    response = client.get(path, headers={"host": _PROBE_HOST})
+
+    assert response.status_code == HTTPStatus.OK
+    assert response.json() == body
+    assert response["Cache-Control"] == "no-store"
+
+
+def test_unknown_route_is_a_problem_document(client: Client) -> None:
+    response = client.get("/missing", secure=True)
+
+    assert response.status_code == HTTPStatus.NOT_FOUND
+    assert response["Content-Type"] == "application/problem+json"
+    assert response.json()["status"] == HTTPStatus.NOT_FOUND
+
+
+def test_plain_http_redirects_to_https_outside_local(client: Client) -> None:
+    response = client.get("/missing")
+
+    assert response.status_code == HTTPStatus.MOVED_PERMANENTLY
+    assert response["Location"].startswith("https://")
+
+
+def test_unknown_host_is_rejected_without_details(
+    client: Client, caplog: pytest.LogCaptureFixture
+) -> None:
+    response = client.get("/missing", headers={"host": "attacker.test"}, secure=True)
+
+    assert response.status_code == HTTPStatus.BAD_REQUEST
+    assert response["Content-Type"] == "application/problem+json"
+    assert b"attacker" not in response.content
+    assert "attacker" not in caplog.text
+    assert response["X-Frame-Options"] == "DENY"
+    assert response["X-Content-Type-Options"] == "nosniff"
+    assert "max-age=31536000" in response["Strict-Transport-Security"]
+
+
+@csrf_exempt
+@require_safe
+def _safe_view(_request: HttpRequest) -> HttpResponse:
+    return HttpResponse()
+
+
+urlpatterns = [path("_test/method", _safe_view)]
+
+
+@override_settings(ROOT_URLCONF=__name__)
+def test_native_method_rejection_preserves_allow_and_security() -> None:
+    client = Client(enforce_csrf_checks=True)
+    response = client.post("/_test/method", secure=True)
+
+    assert response.status_code == HTTPStatus.METHOD_NOT_ALLOWED
+    assert response["Content-Type"] == "application/problem+json"
+    assert response.json()["status"] == HTTPStatus.METHOD_NOT_ALLOWED
+    assert response["Allow"] == "GET, HEAD"
+    assert response["Cache-Control"] == "no-store"
+    assert response["X-Frame-Options"] == "DENY"
+    assert response["X-Content-Type-Options"] == "nosniff"
+    assert response["Referrer-Policy"] == "same-origin"
+    assert "max-age=31536000" in response["Strict-Transport-Security"]
+    assert response["X-Request-ID"]
+    assert current_request_id() is None
+
+
+def test_csrf_rejection_is_a_problem_document(rf: RequestFactory) -> None:
+    def view(_request: HttpRequest) -> HttpResponse:
+        return HttpResponse()
+
+    middleware = CsrfViewMiddleware(view)
+
+    response = middleware.process_view(rf.post("/", secure=True), view, (), {})
+
+    assert response is not None
+    assert response.status_code == HTTPStatus.FORBIDDEN
+    assert response["Content-Type"] == "application/problem+json"
+
+
+def test_valid_request_ids_are_kept_and_others_replaced(client: Client) -> None:
+    kept = client.get("/health/live", headers={"x-request-id": "client-123"})
+    replaced = client.get("/health/live", headers={"x-request-id": "not valid"})
+
+    assert kept["X-Request-ID"] == "client-123"
+    assert UUID(replaced["X-Request-ID"]).version == 4
+
+
+@pytest.mark.parametrize(
+    ("inbound", "kept"),
+    [("a" * 128, True), ("a" * 129, False), ("first,second", False)],
+    ids=["longest", "too-long", "repeated-header"],
+)
+def test_request_ids_are_bounded(client: Client, inbound: str, *, kept: bool) -> None:
+    response = client.get("/health/live", headers={"x-request-id": inbound})
+
+    assert (response["X-Request-ID"] == inbound) is kept
+
+
+def test_request_id_is_unbound_after_success_and_failure(rf: RequestFactory) -> None:
+    def failing(_request: HttpRequest) -> HttpResponse:
+        raise RuntimeError
+
+    with pytest.raises(RuntimeError):
+        RequestContextMiddleware(failing)(rf.get("/"))
+    assert current_request_id() is None
+
+    RequestContextMiddleware(lambda _request: HttpResponse())(rf.get("/"))
+    assert current_request_id() is None
+
+
+def test_access_records_name_the_route_template_and_bound_the_method(
+    rf: RequestFactory, caplog: pytest.LogCaptureFixture
+) -> None:
+    def view(request: HttpRequest) -> HttpResponse:
+        request.resolver_match = ResolverMatch(view, (), {}, route="items/<int:id>/")
+        return HttpResponse()
+
+    with caplog.at_level(logging.INFO, logger="app.access"):
+        RequestContextMiddleware(view)(rf.generic("PURGE", "/items/7/"))
+
+    [record] = [record for record in caplog.records if record.name == "app.access"]
+    fields = vars(record)
+    assert (fields["http_method"], fields["http_route"]) == (
+        "_OTHER",
+        "items/<int:id>/",
+    )
+
+
+@pytest.mark.parametrize(
+    ("status", "phrase"),
+    [
+        (HTTPStatus.INTERNAL_SERVER_ERROR, "Internal Server Error"),
+        (_UNDEFINED_STATUS, "Unknown Status Code"),
+    ],
+    ids=["standard", "undefined"],
+)
+def test_server_error_records_name_the_status_not_the_path(
+    status: int, phrase: str
+) -> None:
+    record = logging.makeLogRecord(
+        {
+            "name": "django.request",
+            "msg": "%s: %s",
+            "args": ("Custom reason", "/items/synthetic-secret"),
+            "status_code": status,
+        }
+    )
+
+    RequestContextFilter().filter(record)
+
+    assert record.getMessage() == phrase
+
+
+def test_records_logged_after_the_middleware_keep_the_request_id(
+    rf: RequestFactory,
+) -> None:
+    # Django logs a returned 5xx after the middleware chain has unbound the ID.
+    request = rf.get("/health/ready")
+    response = RequestContextMiddleware(
+        lambda _request: HttpResponse(status=HTTPStatus.SERVICE_UNAVAILABLE)
+    )(request)
+    record = logging.makeLogRecord(
+        {
+            "name": "django.request",
+            "status_code": HTTPStatus.SERVICE_UNAVAILABLE,
+            "request": request,
+        }
+    )
+
+    RequestContextFilter().filter(record)
+
+    assert vars(record)["request_id"] == response["X-Request-ID"]
+
+
+def test_log_records_are_json_with_the_request_id(rf: RequestFactory) -> None:
+    lines: list[str] = []
+
+    def view(_request: HttpRequest) -> HttpResponse:
+        record = logging.makeLogRecord(
+            {"name": "app", "levelname": "INFO", "msg": "inside a request"}
+        )
+        RequestContextFilter().filter(record)
+        lines.append(JSONFormatter().format(record))
+        return HttpResponse()
+
+    middleware = RequestContextMiddleware(view)
+
+    middleware(rf.get("/", headers={"x-request-id": "client-123"}))
+
+    assert json.loads(lines[0]) == {
+        "level": "INFO",
+        "event": "application.log",
+        "logger": "app",
+        "module": "unknown",
+        "function": "unknown",
+        "line": 0,
+        "request_id": "client-123",
+    }
+
+
+def test_each_request_writes_one_sanitized_access_record(
+    client: Client, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.DEBUG, logger="app.access"):
+        client.get("/missing?token=synthetic-secret", secure=True)
+        client.get("/health/live")
+
+    missing, live = [record for record in caplog.records if record.name == "app.access"]
+    fields = vars(missing)
+    assert missing.levelno == logging.INFO
+    assert fields["event"] == "app.http_request"
+    assert (fields["http_method"], fields["http_route"], fields["http_status"]) == (
+        "GET",
+        None,
+        HTTPStatus.NOT_FOUND,
+    )
+    assert "synthetic-secret" not in str(vars(missing))
+    assert (live.levelno, vars(live)["http_status"]) == (logging.DEBUG, HTTPStatus.OK)
+
+
+@pytest.mark.parametrize("filtered", [False, True])
+def test_exception_diagnostics_omit_content_and_bound_identifiers(
+    *, filtered: bool
+) -> None:
+    def fail() -> None:
+        message = "synthetic-exception-secret"
+        raise ValueError(message)
+
+    try:
+        fail()
+    except ValueError:
+        record = logging.makeLogRecord(
+            {
+                "name": "app.example",
+                "funcName": "unsafe/" + "x" * 200,
+                "module": "safe_module",
+                "lineno": 42,
+                "msg": "payload=%s",
+                "args": ("synthetic-message-secret",),
+                "exc_info": sys.exc_info(),
+                "exc_text": "synthetic-cached-secret",
+                "stack_info": "synthetic-stack-secret",
+                "event": "application.log",
+            }
+        )
+    if filtered:
+        RequestContextFilter().filter(record)
+
+    line = JSONFormatter().format(record)
+    event = json.loads(line)
+
+    assert "synthetic-" not in line
+    assert "synthetic-" not in record.getMessage()
+    assert record.exc_info is record.exc_text is record.stack_info is None
+    assert event["function"] == "unknown"
+    assert event["module"] == "safe_module"
+    assert event["line"] == 42
+    assert event["exception_type"] == "ValueError"
+    assert event["exception_frames"]
+    assert len(event["exception_frames"]) <= 16
+    assert set(event["exception_frames"][0]) == {"module", "function", "line"}
+{%- if data == 'postgresql' %}
+
+
+@pytest.fixture
+def available_database(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Answer the readiness query without a server."""
+
+    @contextmanager
+    def cursor() -> Generator[MagicMock]:
+        yield MagicMock()
+
+    monkeypatch.setattr(connections["default"], "cursor", cursor)
+
+
+def test_readiness_fails_closed_when_the_database_is_unavailable(
+    client: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unavailable() -> None:
+        raise OperationalError
+
+    monkeypatch.setattr(connections["default"], "cursor", unavailable)
+
+    response = client.get("/health/ready")
+
+    assert response.status_code == HTTPStatus.SERVICE_UNAVAILABLE
+    assert response["Content-Type"] == "application/problem+json"
+    assert client.get("/health/live").status_code == HTTPStatus.OK
+
+
+@pytest.mark.parametrize(
+    "failure", [ClientAuthenticationError, ServiceRequestError, ServiceResponseError]
+)
+def test_unavailable_entra_token_is_a_database_error(
+    monkeypatch: pytest.MonkeyPatch, failure: type[AzureError]
+) -> None:
+    class Unavailable:
+        closed = False
+
+        def __enter__(self) -> Self:
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            self.closed = True
+
+        def get_token(self, *_scopes: str) -> NoReturn:
+            message = "No managed identity endpoint."
+            raise failure(message)
+
+    credential = Unavailable()
+    monkeypatch.setattr(entra, "_credential", lambda _client_id: credential)
+    wrapper = entra.DatabaseWrapper(
+        {**connections["default"].settings_dict, "MANAGED_IDENTITY_CLIENT_ID": "id"}
+    )
+
+    with pytest.raises(OperationalError) as raised:
+        wrapper.get_connection_params()
+
+    assert credential.closed
+    assert isinstance(raised.value.__cause__, failure)
+
+
+def test_entra_token_context_closes_after_success(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    credential = MagicMock()
+    value = "synthetic-token"
+    credential.__enter__.return_value = credential
+    credential.get_token.return_value.token = value
+    monkeypatch.setattr(entra, "_credential", lambda _client_id: credential)
+    wrapper = entra.DatabaseWrapper(
+        {**connections["default"].settings_dict, "MANAGED_IDENTITY_CLIENT_ID": "id"}
+    )
+
+    assert wrapper.get_connection_params()["password"] == value
+    credential.__exit__.assert_called_once()
+{%- endif %}

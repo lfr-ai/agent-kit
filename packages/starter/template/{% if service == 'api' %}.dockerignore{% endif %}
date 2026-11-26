@@ -3,5 +3,6 @@
 !pyproject.toml
 !uv.lock
 !src/
+# Re-exclude local bytecode inside the re-included source tree.
 **/__pycache__
 **/*.py[co]

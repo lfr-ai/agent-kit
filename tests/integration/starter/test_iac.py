@@ -9,8 +9,8 @@ import runpy
 import shutil
 import subprocess
 
-from copier import run_copy
 import pytest
+from tests.integration.starter.rendering import Renders
 
 _ROOT = Path(__file__).resolve().parents[3]
 _COMMIT = os.environ.get(
@@ -20,59 +20,56 @@ _MODULES = (
     "container-apps",
     "container-apps-alerts",
     "network",
-    # The default registry answer with cloud IaC is a stack-owned ACR.
+    # The default registry answer with Azure IaC is a stack-owned ACR.
     "container-registry",
 )
 _TIMEOUT = 120
+# The generated root's ``~> 1.16.6`` admits [1.16.6, 1.17.0).
+_ROOT_TERRAFORM_RANGE = ((1, 16, 6), (1, 17, 0))
 
 
-@pytest.fixture(scope="module")
-def source(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    directory = tmp_path_factory.mktemp("iac-template")
-    shutil.copyfile(_ROOT / "copier.yml", directory / "copier.yml")
-    shutil.copytree(
-        _ROOT / "packages/starter/template", directory / "packages/starter/template"
-    )
-    return directory
+def _meets_root_terraform(version: str) -> bool:
+    low, high = _ROOT_TERRAFORM_RANGE
+    return low <= tuple(int(part) for part in version.split(".")) < high
 
 
 def _render(
-    source: Path,
+    renders: Renders,
     destination: Path,
     iac: str,
     service: str = "api",
     telemetry: str = "none",
 ) -> Path:
-    cached = source.parent / f"{source.name}-{service}-{iac}-{telemetry}"
-    if not cached.exists():
-        run_copy(
-            str(source),
-            cached,
-            data={
-                "project_name": "sample",
-                "service": service,
-                "iac": iac,
-                "kit_commit": _COMMIT,
-                "telemetry": telemetry,
-            },
-            defaults=True,
-            quiet=True,
-        )
-    shutil.copytree(cached, destination)
-    return destination
+    return renders.copy(
+        {
+            "project_name": "sample",
+            "service": service,
+            "iac": iac,
+            "kit_commit": _COMMIT,
+            "telemetry": telemetry,
+        },
+        destination,
+    )
 
 
 @pytest.mark.parametrize("iac", ["bicep", "terraform"])
 @pytest.mark.parametrize("telemetry", ["none", "application-insights"])
 def test_one_workspace_and_explicit_telemetry(
-    source: Path, tmp_path: Path, iac: str, telemetry: str
+    renders: Renders, tmp_path: Path, iac: str, telemetry: str
 ) -> None:
-    root = _render(source, tmp_path / "consumer", iac, telemetry=telemetry)
-    main = (root / f"infra/main.{'bicep' if iac == 'bicep' else 'tf'}").read_text()
+    root = _render(renders, tmp_path / "consumer", iac, telemetry=telemetry)
+    main = (root / f"infra/main.{'bicep' if iac == 'bicep' else 'tf'}").read_text(
+        encoding="utf-8"
+    )
     enabled = telemetry == "application-insights"
     # Toolchain-free structure check: optional blocks must not strand a brace.
     assert main.count("{") == main.count("}")
     assert ("application-insights/" in main) is enabled
+    # Entra ID-only ingestion is explicit, independent of the pinned module default.
+    assert (
+        ("allowLocalAuth: false" if iac == "bicep" else "allow_local_auth = false")
+        in main
+    ) is enabled
     assert ("insights.outputs.connectionString" in main) is (enabled and iac == "bicep")
     assert ("module.insights.connection_string" in main) is (
         enabled and iac == "terraform"
@@ -83,7 +80,7 @@ def test_one_workspace_and_explicit_telemetry(
         assert "name: '${namePrefix}-telemetry'" in main
         assert "deployApp && alerts" not in main
         assert "unmonitored: alertsUnmonitored" in main
-        vendor = (root / "scripts/vendor_bicep.py").read_text()
+        vendor = (root / "scripts/vendor_bicep.py").read_text(encoding="utf-8")
         assert ('"application-insights"' in vendor) is enabled
     else:
         assert ('output "runtime_identity_client_id"' in main) is enabled
@@ -131,9 +128,9 @@ def _run(name: str, cwd: Path, *args: str, timeout: int = _TIMEOUT) -> str:
     ("service", "iac"), [("api", "none"), ("none", "bicep"), ("none", "terraform")]
 )
 def test_no_cloud_scaffold_without_both_opt_ins(
-    source: Path, tmp_path: Path, service: str, iac: str
+    renders: Renders, tmp_path: Path, service: str, iac: str
 ) -> None:
-    root = _render(source, tmp_path / "consumer", iac, service)
+    root = _render(renders, tmp_path / "consumer", iac, service)
     assert not (root / "infra").exists()
     assert not (root / "scripts/vendor_bicep.py").exists()
     assert not (root / ".github/workflows/deploy.yml").exists()
@@ -141,9 +138,9 @@ def test_no_cloud_scaffold_without_both_opt_ins(
 
 @pytest.mark.parametrize("iac", ["bicep", "terraform"])
 def test_selected_iac_is_a_real_pinned_foundation(
-    source: Path, tmp_path: Path, iac: str
+    renders: Renders, tmp_path: Path, iac: str
 ) -> None:
-    root = _render(source, tmp_path / "consumer", iac)
+    root = _render(renders, tmp_path / "consumer", iac)
     extension = "bicep" if iac == "bicep" else "tf"
     main = (root / f"infra/main.{extension}").read_text(encoding="utf-8")
     for module in _MODULES:
@@ -153,12 +150,29 @@ def test_selected_iac_is_a_real_pinned_foundation(
     assert not list(root.rglob("*.tfstate*"))
     if iac == "terraform":
         assert main.count(f"?ref={_COMMIT}") == len(_MODULES)
-        assert 'backend "azurerm" {}' in (root / "infra/versions.tf").read_text()
-        assert 'version = "= 2.13.0"' in (root / "infra/versions.tf").read_text()
+        versions = (root / "infra/versions.tf").read_text(encoding="utf-8")
+        assert 'backend "azurerm" {}' in versions
+        assert 'version = "= 2.13.0"' in versions
+        # Workstation installs (winget 1.16.6) and CI's exact pin share one line.
+        assert 'required_version = "~> 1.16.6"' in versions
+        pipelines = "".join(
+            path.read_text(encoding="utf-8")
+            for path in [
+                *(root / ".github").rglob("*.yml"),
+                *(_ROOT / "packages/starter/template/.azuredevops").rglob("*.jinja"),
+            ]
+        )
+        pins = re.findall(
+            r'(?:terraform-version|terraformVersion): "(\d+\.\d+\.\d+)"', pipelines
+        )
+        assert pins
+        assert all(_meets_root_terraform(pin) for pin in pins), pins
+        assert not _meets_root_terraform("1.16.5")
+        assert not _meets_root_terraform("1.17.0")
         assert not (root / "scripts/vendor_bicep.py").exists()
     else:
         assert not (root / "infra/vendor").exists()
-        assert _COMMIT in (root / "scripts/vendor_bicep.py").read_text()
+        assert _COMMIT in (root / "scripts/vendor_bicep.py").read_text(encoding="utf-8")
     # Default ACR: the app pulls from the stack-owned registry by managed identity.
     assert re.search(
         r"registryServer: registry\.outputs\.loginServer"
@@ -170,37 +184,34 @@ def test_selected_iac_is_a_real_pinned_foundation(
 
 @pytest.mark.parametrize("iac", ["bicep", "terraform"])
 def test_ghcr_registry_keeps_public_image_without_acr(
-    source: Path, tmp_path: Path, iac: str
+    renders: Renders, iac: str
 ) -> None:
-    root = tmp_path / "consumer"
-    run_copy(
-        str(source),
-        root,
-        data={
+    root = renders.shared(
+        {
             "project_name": "sample",
             "service": "api",
             "iac": iac,
             "registry": "ghcr",
             "kit_commit": _COMMIT,
-        },
-        defaults=True,
-        quiet=True,
+        }
     )
-    main = (root / f"infra/main.{'bicep' if iac == 'bicep' else 'tf'}").read_text()
+    main = (root / f"infra/main.{'bicep' if iac == 'bicep' else 'tf'}").read_text(
+        encoding="utf-8"
+    )
     params = (
         root / f"infra/dev.{'bicepparam' if iac == 'bicep' else 'tfvars'}"
-    ).read_text()
+    ).read_text(encoding="utf-8")
     for text in (main, params):
         assert "container-registry" not in text
         assert "registry" not in text.lower()
-    assert (
-        "registry-bootstrap" not in (root / ".github/workflows/deploy.yml").read_text()
-    )
+    assert "registry-bootstrap" not in (
+        root / ".github/workflows/deploy.yml"
+    ).read_text(encoding="utf-8")
     if iac == "terraform":
         _run("terraform", root / "infra", "fmt", "-check", "-recursive", "-diff")
     else:
-        assert (
-            "container-registry" not in (root / "scripts/vendor_bicep.py").read_text()
+        assert "container-registry" not in (root / "scripts/vendor_bicep.py").read_text(
+            encoding="utf-8"
         )
 
 
@@ -224,7 +235,7 @@ def _fixture_vendor(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     namespace["write_vendor"](vendor, contents)
     assert calls[0] == ("rev-parse", "--verify", "HEAD")
     # A module split must extend the vendored closure, or consumer builds break.
-    manifest = json.loads((vendor / "manifest.json").read_text())
+    manifest = json.loads((vendor / "manifest.json").read_text(encoding="utf-8"))
     for module in {Path(relative).parts[0] for relative in manifest["sources"]}:
         if (vendor / module).is_dir():
             sources = _ROOT / f"packages/delivery/infra/{module}/bicep"
@@ -233,17 +244,17 @@ def _fixture_vendor(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_vendor_uses_only_commit_objects_and_detects_tampering(
-    source: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    renders: Renders, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _render(source, tmp_path / "consumer", "bicep")
+    root = _render(renders, tmp_path / "consumer", "bicep")
     _fixture_vendor(root, monkeypatch)
     namespace = runpy.run_path(str(root / "scripts/vendor_bicep.py"))
     vendor = root / "infra/vendor"
     namespace["check_vendor"](vendor)
-    manifest = json.loads((vendor / "manifest.json").read_text())
+    manifest = json.loads((vendor / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["commit"] == _COMMIT
     assert manifest["repository"] == "https://github.com/lfr-ai/agent-kit"
-    assert "MIT License" in (vendor / "LICENSE").read_text()
+    assert "MIT License" in (vendor / "LICENSE").read_text(encoding="utf-8")
     for relative, digest in manifest["sha256"].items():
         assert hashlib.sha256((vendor / relative).read_bytes()).hexdigest() == digest
     with pytest.raises(ValueError, match="already exists"):
@@ -254,9 +265,9 @@ def test_vendor_uses_only_commit_objects_and_detects_tampering(
 
 
 def test_vendor_rejects_checkout_at_another_commit(
-    source: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    renders: Renders, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _render(source, tmp_path / "consumer", "bicep")
+    root = _render(renders, tmp_path / "consumer", "bicep")
     namespace = runpy.run_path(str(root / "scripts/vendor_bicep.py"))
     monkeypatch.setitem(
         namespace["read_sources"].__globals__, "_git", lambda *_: b"f" * 40
@@ -268,12 +279,12 @@ def test_vendor_rejects_checkout_at_another_commit(
 
 @pytest.mark.parametrize("telemetry", ["none", "application-insights"])
 def test_relocated_bicep_formats_lints_and_compiles_without_restore(
-    source: Path,
+    renders: Renders,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     telemetry: str,
 ) -> None:
-    root = _render(source, tmp_path / "consumer", "bicep", telemetry=telemetry)
+    root = _render(renders, tmp_path / "consumer", "bicep", telemetry=telemetry)
     _fixture_vendor(root, monkeypatch)
     relocated = tmp_path / "unrelated" / "infra"
     shutil.copytree(root / "infra", relocated)
@@ -301,6 +312,8 @@ def test_relocated_bicep_formats_lints_and_compiles_without_restore(
     assert ("insights" in resources) is enabled
     if enabled:
         assert "telemetry" in resources["insights"]["dependsOn"]
+        insights = resources["insights"]["properties"]["parameters"]
+        assert insights["allowLocalAuth"] == {"value": False}
     assert "telemetry" in foundation["dependsOn"]
     workspace = foundation["properties"]["parameters"][
         "existingLogAnalyticsWorkspaceResourceId"
@@ -311,7 +324,7 @@ def test_relocated_bicep_formats_lints_and_compiles_without_restore(
     assert notifications["properties"]["parameters"]["unmonitored"]["value"] == (
         "[parameters('alertsUnmonitored')]"
     )
-    assert "REPLACE_" not in (relocated / "dev.bicepparam").read_text()
+    assert "REPLACE_" not in (relocated / "dev.bicepparam").read_text(encoding="utf-8")
     _run(
         "bicep", relocated, "build-params", "dev.bicepparam", "--no-restore", "--stdout"
     )
@@ -319,10 +332,10 @@ def test_relocated_bicep_formats_lints_and_compiles_without_restore(
 
 @pytest.mark.parametrize("telemetry", ["none", "application-insights"])
 def test_terraform_sources_are_canonically_formatted(
-    source: Path, tmp_path: Path, telemetry: str
+    renders: Renders, tmp_path: Path, telemetry: str
 ) -> None:
     root = (
-        _render(source, tmp_path / "consumer", "terraform", telemetry=telemetry)
+        _render(renders, tmp_path / "consumer", "terraform", telemetry=telemetry)
         / "infra"
     )
     _run("terraform", root, "fmt", "-check", "-recursive", "-diff")
@@ -330,28 +343,37 @@ def test_terraform_sources_are_canonically_formatted(
 
 @pytest.mark.parametrize("iac", ["bicep", "terraform"])
 def test_starter_exposes_environment_secrets_and_existing_action_group(
-    source: Path, tmp_path: Path, iac: str
+    renders: Renders, tmp_path: Path, iac: str
 ) -> None:
-    root = _render(source, tmp_path / "consumer", iac) / "infra"
+    root = _render(renders, tmp_path / "consumer", iac) / "infra"
     if iac == "bicep":
-        main = (root / "main.bicep").read_text()
-        params = (root / "dev.bicepparam").read_text()
+        main = (root / "main.bicep").read_text(encoding="utf-8")
+        params = (root / "dev.bicepparam").read_text(encoding="utf-8")
         for field in ("environmentVariables", "secretReferences"):
             assert f"param {field} = " in params
         assert "environmentVariables: appEnvironment" in main
         assert "secretReferences: secretReferences" in main
         assert re.search(r"requireUserEnvironment\(\s*environmentVariables,", main)
-        assert "existingActionGroupResourceId: alertActionGroupResourceId" in main
+        # The caller's '' means no group; the module takes only null for that.
+        assert (
+            "existingActionGroupResourceId: optionalId(alertActionGroupResourceId)"
+            in main
+        )
         assert "param alertActionGroupResourceId = ''" in params
     else:
-        main = (root / "main.tf").read_text()
-        params = (root / "dev.tfvars").read_text()
+        main = (root / "main.tf").read_text(encoding="utf-8")
+        params = (root / "dev.tfvars").read_text(encoding="utf-8")
         for field in ("environment_variables", "secret_references"):
             assert re.search(rf"{field}\s*=", params)
         assert re.search(r"environment_variables\s*=\s*local.app_environment", main)
         assert re.search(r"secret_references\s*=\s*var.secret_references", main)
         assert re.search(
-            r"existing_action_group_resource_id\s*=\s*var.alert_action_group_resource_id",
+            r"existing_action_group_resource_id\s*=\s*local.alert_action_group_id",
+            main,
+        )
+        assert re.search(
+            r'alert_action_group_id\s*=\s*var.alert_action_group_resource_id == ""'
+            r" \? null : var.alert_action_group_resource_id",
             main,
         )
         assert re.search(r'alert_action_group_resource_id\s*=\s*""', params)
@@ -359,9 +381,9 @@ def test_starter_exposes_environment_secrets_and_existing_action_group(
 
 @pytest.mark.parametrize("stage", ["staging", "prod"])
 def test_starter_accepts_teams_through_existing_action_group(
-    source: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: str
+    renders: Renders, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: str
 ) -> None:
-    root = _render(source, tmp_path / "consumer", "bicep")
+    root = _render(renders, tmp_path / "consumer", "bicep")
     _fixture_vendor(root, monkeypatch)
     group = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/alerts/providers/Microsoft.Insights/actionGroups/operations"
     (root / "infra/teams.bicepparam").write_text(
@@ -383,9 +405,9 @@ def test_starter_accepts_teams_through_existing_action_group(
 
 
 def test_starter_compiled_root_forwards_runtime_settings_unchanged(
-    source: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    renders: Renders, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _render(source, tmp_path / "consumer", "bicep")
+    root = _render(renders, tmp_path / "consumer", "bicep")
     _fixture_vendor(root, monkeypatch)
     template = json.loads(
         _run("bicep", root / "infra", "build", "main.bicep", "--no-restore", "--stdout")
@@ -398,13 +420,18 @@ def test_starter_compiled_root_forwards_runtime_settings_unchanged(
     assert "requireUserEnvironment" in str(template["variables"]["userEnvironment"])
     alerts = template["resources"]["notifications"]["properties"]["parameters"]
     assert alerts["existingActionGroupResourceId"]["value"] == (
-        "[parameters('alertActionGroupResourceId')]"
+        "[__bicep.optionalId(parameters('alertActionGroupResourceId'))]"
     )
     assert "teamsWebhookUrl" not in alerts
     assert template["parameters"]["environmentVariables"]["defaultValue"] == {}
     assert template["parameters"]["secretReferences"]["defaultValue"] == []
     # Mirrors the Terraform container_image validation: only this stack's registry.
     assert parameters["containerImage"]["value"] == "[variables('checkedImage')]"
+    # Without a network the subnet is ARM null(), never '', which the module rejects.
+    assert parameters["availability"]["value"]["infrastructureSubnetId"] == (
+        "[if(variables('needsNetwork'), "
+        "reference('network').outputs.appsSubnetResourceId.value, null())]"
+    )
     guard = template["variables"]["checkedImage"]
     assert ".azurecr.io/" in guard
     assert "fail(" in guard
@@ -414,9 +441,9 @@ def test_starter_compiled_root_forwards_runtime_settings_unchanged(
 
 
 def test_starter_terraform_alert_destination_contract_without_provider(
-    source: Path, tmp_path: Path
+    renders: Renders, tmp_path: Path
 ) -> None:
-    root = _render(source, tmp_path / "consumer", "terraform") / "infra"
+    root = _render(renders, tmp_path / "consumer", "terraform") / "infra"
     isolated = tmp_path / "variables"
     isolated.mkdir()
     shutil.copyfile(root / "variables.tf", isolated / "variables.tf")
@@ -511,8 +538,8 @@ def test_starter_terraform_alert_destination_contract_without_provider(
     assert f"Success! {len(blocks)} passed, 0 failed." in output
 
 
-def test_terraform_installed_cache_validation(source: Path, tmp_path: Path) -> None:
-    root = _render(source, tmp_path / "consumer", "terraform") / "infra"
+def test_terraform_installed_cache_validation(renders: Renders, tmp_path: Path) -> None:
+    root = _render(renders, tmp_path / "consumer", "terraform") / "infra"
     cache = os.environ.get("STARTER_TERRAFORM_CACHE")
     if not cache:
         pytest.skip(
@@ -521,7 +548,9 @@ def test_terraform_installed_cache_validation(source: Path, tmp_path: Path) -> N
             "No init, provider installation or module download attempted."
         )
     cache_path = Path(cache).resolve(strict=True)
-    manifest = json.loads((cache_path / "modules/modules.json").read_text())
+    manifest = json.loads(
+        (cache_path / "modules/modules.json").read_text(encoding="utf-8")
+    )
     sources = {entry["Source"] for entry in manifest["Modules"] if entry["Key"]}
     assert sources == {
         f"git::https://github.com/lfr-ai/agent-kit.git//packages/delivery/infra/{module}/terraform?ref={_COMMIT}"
@@ -539,11 +568,11 @@ def test_terraform_installed_cache_validation(source: Path, tmp_path: Path) -> N
 
 
 def test_terraform_foundation_identity_is_plannable_on_first_apply(
-    source: Path, tmp_path: Path
+    renders: Renders, tmp_path: Path
 ) -> None:
     """Static guard; the mirror-gated plan below cannot prove apply ordering."""
     main = (
-        _render(source, tmp_path / "consumer", "terraform") / "infra/main.tf"
+        _render(renders, tmp_path / "consumer", "terraform") / "infra/main.tf"
     ).read_text(encoding="utf-8")
     foundation = main[
         main.index('module "foundation"') : main.index('module "notifications"')
@@ -611,10 +640,10 @@ run "explicit_region_wins" {
 
 
 def test_terraform_root_plans_first_apply_with_working_tree_modules(
-    source: Path, tmp_path: Path
+    renders: Renders, tmp_path: Path
 ) -> None:
     """The stack-owned identity must not make module counts unknown on first plan."""
-    root = _render(source, tmp_path / "consumer", "terraform") / "infra"
+    root = _render(renders, tmp_path / "consumer", "terraform") / "infra"
     _check_first_plans(root=root, cases=_FIRST_PLAN, expected_runs=2)
 
 
@@ -659,11 +688,11 @@ def _check_first_plans(*, root: Path, cases: str, expected_runs: int) -> None:
 
 @pytest.mark.parametrize("iac", ["bicep", "terraform"])
 def test_alert_opt_out_is_explicit_and_never_accepts_webhook_secrets(
-    source: Path, tmp_path: Path, iac: str
+    renders: Renders, tmp_path: Path, iac: str
 ) -> None:
-    root = _render(source, tmp_path / "consumer", iac) / "infra"
+    root = _render(renders, tmp_path / "consumer", iac) / "infra"
     extension = "bicepparam" if iac == "bicep" else "tfvars"
-    params = (root / f"dev.{extension}").read_text()
+    params = (root / f"dev.{extension}").read_text(encoding="utf-8")
     pattern = (
         r"alertsUnmonitored\s*=\s*true"
         if iac == "bicep"
@@ -673,7 +702,7 @@ def test_alert_opt_out_is_explicit_and_never_accepts_webhook_secrets(
     assert "webhook" not in params.lower()
     definition = (
         root / ("main.bicep" if iac == "bicep" else "variables.tf")
-    ).read_text()
+    ).read_text(encoding="utf-8")
     assert "email" in definition
     assert "alertTransport" not in definition
     assert "alert_transport" not in definition
@@ -683,13 +712,13 @@ def test_alert_opt_out_is_explicit_and_never_accepts_webhook_secrets(
 @pytest.mark.parametrize("stage", ["staging", "prod"])
 @pytest.mark.parametrize("unmonitored", ["true", "false"])
 def test_native_bicep_rejects_unmonitored_production_like_stages(
-    source: Path,
+    renders: Renders,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     stage: str,
     unmonitored: str,
 ) -> None:
-    root = _render(source, tmp_path / "consumer", "bicep")
+    root = _render(renders, tmp_path / "consumer", "bicep")
     _fixture_vendor(root, monkeypatch)
     directory = root / "infra"
     (directory / "invalid.bicepparam").write_text(
@@ -716,9 +745,9 @@ def test_native_bicep_rejects_unmonitored_production_like_stages(
 
 
 def test_real_git_checkout_mismatch_fails_without_writing(
-    source: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    renders: Renders, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _render(source, tmp_path / "consumer", "bicep")
+    root = _render(renders, tmp_path / "consumer", "bicep")
     namespace = runpy.run_path(str(root / "scripts/vendor_bicep.py"))
     monkeypatch.setitem(namespace["read_sources"].__globals__, "_COMMIT", "1" * 40)
     with pytest.raises(ValueError, match="kit_commit"):
@@ -727,9 +756,9 @@ def test_real_git_checkout_mismatch_fails_without_writing(
 
 
 def test_real_git_blob_reader_ignores_working_tree_file_reads(
-    source: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    renders: Renders, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _render(source, tmp_path / "consumer", "bicep")
+    root = _render(renders, tmp_path / "consumer", "bicep")
     namespace = runpy.run_path(str(root / "scripts/vendor_bicep.py"))
     commit = namespace["_git"](_ROOT, "rev-parse", "--verify", "HEAD").decode().strip()
     globals_ = namespace["read_sources"].__globals__

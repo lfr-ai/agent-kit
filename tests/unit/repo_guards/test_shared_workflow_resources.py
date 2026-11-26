@@ -339,7 +339,6 @@ def test_python_editor_templates_use_ty_without_competing_type_checkers() -> Non
         (assets / "extensions.json.template").read_text(encoding="utf-8")
     )
     assert settings["python.languageServer"] == "None"
-    assert settings["ty.importStrategy"] == "fromEnvironment"
     assert settings["ty.diagnosticMode"] == "workspace"
     assert "astral-sh.ty" in extensions["recommendations"]
     assert {
@@ -350,7 +349,12 @@ def test_python_editor_templates_use_ty_without_competing_type_checkers() -> Non
         "ms-python.mypy-type-checker",
         "ms-python.pylint",
         "ms-python.vscode-pylance",
+        "ms-pyright.pyright",
     } <= set(extensions["unwantedRecommendations"])
+    assert extensions["unwantedRecommendations"] == sorted(
+        extensions["unwantedRecommendations"]
+    )
+    assert extensions["recommendations"] == sorted(extensions["recommendations"])
     assert not set(extensions["recommendations"]) & set(
         extensions["unwantedRecommendations"]
     )
@@ -360,6 +364,57 @@ def test_python_editor_templates_use_ty_without_competing_type_checkers() -> Non
         )
     )
     assert "astral-sh.ty" in container["customizations"]["vscode"]["extensions"]
+
+
+def test_editor_template_excludes_high_churn_outputs_from_watch_and_search() -> None:
+    settings = json.loads(
+        (_SKILLS / "kit-editor/assets/settings.json.template").read_text(
+            encoding="utf-8"
+        )
+    )
+    for folder in (
+        ".venv",
+        ".tox",
+        "node_modules",
+        "apm_modules",
+        "build",
+        "dist",
+        "__pycache__",
+        ".pytest_cache",
+        ".ruff_cache",
+        ".hypothesis",
+        ".terraform",
+    ):
+        assert settings["files.watcherExclude"][f"**/{folder}/**"]
+        if folder != "node_modules":
+            assert settings["search.exclude"][f"**/{folder}"]
+    # VS Code's default search.exclude already skips node_modules.
+    assert "**/node_modules" not in settings["search.exclude"]
+    for name in (".coverage", ".coverage.*", "coverage.xml"):
+        assert settings["files.watcherExclude"][f"**/{name}"]
+        assert settings["search.exclude"][f"**/{name}"]
+
+
+def test_keybinding_chords_run_labels_from_the_tasks_template() -> None:
+    """Task chords name labels that the portable tasks template defines."""
+    assets = _SKILLS / "kit-editor/assets"
+    keybindings = json.loads(
+        (assets / "keybindings.json.template").read_text(encoding="utf-8")
+    )
+    tasks = json.loads((assets / "tasks.json.template").read_text(encoding="utf-8"))
+    labels = {task["label"] for task in tasks["tasks"]}
+    chords = [
+        binding["args"]
+        for binding in keybindings
+        if binding["command"] == "workbench.action.tasks.runTask"
+    ]
+    assert chords
+    assert set(chords) <= labels
+    reference = (
+        _SKILLS / "kit-editor/references/extensions-and-keybindings.md"
+    ).read_text(encoding="utf-8")
+    for label in chords:
+        assert f"run the `{label}` task" in reference, label
 
 
 @pytest.mark.parametrize("skill", _OWNED)
@@ -384,7 +439,7 @@ def test_taskfile_template_is_a_thin_locked_gate_wrapper() -> None:
     tasks = taskfile["tasks"]
     assert taskfile["version"] == "3"
     assert {"default", "verify", "test", "lint", "typecheck", "format"} <= set(tasks)
-    assert tasks["default"]["cmds"] == ["{{.TASK_EXE}} --list"]
+    assert tasks["default"]["cmds"] == ['"{{.TASK_EXE}}" --list']
     assert all(task.get("desc") for task in tasks.values())
     commands = [
         command

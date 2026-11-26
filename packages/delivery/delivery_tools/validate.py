@@ -33,7 +33,9 @@ _STEPS = (
     "setup-tflint",
 )
 _PRESETS = ("default", "azure-pipelines", "bicep", "terraform", "tool-pins")
-_ACTION = re.compile(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}")
+_FULL_COMMIT_SHA_LENGTH = 40
+_FULL_COMMIT_SHA = rf"[0-9a-f]{{{_FULL_COMMIT_SHA_LENGTH}}}"
+_ACTION = re.compile(rf"[\w.-]+/[\w./-]+@{_FULL_COMMIT_SHA}")
 _PARAMETER = re.compile(r"\bparameters\.([A-Za-z]\w*)")
 _LINK = re.compile(r"\]\(([^)#\s]+)(?:#[^)\s]*)?\)")
 _LOCKED_PYTHON_COMMANDS = (
@@ -46,9 +48,17 @@ _ADO_LOCKED_PYTHON_COMMANDS = (
     'uv run --locked --no-sync task "${TASK_NAME}"',
 )
 _READ = {"contents": "read"}
+# Install exactly the locked set without running dependency lifecycle scripts.
+_BUN_INSTALL = "bun install --frozen-lockfile --ignore-scripts"
+# One `bun install`/`bun i` command, up to the next line break or shell separator.
+_BUN_INSTALL_COMMAND = re.compile(r"\bbun\s+(?:install|i)\b[^\n;&|]*")
+_SHELL_KEYS = ("bash", "script", "pwsh", "powershell", "inlineScript")
 _OIDC = {"contents": "read", "id-token": "write"}
 _DEPLOY_WORKFLOW = "delivery-azure-deploy.yml"
+_EXISTING_CONTAINER_APP_WORKFLOW = "delivery-existing-container-app.yml"
 _TARGET = "${{ inputs.environment }}"
+# Preview artifacts can hold compiled secrets or a saved plan; keep the shortest retention.
+_PREVIEW_RETENTION_DAYS = "1"
 # The only escalations: preflight reads environment protection through the REST API;
 # preview and deploy exchange the environment's OIDC token for Azure access.
 _JOB_PERMISSIONS = {
@@ -58,6 +68,17 @@ _JOB_PERMISSIONS = {
         "deploy": _OIDC,
     }
 }
+_EXISTING_CONTAINER_APP_PERMISSIONS = {
+    _EXISTING_CONTAINER_APP_WORKFLOW: {"deploy": _OIDC}
+}
+_ADO_EXTENDS = (
+    *(
+        f"azure-devops/extends/{name}.yml"
+        for name in CAPABILITIES
+        if name != "existing-container-app"
+    ),
+    "azure-devops/extends/azure-existing-container-app.yml",
+)
 # Steps duplicated in preview and deploy must stay identical so deploy applies the preview.
 _SHARED_DEPLOY_STEPS = (
     "Check environment configuration",
@@ -72,11 +93,21 @@ def _require(message: str, *, condition: bool) -> None:
         raise DocumentError(message)
 
 
+def _bun_install(command: object) -> None:
+    """Require each bun install in a script to be the locked, script-free command."""
+    if isinstance(command, str):
+        for match in _BUN_INSTALL_COMMAND.finditer(command):
+            _require(
+                f"bun install must run as {_BUN_INSTALL}",
+                condition=" ".join(match.group().split()) == _BUN_INSTALL,
+            )
+
+
 def _inventory(root: Path) -> None:
     expected = {
         PYTHON_CHECK_ACTION,
         *infrastructure_files(root),
-        *(f"azure-devops/extends/{name}.yml" for name in CAPABILITIES),
+        *_ADO_EXTENDS,
         "azure-devops/jobs/python-task.yml",
         *(f"azure-devops/steps/{name}.yml" for name in _STEPS),
         *(f"renovate/{name}.json" for name in _PRESETS),
@@ -120,7 +151,9 @@ def _workflow(path: Path) -> None:
         PYTHON_CHECK_REFERENCE if path.name == "delivery-python-ci.yml" else None
     )
     jobs = {name: mapping(job) for name, job in mapping(doc.get("jobs", {})).items()}
-    approved = _JOB_PERMISSIONS.get(path.name, {})
+    approved = _JOB_PERMISSIONS.get(
+        path.name, _EXISTING_CONTAINER_APP_PERMISSIONS.get(path.name, {})
+    )
     for name, permissions in approved.items():
         _require(
             f"{path.name}: job {name} needs exactly {permissions}",
@@ -139,6 +172,8 @@ def _workflow(path: Path) -> None:
         )
     if path.name == _DEPLOY_WORKFLOW:
         _deploy_workflow(doc, jobs)
+    if path.name == _EXISTING_CONTAINER_APP_WORKFLOW:
+        _existing_container_app_workflow(doc, jobs)
 
 
 def _steps(job: dict[str, object]) -> dict[str, dict[str, object]]:
@@ -187,8 +222,10 @@ def _deploy_workflow(
         if str(step.get("uses", "")).startswith("actions/upload-artifact@")
     ]
     _require(
-        "Preview artifacts can contain sensitive values; keep retention-days: 1",
-        condition=len(uploads) == 1 and uploads[0].get("retention-days") == "1",
+        "Preview artifacts can contain sensitive values; keep retention-days: "
+        f"{_PREVIEW_RETENTION_DAYS}",
+        condition=len(uploads) == 1
+        and uploads[0].get("retention-days") == _PREVIEW_RETENTION_DAYS,
     )
     previewed, applied = _steps(plan), _steps(deploy)
     for name in _SHARED_DEPLOY_STEPS:
@@ -201,6 +238,95 @@ def _deploy_workflow(
                 for key in ("if", "uses", "with", "run")
             ),
         )
+
+
+def _existing_container_app_workflow(
+    doc: dict[str, object], jobs: dict[str, dict[str, object]]
+) -> None:
+    """Keep the existing-app adapter gated, image-only and protected by its environment."""
+    call = mapping(mapping(doc["on"])["workflow_call"])
+    inputs = mapping(call.get("inputs", {}))
+    expected_inputs = {
+        "environment",
+        "runs-on",
+        "registry",
+        "resource-group",
+        "container-app",
+        "image",
+        "client-id",
+        "health-url",
+    }
+    _require(
+        "Existing Container App workflow inputs changed",
+        condition=set(inputs) == expected_inputs
+        and all(
+            mapping(inputs[name]).get("required") == "true" for name in expected_inputs
+        ),
+    )
+    _require(
+        "Existing Container App workflow must not accept secrets",
+        condition="secrets" not in call,
+    )
+    _require(
+        "Existing Container App runs must serialize per environment",
+        condition=doc.get("concurrency")
+        == {"group": f"delivery-existing-container-app-{_TARGET}"},
+    )
+    _require(
+        "Existing Container App workflow must have one deployment job",
+        condition=set(jobs) == {"deploy"},
+    )
+    deploy = jobs["deploy"]
+    _require(
+        "Existing Container App job must bind the supplied protected environment",
+        condition=deploy.get("environment") == {"name": _TARGET},
+    )
+    _require(
+        "Existing Container App job must require main-branch non-PR execution",
+        condition=deploy.get("if")
+        == "github.ref == 'refs/heads/main' && github.event_name != 'pull_request' "
+        "&& github.event_name != 'pull_request_target'",
+    )
+    steps = _steps(deploy)
+    _require(
+        "Existing Container App steps must validate, authenticate, update and check health",
+        condition=list(steps)
+        == [
+            "Validate inputs",
+            "Azure login",
+            "Verify target and update image",
+            "Check health",
+        ],
+    )
+    validation = str(steps.get("Validate inputs", {}).get("run", ""))
+    _require(
+        "Existing Container App inputs must be checked before Azure login",
+        condition="image_registry" in validation
+        and "ACR_LOGIN_SERVER" in validation
+        and "HEALTH_URL" in validation
+        and "CLIENT_ID" in validation
+        and list(steps).index("Validate inputs") < list(steps).index("Azure login"),
+    )
+    update = str(steps.get("Verify target and update image", {}).get("run", ""))
+    _require(
+        "Existing Container App update must fail closed on revision mode and update image only",
+        condition="az containerapp show" in update
+        and "activeRevisionsMode" in update
+        and "CONTAINER_APP" in update
+        and "az containerapp update" in update
+        and '--image "$IMAGE"' in update
+        and "az containerapp create" not in update
+        and "az containerapp update" in update
+        and "--identity" not in update
+        and "--registry" not in update,
+    )
+    health = str(steps.get("Check health", {}).get("run", ""))
+    _require(
+        "Existing Container App readiness must be bounded and require 2xx",
+        condition="--max-time" in health
+        and "2[0-9][0-9]" in health
+        and "HEALTH_RETRIES" in health,
+    )
 
 
 def _github_nodes(
@@ -232,6 +358,7 @@ def _github_nodes(
                 "Expression interpolated into shell",
                 condition="${{" not in str(node["run"]),
             )
+            _bun_install(node["run"])
         _require(
             "Gates must not ignore failures", condition="continue-on-error" not in node
         )
@@ -330,6 +457,8 @@ def _template_node(node: dict[str, object]) -> None:
             "${{" not in str(node.get(key, "")) for key in ("bash", "inlineScript")
         ),
     )
+    for key in _SHELL_KEYS:
+        _bun_install(node.get(key))
     if "deployment" in node:
         _require(
             "Deployment jobs must target an environment",
@@ -338,7 +467,8 @@ def _template_node(node: dict[str, object]) -> None:
     if "checkout" in node:
         _require(
             "Checkout persists credentials",
-            condition=node.get("persistCredentials") is False,
+            condition=node.get("checkout") == "none"
+            or node.get("persistCredentials") is False,
         )
     _require("Gates must not ignore failures", condition="continueOnError" not in node)
 
@@ -354,9 +484,10 @@ def _renovate(root: Path) -> None:
         "Release-age gate changed",
         condition=default.get("minimumReleaseAge") == "7 days",
     )
+    # Renovate's internalChecksFilter defaults to "strict"; only an override weakens it.
     _require(
         "Release-age gate is not strict",
-        condition=default.get("internalChecksFilter") == "strict",
+        condition=default.get("internalChecksFilter", "strict") == "strict",
     )
     _require(
         "Major updates require dashboard approval",

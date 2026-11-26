@@ -1,9 +1,9 @@
 name: Agent Kit source and dependency policy
 version: "1.0.0"
-enforcement: block
-fetch_failure: block
+enforcement: block # Block policy violations.
+fetch_failure: block # Block when policy fetching fails.
 dependencies:
-  allow: []
+  allow: [] # No dependencies allowed
 mcp:
   allow:
     - azure
@@ -19,21 +19,22 @@ mcp:
     - temporal-docs
     - terraform
   self_defined: allow
-  trust_transitive: false
+  # Restrict MCP servers to approved transport methods.
   transport:
     allow:
       - http
       - stdio
 manifest:
+  # Require basic package information.
   required_fields:
     - name
     - version
     - includes
     - license
-  require_explicit_includes: true
-  scripts: deny
+  require_explicit_includes: true # Explicitly list which files are part of the package
+  scripts: deny # Do not run lifecycle scripts from any dependency
 security:
   integrity:
-    require_hashes: true
+    require_hashes: true  # Require hashes for package files
   audit:
-    fail_on_drift: true
+    fail_on_drift: true # Fail if an approved package has been modified

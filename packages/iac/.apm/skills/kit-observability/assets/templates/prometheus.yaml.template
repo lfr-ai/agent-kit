@@ -4,6 +4,7 @@
 # Application metrics arrive by OTLP push from the collector
 # (prometheus --web.enable-otlp-receiver), so only Prometheus itself is scraped.
 global:
+  # Twice as often as the 1m defaults, so local dashboards and alerts react quickly.
   scrape_interval: 30s
   evaluation_interval: 30s
 
@@ -28,3 +29,8 @@ storage:
   tsdb:
     # OTLP senders batch and retry, so samples can arrive slightly late.
     out_of_order_time_window: 30m
+    # A week of local history instead of the 15d default. Replaces the
+    # --storage.tsdb.retention.time flag, deprecated since Prometheus 3.8; pin
+    # 3.11 or later, because earlier releases misread this field's unit.
+    retention:
+      time: 7d

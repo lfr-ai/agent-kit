@@ -76,9 +76,9 @@ consumer per key and accept the throughput limit.
 
 ## Sources
 
-- [Amazon SQS: at-least-once delivery](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/standard-queues-at-least-once-delivery.html)
-- [Amazon SQS FIFO: exactly-once processing](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/FIFO-queues-exactly-once-processing.html)
+- [Azure Service Bus: receive modes and at-least-once delivery](https://learn.microsoft.com/azure/service-bus-messaging/service-bus-queues-topics-subscriptions#receive-modes)
+- [Azure Service Bus: message sessions (FIFO)](https://learn.microsoft.com/azure/service-bus-messaging/message-sessions)
 - [RabbitMQ: reliability guide](https://www.rabbitmq.com/docs/reliability)
 - [Azure Service Bus: duplicate detection](https://learn.microsoft.com/en-us/azure/service-bus-messaging/duplicate-detection)
-- [AWS Prescriptive Guidance: transactional outbox pattern](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html)
+- [Azure Architecture Center: transactional outbox pattern with Azure Cosmos DB](https://learn.microsoft.com/azure/architecture/databases/guide/transactional-outbox-cosmos)
 - [Celery: tasks and acks_late](https://docs.celeryq.dev/en/stable/userguide/tasks.html)

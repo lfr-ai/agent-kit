@@ -12,8 +12,18 @@
 #   docker buildx imagetools inspect prom/prometheus:<version>
 # Run: docker compose up --wait
 # Applications send OTLP to localhost:4317 (gRPC) or localhost:4318 (HTTP).
+# To run it with an application stack instead, add
+# `include: [observability/compose.yaml]` to that stack's compose.override.yaml;
+# its containers then send OTLP to otel-collector:4317 or otel-collector:4318.
 # Ports bind to 127.0.0.1 only; this stack is for local development and tests.
 name: observability
+
+x-healthcheck: &healthcheck
+  # Faster than the 30s/30s/3 defaults so `docker compose up --wait` returns
+  # within seconds of readiness, with extra retries for a slow first start.
+  interval: 10s
+  timeout: 3s
+  retries: 5
 
 services:
   otel-collector:
@@ -48,10 +58,11 @@ services:
 
   prometheus:
     image: prom/prometheus:PIN_VERSION@sha256:PIN_IMAGE_DIGEST
+    # Replacing the command drops the image's default flags, so the config and
+    # data paths are restated. Retention is set in prometheus.yaml.
     command:
       - --config.file=/etc/prometheus/prometheus.yaml
       - --storage.tsdb.path=/prometheus
-      - --storage.tsdb.retention.time=7d
       - --web.enable-otlp-receiver
     volumes:
       - ./prometheus.yaml:/etc/prometheus/prometheus.yaml:ro
@@ -65,10 +76,8 @@ services:
     security_opt:
       - no-new-privileges:true
     healthcheck:
+      <<: *healthcheck
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/ready"]
-      interval: 10s
-      timeout: 3s
-      retries: 5
     deploy:
       resources:
         limits:
@@ -79,8 +88,8 @@ services:
     image: grafana/grafana:PIN_VERSION@sha256:PIN_IMAGE_DIGEST
     environment:
       GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_admin_password # pragma: allowlist secret - secret file path, not a value
-      GF_AUTH_ANONYMOUS_ENABLED: "false"
-      GF_USERS_ALLOW_SIGN_UP: "false"
+      # Anonymous access and sign-up are off by default; this also stops usage
+      # reporting to grafana.com, which is on by default.
       GF_ANALYTICS_REPORTING_ENABLED: "false"
     secrets:
       - grafana_admin_password
@@ -95,10 +104,8 @@ services:
     security_opt:
       - no-new-privileges:true
     healthcheck:
+      <<: *healthcheck
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
-      interval: 10s
-      timeout: 3s
-      retries: 5
     deploy:
       resources:
         limits:

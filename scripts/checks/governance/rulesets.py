@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, TypedDict
 
 from agent_kit.core.guards import is_int, is_json_object
 from agent_kit.infrastructure.documents import load_json
+from scripts.checks.governance.ci import PR_TITLE_CHECK
 from scripts.checks.governance.inputs import child_value
 
 if TYPE_CHECKING:
@@ -25,7 +26,15 @@ _RULESET_RULES = {
         target="branch",
         include=["~DEFAULT_BRANCH"],
         required=frozenset(
-            {"deletion", "non_fast_forward", "pull_request", "required_status_checks"}
+            {
+                "code_scanning",
+                "copilot_code_review",
+                "deletion",
+                "non_fast_forward",
+                "pull_request",
+                "required_linear_history",
+                "required_status_checks",
+            }
         ),
     ),
     "release-tags.json": _RulesetContract(
@@ -34,8 +43,21 @@ _RULESET_RULES = {
         required=frozenset({"deletion", "non_fast_forward", "update"}),
     ),
 }
-_REQUIRED_CHECK = "Required toolkit checks"
+_REQUIRED_CHECKS = [
+    {"context": "Required toolkit checks"},
+    {"context": PR_TITLE_CHECK},
+]
 _REQUIRED_APPROVALS = 1
+# Squash-only merges keep one Conventional Commit per pull request on main.
+_MERGE_METHODS = ["squash"]
+_CODE_SCANNING_TOOLS = [
+    {
+        "tool": "CodeQL",
+        "alerts_threshold": "errors",
+        "security_alerts_threshold": "high_or_higher",
+    }
+]
+_COPILOT_REVIEW = {"review_draft_pull_requests": False, "review_on_push": True}
 # Pull-request-only bypass covers the entire main ruleset, including status checks,
 # not just approval. It does not authorize direct pushes; agents use a write role.
 _ADMIN_ROLE_ID = 5
@@ -131,6 +153,8 @@ def _review_parameter_findings(parameters: object) -> list[str]:
         findings.append(
             "rulesets/main.json: review count must remain the reviewed positive integer"
         )
+    if parameters.get("allowed_merge_methods") != _MERGE_METHODS:
+        findings.append("rulesets/main.json: pull requests merge by squash only")
     return findings
 
 
@@ -141,15 +165,24 @@ def _main_ruleset_parameters(rules: dict[str, object]) -> list[str]:
     )
     status_parameters = child_value(rules.get("required_status_checks"), "parameters")
     checks = child_value(status_parameters, "required_status_checks")
-    if checks != [{"context": _REQUIRED_CHECK}]:
+    if checks != _REQUIRED_CHECKS:
         findings.append(
-            "rulesets/main.json: the stable required matrix summary is the only check"
+            "rulesets/main.json: required checks are the CI summary and the PR title"
         )
     if (
         not is_json_object(status_parameters)
         or status_parameters.get("strict_required_status_checks_policy") is not True
     ):
         findings.append("rulesets/main.json: required status checks must be strict")
+    scanning = child_value(rules.get("code_scanning"), "parameters")
+    if child_value(scanning, "code_scanning_tools") != _CODE_SCANNING_TOOLS:
+        findings.append(
+            "rulesets/main.json: CodeQL must block errors and high security alerts"
+        )
+    if child_value(rules.get("copilot_code_review"), "parameters") != _COPILOT_REVIEW:
+        findings.append(
+            "rulesets/main.json: Copilot reviews every push to a ready pull request"
+        )
     return findings
 
 

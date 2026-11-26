@@ -123,8 +123,11 @@ useEffect(() => {
 | Expensive pure computation | `useMemo` with a measured reason, or the React Compiler if adopted |
 | Callback identity for a memoized child | `useCallback` only when the child is memoized |
 
-If the project enables the React Compiler, do not hand-add memoization the
-compiler already provides; follow its lint rules instead.
+React Compiler 1.0 is stable but still opt-in per build: with Vite and
+`@vitejs/plugin-react` 6, add `@rolldown/plugin-babel` with
+`reactCompilerPreset()`. Adopt it as a measured, reviewed build change. Once it
+is enabled, do not hand-add memoization the compiler already provides, and keep
+the compiler-aware rules of `eslint-plugin-react-hooks` passing.
 
 ## Anti-patterns
 

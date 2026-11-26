@@ -9,13 +9,14 @@ import os
 from pathlib import Path
 import re
 import runpy
+import shlex
 import shutil
 import subprocess
 import sys
 import tomllib
 
-from copier import run_copy
 import pytest
+from tests.integration.starter.rendering import Renders
 import yaml
 
 from agent_kit.infrastructure.apm import APM_VERSION
@@ -37,13 +38,17 @@ _DIGEST = re.compile(r"@sha256:[0-9a-f]{64}$")
 _COOLDOWN_DAYS = 14  # documented release-settling window for version updates
 _FOUNDATION = {
     ".copier-answers.yml",
+    ".editorconfig",
+    ".gitattributes",
     ".gitignore",
     ".vscode/extensions.json",
+    ".vscode/settings.json",
     "README.md",
     "Taskfile.yml",
     "apm-policy.yml",
     "apm.yml",
     "pyproject.toml",
+    "scripts/check_workspace.py",
 }
 _SCAFFOLD = {
     ".dockerignore",
@@ -57,6 +62,7 @@ _SCAFFOLD = {
     ".github/workflows/image.yml",
     ".vscode/launch.json",
     "Dockerfile",
+    "compose.override.yaml",
     "compose.yaml",
     "pytest.ini",
     "ruff.toml",
@@ -70,36 +76,19 @@ _SCAFFOLD = {
 }
 _ENV_PREFIX = "APP_"
 _IAC_EXTENSIONS = {"hashicorp.terraform", "ms-azuretools.vscode-bicep"}
+_CI_EXTENSIONS = {"github.vscode-github-actions", "ms-azure-devops.azure-pipelines"}
 
 
 @pytest.fixture(scope="module")
-def template_source(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """Copy only generator sources, without Git or repository-local state."""
-    source = tmp_path_factory.mktemp("starter-source")
-    shutil.copyfile(_ROOT / "copier.yml", source / "copier.yml")
-    shutil.copytree(
-        _ROOT / "packages/starter/template", source / "packages/starter/template"
+def foundation(renders: Renders) -> Path:
+    return renders.shared({"project_name": "example-app"})
+
+
+@pytest.fixture(scope="module")
+def scaffold(renders: Renders) -> Path:
+    return renders.shared(
+        {"project_name": "example-app", "service": "api", "kit_commit": _COMMIT}
     )
-    return source
-
-
-def _generate(source: Path, destination: Path, service: str | None) -> Path:
-    data: dict[str, object] = {"project_name": "example-app"}
-    if service is not None:
-        data["service"] = service
-        data["kit_commit"] = _COMMIT
-    run_copy(str(source), destination, data=data, defaults=True, quiet=True)
-    return destination
-
-
-@pytest.fixture(scope="module")
-def foundation(template_source: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
-    return _generate(template_source, tmp_path_factory.mktemp("none"), None)
-
-
-@pytest.fixture(scope="module")
-def scaffold(template_source: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
-    return _generate(template_source, tmp_path_factory.mktemp("api"), "api")
 
 
 def _files(root: Path) -> set[str]:
@@ -145,11 +134,11 @@ def test_default_service_keeps_the_onboarding_foundation_unchanged(
         f'dev = ["apm-cli=={APM_VERSION}"]\n'
         "\n"
         "[tool.uv]\n"
-        "package = false\n"
         'required-version = ">=0.12.0,<0.14"\n'
     )
     assert _text(foundation, ".gitignore") == (
-        ".venv/\napm_modules/\n__pycache__/\n.pytest_cache/\n.ruff_cache/\n"
+        "# uv, Ruff and pytest already ignore their own .venv and cache folders.\n"
+        "apm_modules/\n__pycache__/\n"
     )
     taskfile = _text(foundation, "Taskfile.yml")
     assert "--policy ./apm-policy.yml\n\n  ci:\n" in taskfile
@@ -159,22 +148,30 @@ def test_default_service_keeps_the_onboarding_foundation_unchanged(
     readme = _text(foundation, "README.md")
     assert readme.endswith("hosted on GitHub or Azure DevOps.\n")
     assert "## Application service" not in readme
+    editor = json.loads(_text(foundation, ".vscode/extensions.json"))
+    assert _CI_EXTENSIONS.isdisjoint(editor["recommendations"])
 
 
-def test_library_answers_do_not_record_a_service(
-    template_source: Path, tmp_path: Path
-) -> None:
-    destination = tmp_path / "library"
-    run_copy(
-        str(template_source),
-        destination,
-        data={"project_name": "example-app", "kind": "library"},
-        defaults=True,
-        quiet=True,
-    )
+def test_library_answers_do_not_record_a_service(renders: Renders) -> None:
+    destination = renders.shared({"project_name": "example-app", "kind": "library"})
     answers = yaml.safe_load(_text(destination, ".copier-answers.yml"))
     assert "service" not in answers
     assert _files(destination) == _FOUNDATION
+
+
+@pytest.mark.parametrize("service", ["none", "api"])
+def test_every_render_pins_lf_line_endings_for_editors_and_git(
+    renders: Renders, service: str
+) -> None:
+    destination = renders.shared({"service": service, "kit_commit": _COMMIT})
+    editor = ConfigParser()
+    editor.read_string("[root]\n" + _text(destination, ".editorconfig"))
+    assert editor["root"]["root"] == "true"
+    assert editor["*"]["end_of_line"] == "lf"
+    assert editor["*.py"]["max_line_length"] == "88"
+    assert editor["*.md"]["trim_trailing_whitespace"] == "false"
+    attributes = _text(destination, ".gitattributes").splitlines()
+    assert "* text=auto eol=lf" in attributes
 
 
 def test_real_environment_files_are_ignored_but_examples_are_trackable(
@@ -201,7 +198,7 @@ def test_api_service_adds_only_the_minimal_scaffold(scaffold: Path) -> None:
     answers = yaml.safe_load(_text(scaffold, ".copier-answers.yml"))
     assert answers["service"] == "api"
     assert _text(scaffold, ".gitignore").endswith(
-        ".env\n.env.*\n!.env.example\n!.env.*.example\ncompose.override.yaml\n"
+        ".env\n.env.*\n!.env.example\n!.env.*.example\n"
     )
     main = _text(scaffold, "src/app/main.py")
     assert "from app.settings import load_settings" in main
@@ -221,15 +218,10 @@ def test_api_service_adds_only_the_minimal_scaffold(scaffold: Path) -> None:
 
 @pytest.mark.parametrize("kind", ["backend", "fullstack"])
 def test_api_explicit_no_iac_emits_no_infrastructure(
-    template_source: Path, tmp_path: Path, kind: str
+    renders: Renders, kind: str
 ) -> None:
-    destination = tmp_path / "no-iac"
-    run_copy(
-        str(template_source),
-        destination,
-        data={"kind": kind, "service": "api", "iac": "none", "kit_commit": _COMMIT},
-        defaults=True,
-        quiet=True,
+    destination = renders.shared(
+        {"kind": kind, "service": "api", "iac": "none", "kit_commit": _COMMIT}
     )
     answers = yaml.safe_load(_text(destination, ".copier-answers.yml"))
     assert answers["service"] == "api"
@@ -244,7 +236,7 @@ def test_api_explicit_no_iac_emits_no_infrastructure(
 
 
 def test_api_dependabot_refreshes_every_pin_the_scaffold_ships(
-    template_source: Path, scaffold: Path, tmp_path: Path
+    renders: Renders, scaffold: Path
 ) -> None:
     config = yaml.safe_load(_text(scaffold, ".github/dependabot.yml"))
     assert config["version"] == 2
@@ -264,19 +256,14 @@ def test_api_dependabot_refreshes_every_pin_the_scaffold_ships(
         ][0]["uses"]
     )
 
-    services = tmp_path / "services"
-    run_copy(
-        str(template_source),
-        services,
-        data={
+    services = renders.shared(
+        {
             "service": "api",
             "iac": "none",
             "data": "postgresql",
             "cache": "redis",
             "kit_commit": _COMMIT,
-        },
-        defaults=True,
-        quiet=True,
+        }
     )
     compose_images = [
         service["image"]
@@ -295,19 +282,14 @@ def test_api_dependabot_refreshes_every_pin_the_scaffold_ships(
     assert compose["cooldown"]["default-days"] == _COOLDOWN_DAYS
     assert compose["groups"]
 
-    azure = tmp_path / "azure"
-    run_copy(
-        str(template_source),
-        azure,
-        data={
+    azure = renders.shared(
+        {
             "service": "api",
             "ci": "azure-devops",
             "iac": "none",
             "kit_commit": _COMMIT,
             "project_name": "example-app",
-        },
-        defaults=True,
-        quiet=True,
+        }
     )
     assert not (azure / ".github").exists()
 
@@ -320,16 +302,9 @@ def test_api_dependabot_refreshes_every_pin_the_scaffold_ships(
     ],
 )
 def test_selected_iac_recommends_only_its_editor_extension(
-    template_source: Path, tmp_path: Path, iac: str, extension: str
+    renders: Renders, iac: str, extension: str
 ) -> None:
-    destination = tmp_path / "iac-editor"
-    run_copy(
-        str(template_source),
-        destination,
-        data={"service": "api", "iac": iac, "kit_commit": _COMMIT},
-        defaults=True,
-        quiet=True,
-    )
+    destination = renders.shared({"service": "api", "iac": iac, "kit_commit": _COMMIT})
     editor = json.loads(_text(destination, ".vscode/extensions.json"))
     assert _IAC_EXTENSIONS.intersection(editor["recommendations"]) == {extension}
     assert _files(destination) >= _FOUNDATION | _SCAFFOLD
@@ -345,24 +320,69 @@ def test_api_editor_recommends_only_applicable_tools(scaffold: Path) -> None:
         "ms-python.python",
     } <= recommended
     assert _IAC_EXTENSIONS.isdisjoint(recommended)
+    assert "ms-azure-devops.azure-pipelines" not in recommended
     assert {"ms-playwright.playwright", "vitest.explorer"}.isdisjoint(recommended)
     assert "ms-azuretools.vscode-docker" in editor["unwantedRecommendations"]
+
+
+@pytest.mark.parametrize(
+    ("ci", "extension"),
+    [
+        ("github", "github.vscode-github-actions"),
+        ("azure-devops", "ms-azure-devops.azure-pipelines"),
+    ],
+)
+def test_selected_ci_recommends_only_its_pipeline_extension(
+    renders: Renders, ci: str, extension: str
+) -> None:
+    destination = renders.shared(
+        {"service": "api", "ci": ci, "iac": "none", "kit_commit": _COMMIT}
+    )
+    editor = json.loads(_text(destination, ".vscode/extensions.json"))
+    assert _CI_EXTENSIONS.intersection(editor["recommendations"]) == {extension}
 
 
 def test_api_has_one_debug_launch_matching_the_dev_task(scaffold: Path) -> None:
     (launch,) = json.loads(_text(scaffold, ".vscode/launch.json"))["configurations"]
     assert (launch["type"], launch["module"]) == ("debugpy", "uvicorn")
     assert launch["args"][0] == f"{_MODULE}.main:app"
-    assert " ".join(launch["args"]) in _text(scaffold, "Taskfile.yml")
+    # Compare against the command Task runs, with the task's named vars resolved.
+    start = yaml.safe_load(_text(scaffold, "Taskfile.yml"))["tasks"]["start"]
+    command = start["cmds"][-1]
+    for name, value in start.get("vars", {}).items():
+        command = command.replace(f"{{{{.{name}}}}}", str(value))
+    assert " ".join(launch["args"]) in command
+    assert launch["args"][launch["args"].index("--reload-dir") + 1] == "src"
 
 
 def test_api_tools_use_dedicated_configuration_files(scaffold: Path) -> None:
     project = tomllib.loads(_text(scaffold, "pyproject.toml"))
     assert set(project["tool"]) == {"uv"}
     ruff = tomllib.loads(_text(scaffold, "ruff.toml"))
-    assert {"ANN", "D", "FBT", "PL", "S"} <= set(ruff["lint"]["extend-select"])
-    assert ruff["lint"]["pydocstyle"] == {"convention": "google"}
-    assert ruff["lint"]["per-file-ignores"] == {"tests/**": ["D", "PLR2004", "S101"]}
+    toolkit = tomllib.loads(_text(_ROOT, "ruff.toml"))
+    # The service shares the toolkit's rule set and import policy, not its limits.
+    assert ruff["format"] == toolkit["format"]
+    lint, toolkit_lint = ruff["lint"], toolkit["lint"]
+    for key in (
+        "preview",
+        "explicit-preview-rules",
+        "ignore",
+        "flake8-import-conventions",
+        "flake8-tidy-imports",
+        "flake8-unused-arguments",
+    ):
+        assert lint[key] == toolkit_lint[key], key
+    # Django adds its own family without dropping any inherited toolkit selectors.
+    assert set(lint["extend-select"]) == set(toolkit_lint["extend-select"]) | {"DJ"}
+    assert lint["pydocstyle"] == {"convention": "google"}
+    assert "target-version" not in ruff
+    assert {"pylint", "mccabe", "isort"}.isdisjoint(lint)
+    assert {"apm_modules", ".agents/skills", ".claude", ".github"} <= set(
+        ruff["extend-exclude"]
+    )
+    tests_ignored = lint["per-file-ignores"].pop("tests/**")
+    assert tests_ignored == toolkit_lint["per-file-ignores"]["tests/**"]
+    assert lint["per-file-ignores"] == {"scripts/**": ["INP001", "T201"]}
     pytest_config = ConfigParser()
     pytest_config.read_string(_text(scaffold, "pytest.ini"))
     assert pytest_config.sections() == ["pytest"]
@@ -370,7 +390,99 @@ def test_api_tools_use_dedicated_configuration_files(scaffold: Path) -> None:
         "strict": "true",
         "filterwarnings": "error",
         "testpaths": "tests",
+        "tmp_path_retention_policy": "failed",
     }
+
+
+@pytest.mark.parametrize("service", ["none", "api"])
+def test_generated_workspace_bounds_watchers_and_checks_synced_paths(
+    renders: Renders, service: str
+) -> None:
+    destination = renders.shared({"service": service, "kit_commit": _COMMIT})
+    settings = json.loads(_text(destination, ".vscode/settings.json"))
+    for folder in (".venv", ".tox", "node_modules", "build", "dist", ".terraform"):
+        assert settings["files.watcherExclude"][f"**/{folder}/**"]
+    # VS Code's default search.exclude already skips node_modules.
+    assert "**/node_modules" not in settings["search.exclude"]
+    for folder in (".venv", ".tox", "build", "dist", ".terraform"):
+        assert settings["search.exclude"][f"**/{folder}"]
+    tasks = yaml.safe_load(_text(destination, "Taskfile.yml"))["tasks"]
+    entrypoints = ["setup", "verify", "ci"]
+    if service == "api":
+        entrypoints.extend(["local:setup", "check", "test", "start"])
+        project = tomllib.loads(_text(destination, "pyproject.toml"))
+        assert not any(
+            "pytest-xdist" in item for item in project["dependency-groups"]["dev"]
+        )
+        assert "--numprocesses" not in _text(destination, "Taskfile.yml")
+        assert "--maxprocesses" not in _text(destination, "pytest.ini")
+    for name in entrypoints:
+        assert tasks[name]["cmds"][0] == {"task": "workspace:check"}
+    assert tasks["workspace:check"]["internal"]
+    assert tasks["workspace:check"]["run"] == "once"
+    assert tasks["workspace:check"]["cmds"] == [
+        (
+            'uv run --no-project --no-python-downloads --offline --python ">=3.13" '
+            "python scripts/check_workspace.py"
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    "variable", ["OneDrive", "OneDriveCommercial", "OneDriveConsumer"]
+)
+def test_generated_workspace_warning_detects_only_descendants(
+    foundation: Path, tmp_path: Path, variable: str
+) -> None:
+    namespace = runpy.run_path(str(foundation / "scripts/check_workspace.py"))
+    warning = namespace["sync_root_warning"]
+    assert callable(warning)
+    synced = tmp_path / "synced"
+    assert warning(synced / "projects" / "app", env={variable: str(synced)})
+    assert warning(synced, env={variable: str(synced)})
+    assert warning(tmp_path / "synced-other", env={variable: str(synced)}) is None
+    assert warning(tmp_path, env={variable: ""}) is None
+    assert warning(tmp_path, env={}) is None
+
+
+def test_generated_workspace_preflight_uses_uv_without_python_on_path(
+    foundation: Path, tmp_path: Path
+) -> None:
+    uv = shutil.which("uv")
+    assert uv is not None
+    tasks = yaml.safe_load(_text(foundation, "Taskfile.yml"))["tasks"]
+    (_, *arguments) = shlex.split(tasks["workspace:check"]["cmds"][0])
+    environment = {
+        **os.environ,
+        "OneDrive": str(foundation.parent),
+        "PATH": "",
+        # An interpreter available to uv, not a bootstrapped consumer environment.
+        "VIRTUAL_ENV": sys.prefix,
+        "UV_CACHE_DIR": str(tmp_path / "uv-cache"),
+        "UV_NO_CONFIG": "1",
+    }
+    assert shutil.which("python", path=environment["PATH"]) is None
+    assert not (foundation / ".venv").exists()
+    before = {
+        path: path.read_bytes() for path in foundation.rglob("*") if path.is_file()
+    }
+    result = subprocess.run(  # noqa: S603 - resolved uv runs the generated offline preflight
+        [uv, *arguments],
+        cwd=foundation,
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=_TIMEOUT_SECONDS,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "OneDrive" in result.stderr
+    assert "non-synced" in result.stderr
+    assert result.stdout == ""
+    after = {
+        path: path.read_bytes() for path in foundation.rglob("*") if path.is_file()
+    }
+    assert after == before
 
 
 def test_api_test_task_passes_selectors(scaffold: Path) -> None:
@@ -467,7 +579,12 @@ def test_api_dockerfile_is_locked_multistage_and_non_root(scaffold: Path) -> Non
     assert len(bases) == _STAGES
     assert all(_DIGEST.search(base) for base in bases)
     runtime_stage = dockerfile.rpartition("\nFROM ")[2]
-    assert "USER 10001:10001" in runtime_stage
+    # One numeric identity definition feeds both the account and the USER switch.
+    assert "ARG APP_UID=10001\nARG APP_GID=10001\n" in runtime_stage
+    assert '--gid "${APP_GID}"' in runtime_stage
+    assert '--uid "${APP_UID}"' in runtime_stage
+    assert "USER ${APP_UID}:${APP_GID}" in runtime_stage
+    assert dockerfile.count("10001") == 2
     assert "EXPOSE 8080" in runtime_stage
     assert "COPY --from=builder /app/.venv /app/.venv" in runtime_stage
     assert '"app.main:app"' in runtime_stage
@@ -495,32 +612,63 @@ def test_api_dockerfile_is_locked_multistage_and_non_root(scaffold: Path) -> Non
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-def test_api_compose_is_local_and_optional(scaffold: Path) -> None:
+def test_api_compose_base_is_hardened_and_unexposed(scaffold: Path) -> None:
     text = _text(scaffold, "compose.yaml")
-    services = yaml.safe_load(_text(scaffold, "compose.yaml"))["services"]
+    services = yaml.safe_load(text)["services"]
     assert isinstance(services, dict)
     assert set(services) == {"app"}
-    assert "profiles" not in services["app"]
+    app = services["app"]
+    assert "profiles" not in app
+    # The image's USER instruction owns the non-root identity.
+    assert "user" not in app
+    assert app["read_only"] is True
+    assert app["cap_drop"] == ["ALL"]
+    assert app["security_opt"] == ["no-new-privileges:true"]
+    assert app["init"] is True
+    assert "/health/live" in app["healthcheck"]["test"][-1]
+    assert set(app["deploy"]["resources"]["limits"]) == {"cpus", "memory"}
+    # Host exposure and the local .env belong to the development override.
+    for service in services.values():
+        assert "ports" not in service
+        assert "env_file" not in service
+    assert "azure" not in text.lower()
+
+
+def test_api_compose_override_only_adds_local_access(scaffold: Path) -> None:
+    base = yaml.safe_load(_text(scaffold, "compose.yaml"))["services"]
+    override = yaml.safe_load(_text(scaffold, "compose.override.yaml"))
+    assert set(override) == {"services"}
+    services = override["services"]
+    assert set(services) <= set(base)
     assert services["app"]["env_file"] == [{"path": ".env", "required": False}]
+    # Compose Watch rebuilds from exactly the inputs the image build copies.
+    watch = services["app"]["develop"]["watch"]
+    copied = {
+        source.rstrip("/")
+        for line in _text(scaffold, "Dockerfile").splitlines()
+        if line.startswith("COPY ") and "--from=" not in line
+        for source in line.split()[1:-1]
+        if not source.startswith("--")
+    }
+    assert {rule["action"] for rule in watch} == {"rebuild"}
+    assert copied == {"src", "pyproject.toml", "uv.lock"}
+    assert {rule["path"] for rule in watch} == copied
+    assert set(services["app"]) <= {"env_file", "ports", "develop"}
     for service in services.values():
         assert all(port.startswith("127.0.0.1:") for port in service["ports"])
-    assert "azure" not in text.lower()
 
 
 @pytest.mark.parametrize("env_file", ["", "APP_TRACING=true\n"])
 def test_api_compose_is_valid_for_docker(
-    scaffold: Path, tmp_path: Path, env_file: str
+    docker_compose: str, scaffold: Path, tmp_path: Path, env_file: str
 ) -> None:
-    docker = shutil.which("docker")
-    if docker is None or _run([docker, "compose", "version"], scaffold).returncode:
-        pytest.skip("Docker Compose is unavailable")
     project = tmp_path / "project"
     shutil.copytree(scaffold, project)
     if env_file:
         (project / ".env").write_text(env_file, encoding="utf-8")
     result = _run(
         [
-            docker,
+            docker_compose,
             "compose",
             "--profile",
             "redis",
@@ -535,6 +683,23 @@ def test_api_compose_is_valid_for_docker(
     assert result.returncode == 0, result.stderr
     app = json.loads(result.stdout)["services"]["app"]
     assert app.get("environment", {}) == ({"APP_TRACING": "true"} if env_file else {})
+    assert app["ports"][0]["host_ip"] == "127.0.0.1"
+
+
+def test_api_compose_base_alone_publishes_no_ports(
+    docker_compose: str, scaffold: Path, tmp_path: Path
+) -> None:
+    project = tmp_path / "project"
+    shutil.copytree(scaffold, project)
+    (project / ".env").write_text("APP_TRACING=true\n", encoding="utf-8")
+    result = _run(
+        [docker_compose, "compose", "-f", "compose.yaml", "config", "--format", "json"],
+        project,
+    )
+    assert result.returncode == 0, result.stderr
+    app = json.loads(result.stdout)["services"]["app"]
+    assert "ports" not in app
+    assert "environment" not in app
 
 
 def test_api_ci_calls_the_reusable_check_with_catalog_inputs(scaffold: Path) -> None:
@@ -602,18 +767,26 @@ def test_api_generated_project_passes_its_own_checks_offline(
         probe.parent.mkdir(parents=True, exist_ok=True)
         probe.write_text(_UNCHECKED, encoding="utf-8")
     taskfile = _text(project, "Taskfile.yml")
-    for command in ["ruff format --check src tests", "ruff check src tests"]:
+    for command in [
+        "ruff format --check src tests scripts",
+        "ruff check src tests scripts",
+    ]:
         assert f"uv run --locked --no-sync {command}\n" in taskfile
     assert taskfile.endswith("uv run --locked --no-sync pytest {{.CLI_ARGS}}\n")
     assert yaml.safe_load(taskfile)["tasks"]["check"]["cmds"] == [
-        "uv run --locked --no-sync ruff format src tests",
-        "uv run --locked --no-sync ruff check --fix src tests",
+        {"task": "workspace:check"},
+        "uv run --locked --no-sync ruff format src tests scripts",
+        "uv run --locked --no-sync ruff check --fix src tests scripts",
+        {"task": "typecheck"},
         {"task": "test"},
     ]
-    # Ruff and pytest discover the project's own dedicated configuration files.
+    # Ruff and pytest discover the project's own dedicated configuration files;
+    # bare Ruff runs prove installed capabilities stay excluded.
     for arguments in [
-        ["-m", "ruff", "format", "--check", "--no-cache", "src", "tests"],
-        ["-m", "ruff", "check", "--no-cache", "src", "tests"],
+        ["-m", "ruff", "format", "--check", "--no-cache", "src", "tests", "scripts"],
+        ["-m", "ruff", "check", "--no-cache", "src", "tests", "scripts"],
+        ["-m", "ruff", "format", "--check", "--no-cache"],
+        ["-m", "ruff", "check", "--no-cache"],
         ["-m", "pytest", "-q", "-p", "no:cacheprovider", "-W", "error"],
     ]:
         result = _run([sys.executable, *arguments], project)
@@ -638,13 +811,7 @@ def test_api_generated_project_passes_its_own_checks_offline(
     ],
 )
 def test_api_service_rejects_unsupported_answers(
-    template_source: Path, tmp_path: Path, data: dict[str, object], message: str
+    renders: Renders, data: dict[str, object], message: str
 ) -> None:
     with pytest.raises(ValueError, match=message):
-        run_copy(
-            str(template_source),
-            tmp_path / "rejected",
-            data=data,
-            defaults=True,
-            quiet=True,
-        )
+        renders.shared(data)

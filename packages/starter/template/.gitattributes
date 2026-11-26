@@ -1,0 +1,5 @@
+# LF everywhere matches .editorconfig and Ruff on every operating system.
+* text=auto eol=lf
+# Tool-written locks collapse in review diffs.
+uv.lock linguist-generated
+apm.lock.yaml linguist-generated

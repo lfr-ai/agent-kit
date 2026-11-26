@@ -93,7 +93,7 @@ func requireSecrets(refs SecretReference[]) SecretReference[] =>
     ? refs
     : fail('Use unique, non-reserved secret/environment names and HTTPS Key Vault secret URLs; never secret values.')
 
-// Always reserved, ignoring case: telemetry names, so enabling telemetry cannot introduce
+// Always reserved, ignoring case: platform-owned names, so enabling telemetry cannot introduce
 // duplicates, and the Azure Identity credential overrides, which would make
 // DefaultAzureCredential pick a client secret, certificate or federated token before the
 // managed identity.
@@ -109,6 +109,17 @@ func reservedNames() string[] => [
   'AZURE_FEDERATED_TOKEN_FILE'
 ]
 
+// Plain values only: names shaped like a credential (ignoring case) must come from Key Vault.
+// The leading '_' lets bare names such as PASSWORD match the suffix rules too.
+func isSecretShapedName(name string) bool =>
+  endsWith('_${name}', '_KEY') || endsWith('_${name}', '_SECRET') || endsWith('_${name}', '_PASSWORD') || endsWith(
+    '_${name}',
+    '_PASSWD'
+  ) || endsWith('_${name}', '_PWD') || endsWith('_${name}', '_TOKEN') || contains(name, 'CONNECTION_STRING') || contains(
+    name,
+    'CONNECTIONSTRING'
+  )
+
 @export()
 func requireEnvironment(values EnvironmentVariables, secretVariables string[]) EnvironmentVariables =>
   empty(filter(
@@ -117,7 +128,7 @@ func requireEnvironment(values EnvironmentVariables, secretVariables string[]) E
         empty(entry.key) || !contains('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_', first(entry.key)) || !onlyChars(
           entry.key,
           'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_'
-        )
+        ) || isSecretShapedName(toUpper(entry.key))
     )) && length(toObject(items(values), entry => toUpper(entry.key))) == length(items(values)) && empty(intersection(
       map(items(values), entry => toUpper(entry.key)),
       map(secretVariables, name => toUpper(name))
@@ -129,7 +140,7 @@ func requireEnvironment(values EnvironmentVariables, secretVariables string[]) E
       )
     ))
     ? values
-    : fail('environmentVariables requires valid nonsecret names unique across secretReferences, ignoring case, without reserved telemetry or credential-override names; credential slots require Key Vault references.')
+    : fail('environmentVariables requires valid nonsecret names unique across secretReferences, ignoring case, without reserved telemetry or credential-override names; credential slots and *_KEY, *_SECRET, *_PASSWORD, *_PASSWD, *_PWD, *_TOKEN or *CONNECTION_STRING* names require Key Vault references.')
 
 @export()
 func requireTelemetry(connectionString string?, otlpEndpoint string?, secretVariables string[]) bool =>

@@ -27,7 +27,8 @@ class ActivityPolicy:
     Attributes:
         start_to_close (timedelta): Positive duration for one attempt.
         schedule_to_close (timedelta): Overall queue, execution and retry budget.
-        heartbeat (timedelta): Positive heartbeat timeout below the attempt timeout.
+        heartbeat (timedelta | None): Optional positive heartbeat timeout below the
+            attempt timeout; set it for long-running or resumable Activities.
         retry_initial (timedelta): Positive initial retry delay.
         retry_maximum (timedelta): Maximum retry delay, at least the initial delay.
         maximum_attempts (int): Positive finite total attempts, including the first.
@@ -35,10 +36,10 @@ class ActivityPolicy:
 
     start_to_close: timedelta
     schedule_to_close: timedelta
-    heartbeat: timedelta
     retry_initial: timedelta
     retry_maximum: timedelta
     maximum_attempts: int
+    heartbeat: timedelta | None = None
 
     def __post_init__(self) -> None:
         """Reject invalid budgets.
@@ -49,15 +50,19 @@ class ActivityPolicy:
         durations = (
             self.start_to_close,
             self.schedule_to_close,
-            self.heartbeat,
             self.retry_initial,
             self.retry_maximum,
         )
         if min(durations) <= _ZERO or self.maximum_attempts <= 0:
             message = "durations and maximum_attempts must be positive"
             raise InvalidPolicyError(message)
-        if not self.heartbeat < self.start_to_close <= self.schedule_to_close:
-            message = "require heartbeat < start_to_close <= schedule_to_close"
+        if not self.start_to_close <= self.schedule_to_close:
+            message = "require start_to_close <= schedule_to_close"
+            raise InvalidPolicyError(message)
+        if self.heartbeat is not None and not (
+            _ZERO < self.heartbeat < self.start_to_close
+        ):
+            message = "require 0 < heartbeat < start_to_close when heartbeat is set"
             raise InvalidPolicyError(message)
         if not self.retry_initial <= self.retry_maximum <= self.schedule_to_close:
             message = "require retry_initial <= retry_maximum <= schedule_to_close"

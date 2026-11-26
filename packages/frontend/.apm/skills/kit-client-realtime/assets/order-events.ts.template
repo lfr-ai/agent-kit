@@ -37,7 +37,8 @@ export function createSequenceGate(): Readonly<{
       if (last !== null && sequence <= last) {
         return "duplicate";
       }
-      const decision: GateDecision = last !== null && sequence > last + 1 ? "gap" : "apply";
+      const decision: GateDecision =
+        last !== null && sequence > last + 1 ? "gap" : "apply";
       last = sequence;
       return decision;
     },
@@ -64,7 +65,10 @@ export function applyOrderEvent(queryClient: QueryClient, event: OrderEvent): vo
       return;
     }
     case "order.deleted": {
-      queryClient.removeQueries({ queryKey: orderKeys.detail(event.orderId), exact: true });
+      queryClient.removeQueries({
+        queryKey: orderKeys.detail(event.orderId),
+        exact: true,
+      });
       void queryClient.invalidateQueries({ queryKey: orderKeys.lists() });
       return;
     }

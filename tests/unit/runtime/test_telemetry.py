@@ -3,7 +3,6 @@ from collections.abc import Iterator
 import logging
 import subprocess
 import sys
-from types import ModuleType
 from typing import Final
 
 from fastapi import FastAPI
@@ -18,6 +17,11 @@ from opentelemetry.trace import SpanKind, StatusCode
 from opentelemetry.util._once import Once
 import pytest
 from starlette.types import Message
+from tests.unit.runtime.openai_fakes import (
+    FakeAPIConnectionError,
+    FakeOpenAI,
+    FakeResponse,
+)
 
 from platform_kit_runtime import RuntimeConfig, create_app
 from platform_kit_runtime.ai import (
@@ -31,18 +35,17 @@ from platform_kit_runtime.ai import (
     TextResult,
 )
 from platform_kit_runtime.core.correlation import bound_request_id
+from platform_kit_runtime.core.validation import AzureModelRoute
 from platform_kit_runtime.infrastructure import telemetry as telemetry_adapter
-from platform_kit_runtime.infrastructure.litellm import (
-    LiteLLMTextGenerator,
-    load_litellm,
+from platform_kit_runtime.infrastructure.azure_openai import (
+    OpenAIClientModule,
+    OpenAITextGenerator,
 )
 from platform_kit_runtime.middleware import RequestContextFilter
 from platform_kit_runtime.telemetry import (
     OpenTelemetryInferenceTracer,
     SilentInferenceTracer,
 )
-
-pytestmark = pytest.mark.unit
 
 SENSITIVE_VALUE: Final[str] = "synthetic-prompt-completion-secret"
 _OTEL_ENDPOINTS = (
@@ -53,26 +56,8 @@ _OTEL_ENDPOINTS = (
     "OTEL_EXPORTER_OTLP_PROTOCOL",
     "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL",
 )
-
-
-class FakeConnectionError(Exception):
-    pass
-
-
-class FakeAuthenticationError(Exception):
-    pass
-
-
-class FakeBadRequestError(Exception):
-    pass
-
-
-class FakeResponse:
-    def __init__(self, *, payload: object) -> None:
-        self.payload = payload
-
-    def model_dump(self) -> object:
-        return self.payload
+_ENDPOINT = "https://example.openai.azure.com/openai/v1/"
+_RESOURCE = "https://example.openai.azure.com"
 
 
 @pytest.fixture
@@ -99,29 +84,23 @@ def isolated_otel(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
-def sdk(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
-    module = ModuleType("litellm")
-    for name in ("AuthenticationError", "PermissionDeniedError"):
-        setattr(module, name, FakeAuthenticationError)
-    for name in (
-        "BadRequestError",
-        "NotFoundError",
-        "UnprocessableEntityError",
-        "UnsupportedParamsError",
-    ):
-        setattr(module, name, FakeBadRequestError)
-    for name in (
-        "Timeout",
-        "APIConnectionError",
-        "ServiceUnavailableError",
-        "InternalServerError",
-        "RateLimitError",
-        "APIError",
-    ):
-        setattr(module, name, FakeConnectionError)
-    vars(module)["ModelResponse"] = FakeResponse
-    monkeypatch.setitem(sys.modules, "litellm", module)
-    return module
+def fake() -> FakeOpenAI:
+    return FakeOpenAI(chat=completed)
+
+
+def generator_for(
+    *, fake: FakeOpenAI, model: str, tracer: OpenTelemetryInferenceTracer
+) -> OpenAITextGenerator:
+    assert isinstance(fake.module, OpenAIClientModule)
+    return OpenAITextGenerator(
+        config=TextGenerationConfig(
+            model=model,
+            api_key=SENSITIVE_VALUE,
+            api_base=_ENDPOINT if model.startswith("openai/") else _RESOURCE,
+        ),
+        sdk=fake.module,
+        tracer=tracer,
+    )
 
 
 def result() -> TextResult:
@@ -202,21 +181,20 @@ def test_successful_inference_span_has_genai_attributes_without_content(
 
 
 @pytest.mark.parametrize(
-    ("model", "provider_name", "request_model"),
+    ("model", "request_model", "expected_provider"),
     [
-        ("openai/gpt-4o-mini", "openai", "gpt-4o-mini"),
-        ("bedrock/anthropic.claude/v1", "aws.bedrock", "anthropic.claude/v1"),
-        ("azure_ai/phi", "azure.ai.inference", "phi"),
-        ("ollama/llama3", "ollama", "llama3"),
-        ("gpt-4o", "litellm", "gpt-4o"),
+        ("openai/gpt-4o-mini", "gpt-4o-mini", "azure.ai.openai"),
+        ("azure/chat/v1", "chat/v1", "azure.ai.openai"),
+        ("azure_ai/DeepSeek-R1", "DeepSeek-R1", "azure.ai.openai"),
+        ("gateway/triage-job", "triage-job", "openai"),
     ],
 )
-def test_provider_names_follow_genai_conventions(
+def test_routes_report_the_instrumented_protocol_and_request_model(
     provider: TracerProvider,
     exporter: InMemorySpanExporter,
     model: str,
-    provider_name: str,
     request_model: str,
+    expected_provider: str,
 ) -> None:
     tracer = OpenTelemetryInferenceTracer(tracer=provider.get_tracer("test"))
 
@@ -225,8 +203,23 @@ def test_provider_names_follow_genai_conventions(
 
     [finished] = exporter.get_finished_spans()
     attributes = finished.attributes or {}
-    assert attributes["gen_ai.provider.name"] == provider_name
+    assert attributes["gen_ai.provider.name"] == expected_provider
     assert attributes["gen_ai.request.model"] == request_model
+
+
+@pytest.mark.parametrize("route", tuple(AzureModelRoute))
+def test_every_accepted_route_has_a_genai_provider_name(
+    provider: TracerProvider, exporter: InMemorySpanExporter, route: AzureModelRoute
+) -> None:
+    tracer = OpenTelemetryInferenceTracer(tracer=provider.get_tracer("test"))
+
+    with tracer.span(model=f"{route}/deployment", max_output_tokens=1):
+        pass
+
+    [finished] = exporter.get_finished_spans()
+    attributes = finished.attributes or {}
+    assert attributes["gen_ai.provider.name"] == "azure.ai.openai"
+    assert attributes["gen_ai.request.model"] == "deployment"
 
 
 def test_failed_inference_span_records_only_the_error_code(
@@ -278,13 +271,12 @@ def test_silent_tracer_ignores_every_outcome() -> None:
         assert span.failed(error=AIUnavailableError()) is None
 
 
-def test_litellm_calls_are_wrapped_in_spans(
-    sdk: ModuleType, provider: TracerProvider, exporter: InMemorySpanExporter
+def test_sdk_calls_are_wrapped_in_spans(
+    fake: FakeOpenAI, provider: TracerProvider, exporter: InMemorySpanExporter
 ) -> None:
-    vars(sdk)["acompletion"] = completed
-    generator = LiteLLMTextGenerator(
-        config=TextGenerationConfig(model="anthropic/test", api_key=SENSITIVE_VALUE),
-        sdk=load_litellm(),
+    generator = generator_for(
+        fake=fake,
+        model="azure_ai/test",
         tracer=OpenTelemetryInferenceTracer(tracer=provider.get_tracer("test")),
     )
 
@@ -293,24 +285,21 @@ def test_litellm_calls_are_wrapped_in_spans(
     assert generated.text == SENSITIVE_VALUE
     [finished] = exporter.get_finished_spans()
     attributes = finished.attributes or {}
-    assert attributes["gen_ai.provider.name"] == "anthropic"
+    assert attributes["gen_ai.provider.name"] == "azure.ai.openai"
     assert attributes["gen_ai.usage.input_tokens"] == 4
     assert attributes["gen_ai.usage.output_tokens"] == 6
     assert attributes["gen_ai.response.finish_reasons"] == ("stop",)
     assert SENSITIVE_VALUE not in repr(finished.to_json())
 
 
-def test_global_tracer_records_litellm_calls_once_an_sdk_provider_exists(
+def test_global_tracer_records_sdk_calls_once_an_sdk_provider_exists(
     isolated_otel: None,
-    sdk: ModuleType,
+    fake: FakeOpenAI,
     provider: TracerProvider,
     exporter: InMemorySpanExporter,
 ) -> None:
-    vars(sdk)["acompletion"] = completed
-    generator = LiteLLMTextGenerator(
-        config=TextGenerationConfig(model="openai/test", api_key=SENSITIVE_VALUE),
-        sdk=load_litellm(),
-        tracer=OpenTelemetryInferenceTracer(),
+    generator = generator_for(
+        fake=fake, model="openai/test", tracer=OpenTelemetryInferenceTracer()
     )
     asyncio.run(generator.generate(request=text_request()))
     assert exporter.get_finished_spans() == ()
@@ -323,16 +312,16 @@ def test_global_tracer_records_litellm_calls_once_an_sdk_provider_exists(
     assert finished.kind is SpanKind.CLIENT
 
 
-def test_litellm_failures_mark_spans_without_changing_errors(
-    sdk: ModuleType, provider: TracerProvider, exporter: InMemorySpanExporter
+def test_sdk_failures_mark_spans_without_changing_errors(
+    fake: FakeOpenAI, provider: TracerProvider, exporter: InMemorySpanExporter
 ) -> None:
-    async def acompletion(**kwargs: object) -> object:
-        raise FakeConnectionError(SENSITIVE_VALUE)
+    async def create(**kwargs: object) -> object:
+        raise FakeAPIConnectionError(SENSITIVE_VALUE)
 
-    vars(sdk)["acompletion"] = acompletion
-    generator = LiteLLMTextGenerator(
-        config=TextGenerationConfig(model="openai/test", api_key=SENSITIVE_VALUE),
-        sdk=load_litellm(),
+    fake.chat = create
+    generator = generator_for(
+        fake=fake,
+        model="openai/test",
         tracer=OpenTelemetryInferenceTracer(tracer=provider.get_tracer("test")),
     )
 

@@ -19,8 +19,8 @@ license: MIT
   [model](assets/order.model.ts.template),
   [list component](assets/order-list.tsx.template) with
   [behavior test](assets/order-list.test.tsx.template),
-  [strict tsconfig](assets/tsconfig.json.template),
-  [Vite config](assets/vite.config.ts.template).
+  [Vite config](assets/vite.config.ts.template); strict compiler and Vitest
+  configs are owned by the `kit-frontend-build` skill.
 - Checker: [feature import boundaries](assets/check_feature_imports.py)
   (`--root`, `--alias`, `--shared-dir`, `--self-test`).
 

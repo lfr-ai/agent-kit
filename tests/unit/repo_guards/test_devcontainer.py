@@ -2,6 +2,8 @@
 
 import json
 from pathlib import Path
+import re
+import tomllib
 
 import yaml
 
@@ -9,7 +11,9 @@ _ROOT = Path(__file__).resolve().parents[3]
 
 
 def _devcontainer() -> dict[str, object]:
-    value = json.loads((_ROOT / ".devcontainer/devcontainer.json").read_text())
+    value = json.loads(
+        (_ROOT / ".devcontainer/devcontainer.json").read_text(encoding="utf-8")
+    )
     assert isinstance(value, dict)
     return value
 
@@ -59,6 +63,28 @@ def test_uv_version_matches_every_ci_pin() -> None:
     assert _ci_step_inputs("astral-sh/setup-uv", "version") == {_feature_version("uv")}
 
 
+def test_build_backend_pin_matches_the_toolchain_uv() -> None:
+    """A matching uv builds with its bundled backend instead of fetching uv_build."""
+    uv = _feature_version("uv")
+    for project in ("pyproject.toml", "packages/runtime/pyproject.toml"):
+        text = (_ROOT / project).read_text(encoding="utf-8")
+        assert tomllib.loads(text)["build-system"] == {
+            "requires": [f"uv_build=={uv}"],
+            "build-backend": "uv_build",
+        }, project
+    workflow = yaml.load(
+        (_ROOT / ".github/workflows/toolkit-ci.yml").read_text(encoding="utf-8"),
+        Loader=yaml.BaseLoader,
+    )
+    checks = {
+        step["with"]["uv-version"]
+        for job in workflow["jobs"].values()
+        for step in job.get("steps", [])
+        if step.get("uses", "").endswith("/packages/delivery/actions/python-check")
+    }
+    assert checks == {uv}
+
+
 def test_bun_version_matches_the_ci_pin() -> None:
     """Hooks that run through Bun see the same runtime locally and in CI."""
     assert _ci_step_inputs("oven-sh/setup-bun", "bun-version") == {
@@ -83,12 +109,17 @@ def test_python_image_matches_the_project_baseline() -> None:
 def test_every_feature_is_locked_by_digest() -> None:
     """Feature tags can move; the lockfile pins each one by content digest."""
     features = _devcontainer()["features"]
-    lock = json.loads((_ROOT / ".devcontainer/devcontainer-lock.json").read_text())
+    lock_path = _ROOT / ".devcontainer/devcontainer-lock.json"
+    lock = json.loads(lock_path.read_text(encoding="utf-8"))
+    locked_features = lock["features"]
     assert isinstance(features, dict)
-    assert set(lock["features"]) == set(features)
-    for entry in lock["features"].values():
-        assert "@sha256:" in entry["resolved"]
-        assert entry["integrity"].startswith("sha256:")
+    assert isinstance(locked_features, dict)
+    assert set(locked_features) == set(features)
+    for reference, entry in locked_features.items():
+        integrity = entry["integrity"]
+        repository, _, _tag = reference.rpartition(":")
+        assert re.fullmatch(r"sha256:[0-9a-f]{64}", integrity), reference
+        assert entry["resolved"] == f"{repository}@{integrity}", reference
 
 
 _HOST_ONLY_EXTENSIONS = {
@@ -99,7 +130,9 @@ _HOST_ONLY_EXTENSIONS = {
 
 def test_container_extensions_match_workspace_recommendations() -> None:
     """One extension list; only named host-side extensions stay out of the container."""
-    recommended = json.loads((_ROOT / ".vscode/extensions.json").read_text())
+    recommended = json.loads(
+        (_ROOT / ".vscode/extensions.json").read_text(encoding="utf-8")
+    )
     customizations = _devcontainer()["customizations"]
     assert isinstance(customizations, dict)
     installed = customizations["vscode"]["extensions"]
@@ -107,6 +140,13 @@ def test_container_extensions_match_workspace_recommendations() -> None:
     assert sorted(installed) == sorted(
         set(recommended["recommendations"]) - _HOST_ONLY_EXTENSIONS
     )
+    # Infrastructure and pipeline authoring work the same inside the container.
+    assert {
+        "hashicorp.hcl",
+        "hashicorp.terraform",
+        "ms-azure-devops.azure-pipelines",
+        "ms-azuretools.vscode-bicep",
+    } <= set(installed)
 
 
 def test_container_environment_keeps_apm_non_interactive() -> None:

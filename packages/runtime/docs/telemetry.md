@@ -1,7 +1,7 @@
 # Telemetry
 
 Opt-in distributed tracing through FastAPI's native OpenTelemetry support,
-plus content-free GenAI spans around LiteLLM calls. Configuration comes from the
+plus content-free GenAI spans around Azure OpenAI SDK calls. Configuration comes from the
 standard `OTEL_*` environment variables; the runtime adds no settings of its
 own beyond the on/off switch.
 
@@ -82,12 +82,20 @@ generation call, following the OpenTelemetry GenAI semantic conventions:
 | Attribute | Value |
 | --- | --- |
 | `gen_ai.operation.name` | `chat` |
-| `gen_ai.provider.name` | Taken from the LiteLLM prefix, for example `azure` becomes `azure.ai.openai`; `litellm` without a prefix |
-| `gen_ai.request.model` | The model or deployment name after the prefix |
+| `gen_ai.provider.name` | `azure.ai.openai` for direct routes; `openai` for the compatible gateway protocol |
+| `gen_ai.request.model` | The deployment name or gateway job alias after the route |
 | `gen_ai.request.max_tokens` | Requested output token limit |
 | `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens` | Reported token usage |
 | `gen_ai.response.finish_reasons` | Normalized finish reason |
 | `error.type` | Stable runtime error code, such as `ai_unavailable`, on failure |
+
+The [GenAI attribute registry](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/registry/attributes/gen-ai.md)
+defines `azure.ai.openai` for Azure OpenAI and sets the value from the
+instrumentation's best knowledge, which may differ from the upstream provider.
+Direct selectors retain `azure.ai.openai`, including loopback development.
+Gateway selectors report `openai` for the instrumented compatible protocol,
+not a claim that the upstream model belongs to OpenAI. A job alias does not
+identify the gateway's actual upstream vendor.
 
 Prompts, completions, messages, credentials, endpoints and exception messages
 are never recorded. The tracer uses the global provider when the span starts,
@@ -95,24 +103,31 @@ so it records nothing until a tracer provider is installed. These spans do not
 depend on `RuntimeConfig.tracing`.
 
 `create_text_generator` does not pass a tracer, so its calls record nothing.
-To record GenAI spans, inject the tracer into the LiteLLM adapter:
+To record GenAI spans, inject the tracer into the shared OpenAI SDK adapter:
 
 ```python
-from platform_kit_runtime.infrastructure.litellm import (
-    LiteLLMTextGenerator,
-    load_litellm,
+from platform_kit_runtime.ai import AIDependencyError
+from platform_kit_runtime.infrastructure.azure_openai import (
+    OpenAITextGenerator,
+    load_openai,
 )
 from platform_kit_runtime.telemetry import OpenTelemetryInferenceTracer
 
-generator = LiteLLMTextGenerator(
+sdk = load_openai()
+if sdk is None:
+    raise AIDependencyError
+generator = OpenAITextGenerator(
     config=config,
-    sdk=load_litellm(),
+    sdk=sdk,
     tracer=OpenTelemetryInferenceTracer(),
 )
 ```
 
 You can inject any `InferenceTracer` implementation. When no tracer is given,
 the adapter uses `SilentInferenceTracer`, which records nothing.
+The historical `AzureOpenAITextGenerator` import remains a compatibility alias.
+Direct construction enforces the same authentication/provider agreement as the
+public factory before opening an SDK client.
 
 ## Langfuse
 

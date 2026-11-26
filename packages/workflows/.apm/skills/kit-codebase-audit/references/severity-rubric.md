@@ -54,6 +54,9 @@ report one finding with:
 | Python, syntax and dependency upgrades | `kit-modernize` |
 | Change impact before a large remediation | `kit-graph-analysis` |
 
+`kit-python-service` and the other backend skills apply only when the backend
+package is installed; otherwise route to the project's own conventions.
+
 ## Effort
 
 Estimate effort in coarse buckets (hours, days, weeks) and state what drives

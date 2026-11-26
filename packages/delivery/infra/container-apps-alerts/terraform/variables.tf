@@ -82,3 +82,59 @@ variable "unmonitored" {
     error_message = "Staging and production require emailReceivers or existingActionGroupResourceId."
   }
 }
+
+# Thresholds are tunable per app without forking; the defaults suit most apps.
+variable "restart_threshold" {
+  type        = number
+  description = "Alert when a replica restarted more than this many times (cumulative RestartCount maximum)."
+  default     = 3
+  nullable    = false
+  validation {
+    condition     = var.restart_threshold == floor(var.restart_threshold) && var.restart_threshold >= 0 && var.restart_threshold <= 100
+    error_message = "restart_threshold must be a whole number from 0 to 100."
+  }
+}
+
+variable "server_error_threshold" {
+  type        = number
+  description = "Alert when more than this many HTTP 5xx responses occur in the short window. Needs ingress."
+  default     = 5
+  nullable    = false
+  validation {
+    condition     = var.server_error_threshold == floor(var.server_error_threshold) && var.server_error_threshold >= 0 && var.server_error_threshold <= 10000
+    error_message = "server_error_threshold must be a whole number from 0 to 10000."
+  }
+}
+
+variable "cpu_threshold_percent" {
+  type        = number
+  description = "Alert when average CPU exceeds this percentage of the app CPU limit over the sustained window."
+  default     = 85
+  nullable    = false
+  validation {
+    condition     = var.cpu_threshold_percent == floor(var.cpu_threshold_percent) && var.cpu_threshold_percent >= 1 && var.cpu_threshold_percent <= 99
+    error_message = "cpu_threshold_percent must be a whole number from 1 to 99."
+  }
+}
+
+variable "memory_threshold_percent" {
+  type        = number
+  description = "Alert when average memory exceeds this percentage of the app memory limit over the sustained window."
+  default     = 85
+  nullable    = false
+  validation {
+    condition     = var.memory_threshold_percent == floor(var.memory_threshold_percent) && var.memory_threshold_percent >= 1 && var.memory_threshold_percent <= 99
+    error_message = "memory_threshold_percent must be a whole number from 1 to 99."
+  }
+}
+
+variable "latency_threshold_ms" {
+  type        = number
+  description = "Alert when average response time exceeds this many milliseconds over the sustained window. Needs ingress."
+  default     = 2000
+  nullable    = false
+  validation {
+    condition     = var.latency_threshold_ms == floor(var.latency_threshold_ms) && var.latency_threshold_ms >= 1 && var.latency_threshold_ms <= 60000
+    error_message = "latency_threshold_ms must be a whole number from 1 to 60000."
+  }
+}

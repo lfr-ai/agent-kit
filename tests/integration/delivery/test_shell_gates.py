@@ -24,15 +24,17 @@ from delivery_tools.documents import read_yaml
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-pytestmark = pytest.mark.integration
 WORKFLOW_ROOT: Final[Path] = ROOT.parents[1] / ".github/workflows"
 DEPLOY: Final[str] = "workflows/delivery-azure-deploy.yml"
 ADO_DEPLOY: Final[str] = "azure-devops/steps/azure-deploy.yml"
 DIGEST: Final[str] = "registry.example/app@sha256:" + "a" * 64
 GUID: Final[str] = "00000000-0000-4000-8000-000000000001"
+# Git Bash or Python start-up under Defender scanning and CPU load can exceed 30 s;
+# the three launches of the longest case still fit pytest.ini's 300 s test timeout.
+_PROCESS_TIMEOUT_SECONDS = 90
 
 
-@pytest.fixture
+@pytest.fixture(scope="session")
 def bash() -> str:
     if os.name == "nt":
         path = Path(os.environ["PROGRAMFILES"]) / "Git/bin/bash.exe"
@@ -73,8 +75,95 @@ def run(
         env={**os.environ, "BASH_ENV": "", **(env or {})},
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=_PROCESS_TIMEOUT_SECONDS,
         check=False,
+    )
+
+
+@pytest.mark.parametrize(
+    ("workflow", "step"),
+    [
+        (
+            "reusable-deploy",
+            "Smoke check the candidate through its label URL",
+        ),
+        ("reusable-deploy", "Smoke check the production URL"),
+        ("cd-container-apps", "Smoke check the candidate before it takes traffic"),
+        ("cd-container-apps", "Canary by traffic weight"),
+        ("cd-app-service-slots", "Smoke check the staging slot"),
+        ("cd-app-service-slots", "Smoke check production"),
+    ],
+    ids=[
+        "reusable-candidate",
+        "reusable-production",
+        "canary-candidate",
+        "canary-weight",
+        "app-service-staging",
+        "app-service-production",
+    ],
+)
+@pytest.mark.parametrize("status", ["200", "302"], ids=["healthy", "redirect"])
+def test_deployment_smoke_rejects_redirects(
+    bash: str, tmp_path: Path, workflow: str, step: str, status: str
+) -> None:
+    body = script(
+        f"../iac/.apm/skills/kit-delivery-pipelines/assets/workflows/{workflow}.yml.template",
+        step,
+    )
+    # Curl --fail returns zero for both 200 and 302. Model its response rather
+    # than asserting flags: a fixed script must inspect the HTTP status itself.
+    stub = r"""
+az() { :; }
+sleep() { :; }
+curl() {
+  printf 'synthetic readiness request\n' >&2
+  local write_out="" headers=false
+  while (( $# )); do
+    case "$1" in
+      --write-out|-w) write_out="$2"; shift ;;
+      --write-out=*) write_out="${1#*=}" ;;
+      --head|-I|--include|-i) headers=true ;;
+    esac
+    shift
+  done
+  if [[ "${headers}" == true ]]; then
+    printf 'HTTP/1.1 %s Synthetic\r\n\r\n' "${STATUS}"
+  fi
+  write_out="${write_out//\%\{http_code\}/${STATUS}}"
+  write_out="${write_out//\%\{response_code\}/${STATUS}}"
+  printf '%b' "${write_out}"
+  return 0
+}
+"""
+    result = run(
+        bash,
+        stub + body,
+        tmp_path,
+        {
+            "STATUS": status,
+            "URL": "https://synthetic.example.invalid",
+            "HEALTH_PATH": "/health/ready",
+            "CURL_MAX_TIME_SECONDS": "1",
+            "SMOKE_RETRIES": "0",
+            "SLOT_SMOKE_RETRIES": "0",
+            "SLOT_SMOKE_RETRY_DELAY_SECONDS": "0",
+            "POST_SWITCH_SMOKE_RETRIES": "0",
+            "SMOKE_RETRY_DELAY_SECONDS": "0",
+            "CANARY_WEIGHTS": "10",
+            "BAKE_SECONDS": "0",
+            "PROBES_PER_STEP": "1",
+            "PROBE_MAX_TIME_SECONDS": "1",
+            "APP": "synthetic",
+            "RG": "synthetic",
+            "NEW": "synthetic--new",
+            "STABLE": "synthetic--stable",
+        },
+    )
+    assert "synthetic readiness request" in result.stderr, "Smoke must probe readiness"
+    assert (result.returncode == 0) is (status == "200"), (
+        f"{workflow} / {step}: HTTP {status} must "
+        f"{'pass' if status == '200' else 'fail'}, got exit {result.returncode}\n"
+        f"{result.stdout}{result.stderr}"
     )
 
 
@@ -219,6 +308,7 @@ def test_terraform_installer_checks_archive_without_network(
     stub = """curl() {
       local output=""
       while (($#)); do
+        if [[ "$1" == --retry ]]; then echo "RETRY=$2"; fi
         if [[ "$1" == --output ]]; then output="$2"; shift; fi
         shift
       done
@@ -236,11 +326,13 @@ def test_terraform_installer_checks_archive_without_network(
             "TERRAFORM_VERSION": "1.16.5",
             "TERRAFORM_SHA256": digest,
             "TERRAFORM_DIR": (tmp_path / "tool").as_posix(),
+            "DOWNLOAD_RETRIES": "3",
             "FIXTURE_ARCHIVE": archive.as_posix(),
         },
     )
     assert (result.returncode == 0) is success, result.stdout + result.stderr
     assert (tmp_path / "tool/bin/terraform").exists() is success
+    assert ("RETRY=3" in result.stdout) is (digest_kind != "bad")
 
 
 @pytest.mark.parametrize(
@@ -291,6 +383,7 @@ def test_bun_installer_verifies_downloaded_and_cached_archives(
             "BUN_EXTRACT_DIR": (tmp_path / "extract").as_posix(),
             "BUN_VERSION": "1.3.5",
             "BUN_SHA256": digest,
+            "DOWNLOAD_RETRIES": "3",
             "FIXTURE_ARCHIVE": fixture.as_posix(),
         },
     )
@@ -982,8 +1075,8 @@ def test_ado_terraform_uses_the_service_connection_identity(
 class FakeGitHub:
     """One canned GitHub REST response and the requests that reached it.
 
-    A mutable test double, not a record: each test sets the canned response after
-    the loopback server has started.
+    A mutable test double, not a record: one loopback server serves it for the
+    module, and each test resets it before setting its canned response.
     """
 
     url: str = ""
@@ -991,9 +1084,16 @@ class FakeGitHub:
     body: bytes = b"{}"
     requests: list[tuple[str, str]] = field(default_factory=list)
 
+    def reset(self) -> None:
+        """Restore the default response and forget every recorded request."""
+        default = FakeGitHub()
+        self.status = default.status
+        self.body = default.body
+        self.requests.clear()
 
-@pytest.fixture
-def github_api() -> Iterator[FakeGitHub]:
+
+@pytest.fixture(scope="module")
+def github_server() -> Iterator[FakeGitHub]:
     api = FakeGitHub()
 
     class Environment(BaseHTTPRequestHandler):
@@ -1019,6 +1119,13 @@ def github_api() -> Iterator[FakeGitHub]:
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
+
+
+@pytest.fixture
+def github_api(github_server: FakeGitHub) -> FakeGitHub:
+    """Return the module's stub with the default response and no recorded requests."""
+    github_server.reset()
+    return github_server
 
 
 _REVIEWERS = {"type": "User", "reviewer": {"login": "approver"}}
@@ -1238,6 +1345,6 @@ def reviewer_check(
         },
         capture_output=True,
         text=True,
-        timeout=60,
+        timeout=_PROCESS_TIMEOUT_SECONDS,
         check=False,
     )

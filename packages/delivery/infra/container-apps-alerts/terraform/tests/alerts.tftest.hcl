@@ -32,7 +32,22 @@ run "development_unmonitored" {
       for rule in [azapi_resource.restarts, azapi_resource.server_errors] :
       rule.body.properties.severity == 2 && rule.body.properties.evaluationFrequency == "PT1M" && rule.body.properties.windowSize == "PT5M"
     ])
-    error_message = "Both rules share the named Warning severity and one-minute/five-minute evaluation policy."
+    error_message = "Restart and 5xx rules share the named Warning severity and one-minute/five-minute evaluation policy."
+  }
+  assert {
+    condition = alltrue([
+      for rule in [azapi_resource.cpu, azapi_resource.memory, azapi_resource.latency] :
+      rule.body.properties.evaluationFrequency == "PT5M" && rule.body.properties.windowSize == "PT15M" && rule.body.properties.autoMitigate && length(rule.body.properties.actions) == 0 && rule.body.properties.criteria.allOf[0].timeAggregation == "Average" && rule.body.properties.criteria.allOf[0].operator == "GreaterThan"
+    ])
+    error_message = "CPU, memory and latency rules average over a sustained fifteen-minute window evaluated every five minutes."
+  }
+  assert {
+    condition = alltrue([
+      azapi_resource.cpu.name == "sample-dev-cpu" && azapi_resource.cpu.body.properties.criteria.allOf[0].metricName == "CpuPercentage" && azapi_resource.cpu.body.properties.severity == 2,
+      azapi_resource.memory.name == "sample-dev-memory" && azapi_resource.memory.body.properties.criteria.allOf[0].metricName == "MemoryPercentage" && azapi_resource.memory.body.properties.severity == 2,
+      azapi_resource.latency.name == "sample-dev-latency" && azapi_resource.latency.body.properties.criteria.allOf[0].metricName == "ResponseTime" && azapi_resource.latency.body.properties.severity == 3,
+    ])
+    error_message = "CPU and memory percentages alert at Warning; average response time at Informational."
   }
   assert {
     condition = alltrue([
@@ -40,9 +55,56 @@ run "development_unmonitored" {
       azapi_resource.restarts.body.properties.description == "A replica restarted more than 3 times: crash loop or failing probes.",
       azapi_resource.server_errors.body.properties.criteria.allOf[0].threshold == 5,
       azapi_resource.server_errors.body.properties.description == "More than 5 HTTP 5xx responses in 5 minutes.",
+      azapi_resource.cpu.body.properties.criteria.allOf[0].threshold == 85,
+      azapi_resource.cpu.body.properties.description == "Average CPU above 85% of the app limit for 15 minutes.",
+      azapi_resource.memory.body.properties.criteria.allOf[0].threshold == 85,
+      azapi_resource.memory.body.properties.description == "Average memory above 85% of the app limit for 15 minutes.",
+      azapi_resource.latency.body.properties.criteria.allOf[0].threshold == 2000,
+      azapi_resource.latency.body.properties.description == "Average response time above 2000 ms for 15 minutes.",
     ])
-    error_message = "Descriptions are generated from the named thresholds and window."
+    error_message = "Descriptions are generated from the named thresholds and windows."
   }
+}
+
+run "tuned_thresholds" {
+  command = plan
+  variables {
+    unmonitored              = true
+    restart_threshold        = 5
+    server_error_threshold   = 20
+    cpu_threshold_percent    = 90
+    memory_threshold_percent = 75
+    latency_threshold_ms     = 500
+  }
+
+  assert {
+    condition = alltrue([
+      azapi_resource.restarts.body.properties.criteria.allOf[0].threshold == 5,
+      azapi_resource.server_errors.body.properties.description == "More than 20 HTTP 5xx responses in 5 minutes.",
+      azapi_resource.cpu.body.properties.criteria.allOf[0].threshold == 90,
+      azapi_resource.memory.body.properties.description == "Average memory above 75% of the app limit for 15 minutes.",
+      azapi_resource.latency.body.properties.criteria.allOf[0].threshold == 500,
+    ])
+    error_message = "Tuned thresholds reach the rules and their generated descriptions."
+  }
+}
+
+run "reject_cpu_threshold_above_range" {
+  command = plan
+  variables {
+    unmonitored           = true
+    cpu_threshold_percent = 100
+  }
+  expect_failures = [var.cpu_threshold_percent]
+}
+
+run "reject_latency_threshold_below_range" {
+  command = plan
+  variables {
+    unmonitored          = true
+    latency_threshold_ms = 0
+  }
+  expect_failures = [var.latency_threshold_ms]
 }
 
 run "development_email" {
@@ -127,6 +189,9 @@ run "existing_action_group" {
     condition = alltrue([
       azapi_resource.restarts.body.properties.actions[0].actionGroupId == var.existing_action_group_resource_id,
       azapi_resource.server_errors.body.properties.actions[0].actionGroupId == var.existing_action_group_resource_id,
+      azapi_resource.cpu.body.properties.actions[0].actionGroupId == var.existing_action_group_resource_id,
+      azapi_resource.memory.body.properties.actions[0].actionGroupId == var.existing_action_group_resource_id,
+      azapi_resource.latency.body.properties.actions[0].actionGroupId == var.existing_action_group_resource_id,
       output.action_group_id == var.existing_action_group_resource_id,
     ])
     error_message = "Every alarm and the output must reuse the supplied group ID."

@@ -1,14 +1,18 @@
 # Local vector store for development and integration tests only.
-# Copy to 'compose.vector-store.yaml' beside 'schema.sql', then:
+# Copy to 'compose.vector-store.yaml' beside 'schema.sql'. Pin the image digest
+# before use: docker buildx imagetools inspect pgvector/pgvector:pg18-trixie
+# Then:
 #   export RETRIEVAL_DB_PASSWORD=<local-only value>
 #   docker compose -f compose.vector-store.yaml up -d --wait
 #   export RETRIEVAL_DATABASE_URL=postgresql://retrieval:${RETRIEVAL_DB_PASSWORD}@127.0.0.1:5432/retrieval
-# The port binds to loopback only. Pin the image digest in shared environments.
+# The port binds to loopback only.
 name: retrieval-local
 
 services:
   vector-store:
-    image: pgvector/pgvector:pg17
+    image: pgvector/pgvector:pg18-trixie@sha256:PIN_IMAGE_DIGEST
+    security_opt:
+      - no-new-privileges:true
     environment:
       POSTGRES_USER: retrieval
       POSTGRES_DB: retrieval
@@ -16,15 +20,17 @@ services:
     ports:
       - "127.0.0.1:5432:5432"
     volumes:
-      - vector-store-data:/var/lib/postgresql/data
+      # PostgreSQL 18+ images keep data under a versioned folder here.
+      - vector-store-data:/var/lib/postgresql
       - ./schema.sql:/docker-entrypoint-initdb.d/10-schema.sql:ro
+    # Shorter than the 30 s / 3-retry defaults so 'up --wait' returns quickly.
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U retrieval -d retrieval"]
       interval: 5s
       timeout: 3s
       retries: 20
+    # Default 64 MB is too small for parallel HNSW/IVFFlat index builds.
     shm_size: 256mb
-    restart: unless-stopped
 
 volumes:
   vector-store-data:

@@ -16,8 +16,6 @@ from platform_kit_runtime.infrastructure.identity.msal import EntraIdentityProvi
 from platform_kit_runtime.infrastructure.identity.msal_http import MSALHTTPTransport
 from platform_kit_runtime.infrastructure.identity.redis import RedisIdentityStore
 
-pytestmark = pytest.mark.integration
-
 
 def test_bff_real_sdks_and_atomic_store_over_mock_transports() -> None:
     async def verify() -> None:

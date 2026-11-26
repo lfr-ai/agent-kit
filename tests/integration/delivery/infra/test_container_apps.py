@@ -7,18 +7,21 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
-from typing import Final
+from typing import TYPE_CHECKING, Final
 import uuid
 import zipfile
 
 import pytest
+from tests.integration.delivery.infra import iac
 
-pytestmark = pytest.mark.integration
+if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+
 ROOT: Final[Path] = (
     Path(__file__).resolve().parents[4] / "packages/delivery/infra/container-apps"
 )
+TIMEOUT_SECONDS: Final[int] = 300
 DIGEST: Final[str] = "a" * 64
 IMAGE: Final[str] = f"example.azurecr.io/sample@sha256:{DIGEST}"
 GROUP: Final[str] = (
@@ -97,6 +100,37 @@ RESERVED_VARIABLES: Final[tuple[str, ...]] = (
     *TELEMETRY_VARIABLES,
     *CREDENTIAL_OVERRIDE_VARIABLES,
 )
+# Credential slots must always be Key Vault references, in any casing.
+CREDENTIAL_SLOTS: Final[tuple[str, ...]] = (
+    "APP_POSTGRES_PASSWORD",
+    "APP_REDIS_URL",
+    "APP_AI_API_KEY",
+    "OTEL_EXPORTER_OTLP_HEADERS",
+)
+# Credential-shaped plain names are rejected in any casing; values must come from Key Vault.
+SECRET_SHAPED_VARIABLES: Final[tuple[str, ...]] = (
+    "STORAGE_ACCOUNT_KEY",
+    "ACCOUNT_KEY",
+    "APP_SECRET_KEY",
+    "SECRET_KEY",
+    "app_secret_key",
+    "secret_key",
+    "APP_CLIENT_SECRET",
+    "DB_PASSWORD",
+    "PASSWORD",
+    "SMTP_PASSWD",
+    "MYSQL_PWD",
+    "GITHUB_TOKEN",
+    "APP_DATABASE_CONNECTION_STRING",
+    "SERVICEBUS_CONNECTIONSTRING",
+    "app_api_key",
+)
+# Near misses that stay plain: the suffix must be a whole '_'-separated word.
+NONSECRET_LOOKALIKES: Final[tuple[str, ...]] = (
+    "APP_MONKEY",
+    "APP_KEY_VAULT_NAME",
+    "APP_TOKEN_AUDIENCE",
+)
 # Synthetic Entra identifiers, not a real app registration or tenant.
 CLIENT_ID: Final[str] = "22222222-2222-2222-2222-222222222222"
 TENANT_ID: Final[str] = "33333333-3333-3333-3333-333333333333"
@@ -133,7 +167,13 @@ WORKSPACE_ID_CASES: Final[tuple[tuple[str, str, bool], ...]] = (
     ("trailing_space", WORKSPACE + " ", False),
     ("embedded_space", WORKSPACE.replace("shared-logs", "shared logs"), False),
     ("embedded_tab", WORKSPACE.replace("shared-logs", "shared\tlogs"), False),
+    # Deliberately split resource group name; cspell:ignore obser vability
     ("unicode_space", WORKSPACE.replace("observability", "obser\u00a0vability"), False),
+)
+# Bicep passes null and Terraform omits the input; both mean the dedicated workspace.
+_WORKSPACE_IDS = (
+    (None, True),
+    *((value, accepted) for _, value, accepted in WORKSPACE_ID_CASES),
 )
 _SECRET_URL_CASES = (
     ("https://example.vault.azure.net/secrets/token", True),
@@ -206,46 +246,20 @@ def bicep_string(value: str | None) -> str:
     return "null" if value is None else f"'{value}'"
 
 
-def tool(name: str) -> str:
-    executable = shutil.which(name)
-    if executable:
-        return executable
-    candidate = Path.home() / ".azure/bin/bicep.exe"
-    if name == "bicep" and candidate.is_file():
-        return str(candidate)
-    pytest.skip(f"Missing installed {name}; no downloads or installers attempted")
-
-
-def invoke(
-    name: str, cwd: Path, *args: str, timeout: int = 60
+def _run(
+    name: str, cwd: Path, *args: str, timeout: int = TIMEOUT_SECONDS
 ) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(  # noqa: S603 - fixed tools, synthetic offline inputs
-        [tool(name), *args],
-        cwd=cwd,
-        env={
-            **os.environ,
-            "CHECKPOINT_DISABLE": "1",
-            "TF_IN_AUTOMATION": "1",
-            "TF_DATA_DIR": str(cwd / ".terraform"),
-            "ARM_ENABLE_PREFLIGHT": "false",
-            "ARM_SKIP_PROVIDER_REGISTRATION": "true",
-        },
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        check=False,
-    )
+    return iac.run(name, cwd, *args, timeout=timeout)
 
 
-def passed(result: subprocess.CompletedProcess[str]) -> str:
-    assert result.returncode == 0, result.stdout + result.stderr
-    return result.stdout
+@pytest.fixture(scope="module")
+def packaged(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Package only this composition once and verify its complete byte-for-byte closure.
 
-
-@pytest.fixture
-def relocated(tmp_path: Path) -> Path:
-    """Package only this composition and verify its complete byte-for-byte closure."""
-    archive = tmp_path / "foundation.zip"
+    Tests share this copy read-only; a test that writes files takes ``relocated``.
+    """
+    folder = tmp_path_factory.mktemp("container-apps")
+    archive = folder / "foundation.zip"
     files = [
         path
         for path in ROOT.rglob("*")
@@ -254,7 +268,7 @@ def relocated(tmp_path: Path) -> Path:
     with zipfile.ZipFile(archive, "w") as bundle:
         for path in files:
             bundle.write(path, path.relative_to(ROOT).as_posix())
-    destination = tmp_path / "unrelated-consumer"
+    destination = folder / "unrelated-consumer"
     with zipfile.ZipFile(archive) as bundle:
         bundle.extractall(destination)
     for path in files:
@@ -266,14 +280,37 @@ def relocated(tmp_path: Path) -> Path:
     return destination
 
 
-def test_packaged_sources_are_self_contained(relocated: Path) -> None:
-    assert (relocated / "README.md").is_file()
-    assert not list(relocated.rglob("*.tfstate*"))
-    assert not list(relocated.rglob("azure.yaml"))
-    bicep = (relocated / "bicep/main.bicep").read_text(encoding="utf-8")
+@pytest.fixture
+def relocated(tmp_path: Path) -> Path:
+    """Copy only this composition for one writing test and prove it byte-identical."""
+    return iac.relocate(ROOT, tmp_path / "unrelated-consumer")
+
+
+@pytest.fixture(scope="module")
+def compiled(packaged: Path) -> dict:
+    """Compile main.bicep once; tests only read the template."""
+    return json.loads(
+        iac.ok(
+            _run(
+                "bicep",
+                packaged / "bicep",
+                "build",
+                "main.bicep",
+                "--no-restore",
+                "--stdout",
+            )
+        )
+    )
+
+
+def test_packaged_sources_are_self_contained(packaged: Path) -> None:
+    assert (packaged / "README.md").is_file()
+    assert not list(packaged.rglob("*.tfstate*"))
+    assert not list(packaged.rglob("azure.yaml"))
+    bicep = (packaged / "bicep/main.bicep").read_text(encoding="utf-8")
     terraform = "\n".join(
         path.read_text(encoding="utf-8")
-        for path in (relocated / "terraform").glob("*.tf")
+        for path in (packaged / "terraform").glob("*.tf")
     )
     assert re.findall(r"module \w+ '([^']+)'", bicep) == ["./internal-dns.bicep"]
     # Types and guards are compile-time imports; only internal-dns is a nested deployment.
@@ -284,11 +321,11 @@ def test_packaged_sources_are_self_contained(relocated: Path) -> None:
     }
     bicep = "\n".join(
         path.read_text(encoding="utf-8")
-        for path in sorted((relocated / "bicep").glob("*.bicep"))
+        for path in sorted((packaged / "bicep").glob("*.bicep"))
     )
     assert 'module "' not in terraform
     assert 'source  = "Azure/azapi"' in terraform
-    assert 'version = "= 2.13.0"' in terraform
+    assert 'version = ">= 2.13.0, < 3.0.0"' in terraform
     assert "listKeys(" not in bicep
     assert "listSecrets(" not in bicep
     assert "azapi_resource_action" not in terraform
@@ -301,21 +338,16 @@ def test_packaged_sources_are_self_contained(relocated: Path) -> None:
     assert bicep_types == terraform_types
 
 
-def test_bicep_native_format_lint_compile_and_policy(relocated: Path) -> None:
-    directory = relocated / "bicep"
+def test_bicep_native_format_lint_compile_and_policy(
+    packaged: Path, compiled: dict
+) -> None:
+    directory = packaged / "bicep"
     for path in [*directory.rglob("*.bicep"), *directory.rglob("*.bicepparam")]:
-        formatted = passed(invoke("bicep", directory, "format", str(path), "--stdout"))
+        formatted = iac.ok(_run("bicep", directory, "format", str(path), "--stdout"))
         assert formatted == path.read_text(encoding="utf-8")
-    result = invoke("bicep", directory, "lint", "main.bicep", "--no-restore")
-    passed(result)
+    result = _run("bicep", directory, "lint", "main.bicep", "--no-restore")
+    iac.ok(result)
     assert not result.stderr, result.stderr
-    compiled = json.loads(
-        passed(
-            invoke(
-                "bicep", directory, "build", "main.bicep", "--no-restore", "--stdout"
-            )
-        )
-    )
     resources = list(compiled["resources"].values())
     types = [resource["type"] for resource in resources]
     assert types.count("Microsoft.App/containerApps") == 1
@@ -373,8 +405,8 @@ def test_bicep_native_format_lint_compile_and_policy(relocated: Path) -> None:
     assert "OTEL_EXPORTER_OTLP_HEADERS" not in env
     assert "'http/protobuf'" in env
     assert "reference(variables('checkedIdentityId'), '2024-11-30').clientId" in env
-    passed(
-        invoke(
+    iac.ok(
+        _run(
             "bicep",
             directory,
             "build-params",
@@ -385,15 +417,10 @@ def test_bicep_native_format_lint_compile_and_policy(relocated: Path) -> None:
     )
 
 
-def test_bicep_sizing_linked_networks_and_custom_domain(relocated: Path) -> None:
+def test_bicep_sizing_linked_networks_and_custom_domain(
+    relocated: Path, compiled: dict
+) -> None:
     directory = relocated / "bicep"
-    compiled = json.loads(
-        passed(
-            invoke(
-                "bicep", directory, "build", "main.bicep", "--no-restore", "--stdout"
-            )
-        )
-    )
     app = compiled["resources"]["app"]
     assert app["properties"]["template"]["containers"][0]["resources"] == (
         "[variables('resources')]"
@@ -427,8 +454,8 @@ def test_bicep_sizing_linked_networks_and_custom_domain(relocated: Path) -> None
     probe = directory / "guid.bicepparam"
     probe.write_text(f"using none\nparam checked = guid('{hub}')\n", encoding="utf-8")
     output = json.loads(
-        passed(
-            invoke(
+        iac.ok(
+            _run(
                 "bicep",
                 directory,
                 "build-params",
@@ -450,26 +477,7 @@ def test_bicep_sizing_linked_networks_and_custom_domain(relocated: Path) -> None
     assert "deletion-protection" not in dns + terraform
 
 
-@pytest.fixture
-def workspace_template(relocated: Path) -> dict:
-    return json.loads(
-        passed(
-            invoke(
-                "bicep",
-                relocated / "bicep",
-                "build",
-                "main.bicep",
-                "--no-restore",
-                "--stdout",
-            )
-        )
-    )
-
-
-def test_bicep_optional_inputs_and_named_probe_settings(
-    workspace_template: dict,
-) -> None:
-    compiled = workspace_template
+def test_bicep_optional_inputs_and_named_probe_settings(compiled: dict) -> None:
     parameters = compiled["parameters"]
     # Absent is null: optional strings have no '' default and reject an empty string.
     for name in (
@@ -535,6 +543,55 @@ def _inline_bicep_variables(compiled: dict, expression: str) -> str:
     )
 
 
+def _arm_conditionals(expression: str) -> list[tuple[str, str]]:
+    """Return each emitted ARM ``if`` condition and its branches, without evaluation."""
+    conditionals = []
+    for call in re.finditer(r"\bif\(", expression):
+        depth = 1
+        separator = None
+        # Quoted ARM literals may contain punctuation; treat each as one token.
+        for token in re.finditer(r"'(?:[^']|'')*'|[(),]", expression[call.end() :]):
+            position = call.end() + token.start()
+            depth += {"(": 1, ")": -1}.get(token[0], 0)
+            if token[0] == "," and depth == 1 and separator is None:
+                separator = position
+            elif depth == 0:
+                assert separator is not None, "ARM if must have branches"
+                conditionals.append(
+                    (
+                        expression[call.end() : separator],
+                        expression[separator + 1 : position],
+                    )
+                )
+                break
+    return conditionals
+
+
+def test_bicep_identity_client_id_is_not_gated_by_telemetry(compiled: dict) -> None:
+    # Inspect the emitted container contract, expanding aliases so moving the
+    # conditional to another variable cannot hide a telemetry dependency.
+    environment = compiled["resources"]["app"]["properties"]["template"]["containers"][
+        0
+    ]["env"]
+    expression = _inline_bicep_variables(compiled, environment)
+    assert expression.count("'AZURE_CLIENT_ID'") == 1, (
+        "Emit exactly one managed identity client ID for the container"
+    )
+    for condition, branches in _arm_conditionals(expression):
+        if "'AZURE_CLIENT_ID'" in branches:
+            assert not any(
+                name in condition
+                for name in (
+                    "applicationInsightsConnectionString",
+                    "otlpEndpoint",
+                    "requireTelemetry",
+                )
+            ), (
+                "AZURE_CLIENT_ID must select the configured managed identity even "
+                f"without telemetry; emitted gate: {condition}"
+            )
+
+
 def _workspace_guard(compiled: dict) -> tuple[str, str, str]:
     assert "existingLogAnalyticsWorkspaceResourceId" in compiled["parameters"], (
         "Container Apps must expose optional existingLogAnalyticsWorkspaceResourceId"
@@ -558,9 +615,8 @@ def _workspace_guard(compiled: dict) -> tuple[str, str, str]:
 
 
 def test_bicep_workspace_reuse_owns_only_the_dedicated_workspace(
-    workspace_template: dict,
+    compiled: dict,
 ) -> None:
-    compiled = workspace_template
     parameter = "existingLogAnalyticsWorkspaceResourceId"
     checked, _, _ = _workspace_guard(compiled)
     assert "defaultValue" not in compiled["parameters"][parameter]
@@ -600,49 +656,137 @@ def test_bicep_workspace_reuse_owns_only_the_dedicated_workspace(
     ), "Diagnostics and the workspace output must use the same effective workspace"
 
 
-@pytest.mark.parametrize(
-    ("workspace_id", "accepted"),
-    [
-        pytest.param(None, True, id="null"),
-        *[
-            pytest.param(value, accepted, id=name)
-            for name, value, accepted in WORKSPACE_ID_CASES
-        ],
-    ],
-)
-def test_bicep_workspace_id_guard(
-    relocated: Path, workspace_template: dict, workspace_id: str | None, accepted: bool
+def _compile_cases(
+    directory: Path, name: str, header: str, expressions: Sequence[str]
+) -> tuple[subprocess.CompletedProcess[str], dict[int, list[str]]]:
+    """Compile each expression as its own parameter and group errors by case."""
+    cases = [f"param case{index} = {text}\n" for index, text in enumerate(expressions)]
+    fixture = directory / f"{name}.bicepparam"
+    fixture.write_text(header + "".join(cases), encoding="utf-8")
+    result = _run(
+        "bicep", directory, "build-params", fixture.name, "--no-restore", "--stdout"
+    )
+    # Bicep evaluates every parameter and reports each failure on its own lines.
+    owners: dict[int, int] = {}
+    line = header.count("\n")
+    for index, case in enumerate(cases):
+        for _ in range(case.count("\n")):
+            line += 1
+            owners[line] = index
+    errors: dict[int, list[str]] = {}
+    pattern = rf"{re.escape(fixture.name)}\((\d+),\d+\) : Error (BCP\d+: .*)"
+    for number, message in re.findall(pattern, result.stderr):
+        if int(number) in owners:
+            errors.setdefault(owners[int(number)], []).append(message)
+    return result, errors
+
+
+def _accepted_values(
+    directory: Path, header: str, expressions: Sequence[str]
+) -> list[object]:
+    """Assert every expression compiles in one file and return the values in order."""
+    result, errors = _compile_cases(directory, "accepted", header, expressions)
+    rejected = "".join(
+        f"{expressions[index]} was rejected: {errors[index]}\n"
+        for index in sorted(errors)
+    )
+    assert result.returncode == 0, rejected + result.stderr
+    parameters = json.loads(json.loads(result.stdout)["parametersJson"])["parameters"]
+    return [parameters[f"case{index}"]["value"] for index in range(len(expressions))]
+
+
+def _guard_outcomes(
+    directory: Path, header: str, cases: Sequence[tuple[str, bool]]
+) -> tuple[list[object], list[tuple[str, str]]]:
+    """Compile accepted and rejected cases in one file each.
+
+    Returns:
+        tuple[list[object], list[tuple[str, str]]]: The accepted values in case
+            order, and each rejected expression with the errors on its own lines.
+    """
+    values = _accepted_values(directory, header, [text for text, ok in cases if ok])
+    rejected = [text for text, ok in cases if not ok]
+    result, errors = _compile_cases(directory, "rejected", header, rejected)
+    accepted = "".join(
+        f"{text} was accepted; expected a Bicep error\n"
+        for index, text in enumerate(rejected)
+        if index not in errors
+    )
+    assert result.returncode != 0, result.stdout
+    assert not accepted, accepted + result.stderr
+    return values, [
+        (text, "\n".join(errors[index])) for index, text in enumerate(rejected)
+    ]
+
+
+def _stub_bicep(
+    monkeypatch: pytest.MonkeyPatch, failing: Mapping[str, Sequence[int]]
 ) -> None:
-    _, name, source = _workspace_guard(workspace_template)
-    directory = relocated / "bicep"
-    bicep_id = bicep_string(
-        None if workspace_id is None else workspace_id.replace("\t", "\\t")
-    )
-    (directory / "workspace.bicepparam").write_text(
-        f"using none\nimport {{ {name} }} from './{source}'\n"
-        f"param checked = {name}({bicep_id})\n",
-        encoding="utf-8",
-    )
-    result = invoke(
-        "bicep",
-        directory,
-        "build-params",
-        "workspace.bicepparam",
-        "--no-restore",
-        "--stdout",
-    )
-    assert (result.returncode == 0) is accepted, result.stdout + result.stderr
-    if accepted:
-        parameters = json.loads(json.loads(result.stdout)["parametersJson"])
-        assert parameters["parameters"]["checked"]["value"] == workspace_id
-    else:
-        assert "BCP" in result.stderr
-        assert "workspace" in result.stderr.lower(), result.stderr
+    """Replace Bicep with a stub that reports one error per listed fixture line."""
+
+    def run(
+        name: str, workdir: Path, *arguments: str, timeout: int
+    ) -> subprocess.CompletedProcess[str]:
+        assert (name, timeout) == ("bicep", TIMEOUT_SECONDS)
+        fixture = workdir / arguments[1]
+        lines = failing.get(fixture.name, ())
+        stderr = "".join(f"{fixture}({line},1) : Error BCP338: bad\n" for line in lines)
+        source = fixture.read_text(encoding="utf-8")
+        cases = re.findall(r"^param (case\d+) = (.*)$", source, re.MULTILINE)
+        parameters = {key: {"value": text} for key, text in cases}
+        stdout = json.dumps({"parametersJson": json.dumps({"parameters": parameters})})
+        return subprocess.CompletedProcess(arguments, int(bool(lines)), stdout, stderr)
+
+    monkeypatch.setattr(iac, "run", run)
 
 
-@pytest.mark.parametrize(
-    ("expression", "accepted"),
-    [
+def test_compile_cases_attributes_errors_to_the_owning_case(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Line 1 is the header, case0 is line 2, case1 spans lines 3-4, case2 is line 5.
+    _stub_bicep(monkeypatch, {"rejected.bicepparam": [1, 4, 5]})
+    _, errors = _compile_cases(
+        tmp_path, "rejected", "using none\n", ["first", "second\nmore", "third"]
+    )
+    assert errors == {1: ["BCP338: bad"], 2: ["BCP338: bad"]}
+
+
+def test_guard_outcomes_fails_when_a_rejected_case_compiles(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Only case1 (line 3) fails, so the mislabelled case0 must be reported.
+    _stub_bicep(monkeypatch, {"rejected.bicepparam": [3]})
+    cases = [("kept", True), ("mislabelled", False), ("refused", False)]
+    with pytest.raises(AssertionError, match="mislabelled was accepted"):
+        _guard_outcomes(tmp_path, "using none\n", cases)
+
+
+def test_guard_outcomes_fails_when_an_accepted_case_is_rejected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _stub_bicep(monkeypatch, {"accepted.bicepparam": [2]})
+    with pytest.raises(AssertionError, match="kept was rejected"):
+        _guard_outcomes(tmp_path, "using none\n", [("kept", True), ("no", False)])
+
+
+def test_bicep_workspace_id_guard(relocated: Path, compiled: dict) -> None:
+    _, name, source = _workspace_guard(compiled)
+    literals = [
+        (bicep_string(None if value is None else value.replace("\t", "\\t")), ok)
+        for value, ok in _WORKSPACE_IDS
+    ]
+    values, rejected = _guard_outcomes(
+        relocated / "bicep",
+        f"using none\nimport {{ {name} }} from './{source}'\n",
+        [(f"{name}({literal})", ok) for literal, ok in literals],
+    )
+    assert values == [value for value, ok in _WORKSPACE_IDS if ok]
+    for expression, errors in rejected:
+        assert "workspace" in errors.lower(), f"{expression}: {errors}"
+
+
+def _input_guard_cases() -> list[tuple[str, bool]]:
+    return [
         (f"requireDigest('{IMAGE}')", True),
         ("requireDigest('example.azurecr.io/sample:latest')", False),
         (f"requireDigest('example.azurecr.io/sample@sha256:{'g' * 64}')", False),
@@ -723,107 +867,94 @@ def test_bicep_workspace_id_guard(
             False,
         ),
         *[
-            pytest.param(
-                "requireSecrets([{ name: 'token', "
-                f"environmentVariable: '{name.lower()}', "
-                "keyVaultUrl: 'https://example.vault.azure.net/secrets/token' }])",
+            (
+                (
+                    "requireSecrets([{ name: 'token', "
+                    f"environmentVariable: '{name.lower()}', "
+                    "keyVaultUrl: 'https://example.vault.azure.net/secrets/token' }])"
+                ),
                 False,
-                id=f"case_reserved_secret_{name.lower()}",
             )
             for name in RESERVED_VARIABLES
         ],
-        pytest.param(
-            "requireSecrets(["
-            "{ name: 'first', environmentVariable: 'APP_TOKEN', "
-            "keyVaultUrl: 'https://example.vault.azure.net/secrets/first' }, "
-            "{ name: 'second', environmentVariable: 'aPp_ToKeN', "
-            "keyVaultUrl: 'https://example.vault.azure.net/secrets/second' }])",
+        # Secret-to-secret collision, ignoring case.
+        (
+            (
+                "requireSecrets(["
+                "{ name: 'first', environmentVariable: 'APP_TOKEN', "
+                "keyVaultUrl: 'https://example.vault.azure.net/secrets/first' }, "
+                "{ name: 'second', environmentVariable: 'aPp_ToKeN', "
+                "keyVaultUrl: 'https://example.vault.azure.net/secrets/second' }])"
+            ),
             False,
-            id="case_secret_secret_collision",
         ),
-        pytest.param(
-            "requireSecrets([{ name: 'password', "
-            "environmentVariable: 'app_postgres_password', "
-            "keyVaultUrl: 'https://example.vault.azure.net/secrets/password' }])",
+        # A lowercase credential name is fine as a Key Vault reference.
+        (
+            (
+                "requireSecrets([{ name: 'password', "
+                "environmentVariable: 'app_postgres_password', "
+                "keyVaultUrl: 'https://example.vault.azure.net/secrets/password' }])"
+            ),
             True,
-            id="case_lowercase_credential_reference",
         ),
-        pytest.param(
+        (
             f"requireTelemetry('{CONNECTION_STRING}', null, ['aZuRe_ClIeNt_Id'])",
             False,
-            id="case_reserved_telemetry_secret",
         ),
-        pytest.param(
+        # Plain-to-plain collision, ignoring case.
+        (
             "requireEnvironment({ APP_VALUE: 'first', app_value: 'second' }, [])",
             False,
-            id="case_plain_plain_collision",
         ),
         *[
-            pytest.param(
-                f"requireResources('{cpu}', '{memory}')",
-                accepted,
-                id=f"resources_{cpu}_{memory}",
-            )
+            (f"requireResources('{cpu}', '{memory}')", accepted)
             for cpu, memory, accepted in RESOURCE_CASES
         ],
         *[
-            pytest.param(
+            (
                 f"requireLinkedNetworks({ids}, {str(internal).lower()}, '{SUBNET}')",
                 accepted,
-                id=f"linked_{index}",
             )
-            for index, (ids, internal, accepted) in enumerate(LINKED_NETWORK_CASES)
+            for ids, internal, accepted in LINKED_NETWORK_CASES
         ],
         *[
-            pytest.param(
-                f"requirePublicNetworkAccess({bicep_string(value)}, "
-                f"{str(internal).lower()}, {network})",
+            (
+                (
+                    f"requirePublicNetworkAccess({bicep_string(value)}, "
+                    f"{str(internal).lower()}, {network})"
+                ),
                 accepted,
-                id=f"public_access_{index}",
             )
-            for index, (value, internal, network, accepted) in enumerate(
-                PUBLIC_ACCESS_CASES
-            )
+            for value, internal, network, accepted in PUBLIC_ACCESS_CASES
         ],
         *[
-            pytest.param(
-                f"requireCustomDomain({domain}, {str(internal).lower()}, {network}, "
-                f"{bicep_string(access)})",
+            (
+                (
+                    f"requireCustomDomain({domain}, {str(internal).lower()}, {network}, "
+                    f"{bicep_string(access)})"
+                ),
                 accepted,
-                id=f"custom_domain_{index}",
             )
-            for index, (domain, internal, network, access, accepted) in enumerate(
-                CUSTOM_DOMAIN_CASES
-            )
+            for domain, internal, network, access, accepted in CUSTOM_DOMAIN_CASES
         ],
-    ],
-)
-def test_bicep_native_input_guards(
-    relocated: Path, expression: str, accepted: bool
-) -> None:
-    directory = relocated / "bicep"
-    fixture = directory / "guard.bicepparam"
-    fixture.write_text(
+    ]
+
+
+def test_bicep_native_input_guards(relocated: Path) -> None:
+    _guard_outcomes(
+        relocated / "bicep",
         "using none\n"
         "import { requireDigest, requireName, requireIdentity, requireRegistry, "
         "requireSecrets, requireTelemetry, requireEnvironment, requireResources "
         "} from './app.bicep'\n"
         "import { requireInternalEnvironment, requireLinkedNetworks, "
-        "requirePublicNetworkAccess, requireCustomDomain } from './environment.bicep'\n"
-        f"param checked = {expression}\n",
-        encoding="utf-8",
+        "requirePublicNetworkAccess, requireCustomDomain } from './environment.bicep'\n",
+        _input_guard_cases(),
     )
-    result = invoke(
-        "bicep", directory, "build-params", fixture.name, "--no-restore", "--stdout"
-    )
-    assert (result.returncode == 0) is accepted, result.stdout + result.stderr
-    if not accepted:
-        assert "BCP" in result.stderr
 
 
-@pytest.mark.parametrize(
-    ("stage", "minimum", "maximum", "zones", "protection", "subnet", "accepted"),
-    [
+def _availability_cases() -> list[tuple[str, int, int, bool, bool, str | None, bool]]:
+    return [
         ("dev", 0, 3, False, False, None, True),
         # An empty string is a malformed subnet ID, never "absent".
         ("dev", 0, 3, False, False, "", False),
@@ -845,38 +976,33 @@ def test_bicep_native_input_guards(
         ("dev", 0, 3, False, False, "not-a-subnet", False),
         ("dev", 0, 3, False, False, MISPLACED_SUBNETS_SEGMENT, False),
         ("production", 2, 10, True, True, SUBNET, False),
-    ],
-)
-def test_bicep_native_availability_guards(
-    relocated: Path,
-    stage: str,
-    minimum: int,
-    maximum: int,
-    zones: bool,
-    protection: bool,
-    subnet: str | None,
-    accepted: bool,
-) -> None:
-    directory = relocated / "bicep"
-    fixture = directory / "availability.bicepparam"
-    fixture.write_text(
-        "using none\nimport { requireAvailability } from './environment.bicep'\n"
-        f"param checked = requireAvailability('{stage}', {{\n"
-        f"  minReplicas: {minimum}\n  maxReplicas: {maximum}\n"
-        f"  zoneRedundant: {str(zones).lower()}\n"
-        f"  deletionProtection: {str(protection).lower()}\n"
-        f"  infrastructureSubnetId: {bicep_string(subnet)}\n}})\n",
-        encoding="utf-8",
-    )
-    result = invoke(
-        "bicep", directory, "build-params", fixture.name, "--no-restore", "--stdout"
-    )
-    assert (result.returncode == 0) is accepted, result.stdout + result.stderr
+    ]
 
 
-@pytest.mark.parametrize(
-    ("stage", "location", "network", "accepted"),
-    [
+def test_bicep_native_availability_guards(relocated: Path) -> None:
+    _guard_outcomes(
+        relocated / "bicep",
+        "using none\nimport { requireAvailability } from './environment.bicep'\n",
+        [
+            (
+                (
+                    f"requireAvailability('{stage}', {{\n"
+                    f"  minReplicas: {minimum}\n  maxReplicas: {maximum}\n"
+                    f"  zoneRedundant: {str(zones).lower()}\n"
+                    f"  deletionProtection: {str(protection).lower()}\n"
+                    f"  infrastructureSubnetId: {bicep_string(subnet)}\n}})"
+                ),
+                accepted,
+            )
+            for stage, minimum, maximum, zones, protection, subnet, accepted in (
+                _availability_cases()
+            )
+        ],
+    )
+
+
+def _private_endpoint_cases() -> list[tuple[str, str, str, bool]]:
+    return [
         ("dev", "westeurope", "null", True),
         ("test", "westeurope", "null", True),
         ("staging", "westeurope", "null", False),
@@ -900,40 +1026,25 @@ def test_bicep_native_availability_guards(
             f"{{ subnetId: 'not-a-subnet', privateDnsZoneId: '{ZONE}' }}",
             False,
         ),
-    ],
+    ]
+
+
+def test_bicep_native_private_endpoint_guard(relocated: Path) -> None:
+    _guard_outcomes(
+        relocated / "bicep",
+        "using none\nimport { requirePrivateEndpoint } from './environment.bicep'\n",
+        [
+            (f"requirePrivateEndpoint('{stage}', '{location}', {network})", accepted)
+            for stage, location, network, accepted in _private_endpoint_cases()
+        ],
+    )
+
+
+_AUTH_HEADER = (
+    "using none\n"
+    "import { requireAuthentication, authProperties, callbackUrl } "
+    "from './auth.bicep'\n"
 )
-def test_bicep_native_private_endpoint_guard(
-    relocated: Path, stage: str, location: str, network: str, accepted: bool
-) -> None:
-    directory = relocated / "bicep"
-    fixture = directory / "endpoint.bicepparam"
-    fixture.write_text(
-        "using none\nimport { requirePrivateEndpoint } from './environment.bicep'\n"
-        f"param checked = requirePrivateEndpoint('{stage}', '{location}', {network})\n",
-        encoding="utf-8",
-    )
-    result = invoke(
-        "bicep", directory, "build-params", fixture.name, "--no-restore", "--stdout"
-    )
-    assert (result.returncode == 0) is accepted, result.stdout + result.stderr
-
-
-def _bicep_value(directory: Path, expression: str) -> subprocess.CompletedProcess[str]:
-    (directory / "authentication.bicepparam").write_text(
-        "using none\n"
-        "import { requireAuthentication, authProperties, callbackUrl } "
-        "from './auth.bicep'\n"
-        f"param checked = {expression}\n",
-        encoding="utf-8",
-    )
-    return invoke(
-        "bicep",
-        directory,
-        "build-params",
-        "authentication.bicepparam",
-        "--no-restore",
-        "--stdout",
-    )
 
 
 def _bicep_authentication(**fields: object) -> str:
@@ -941,15 +1052,7 @@ def _bicep_authentication(**fields: object) -> str:
     return f"{{ {entries} }}"
 
 
-def test_bicep_authentication_is_optional(relocated: Path) -> None:
-    directory = relocated / "bicep"
-    compiled = json.loads(
-        passed(
-            invoke(
-                "bicep", directory, "build", "main.bicep", "--no-restore", "--stdout"
-            )
-        )
-    )
+def test_bicep_authentication_is_optional(compiled: dict) -> None:
     auth = compiled["resources"]["authConfig"]
     assert auth["type"] == "Microsoft.App/containerApps/authConfigs"
     # No authentication input means no authConfigs resource is deployed.
@@ -961,28 +1064,44 @@ def test_bicep_authentication_is_optional(relocated: Path) -> None:
 
 
 def test_bicep_authentication_modes(relocated: Path) -> None:
-    directory = relocated / "bicep"
-
-    def value(expression: str) -> object:
-        output = json.loads(passed(_bicep_value(directory, expression)))
-        return json.loads(output["parametersJson"])["parameters"]["checked"]["value"]
-
+    sign_in = _bicep_authentication(
+        signIn="true",
+        allowedAudiences=f"['api://{CLIENT_ID}']",
+        publicHostName="'app.example.com'",
+    )
+    api, properties, custom_host, app_host, *without_sign_in, excluded = (
+        _accepted_values(
+            relocated / "bicep",
+            _AUTH_HEADER,
+            [
+                f"authProperties({_bicep_authentication()})",
+                f"authProperties({sign_in})",
+                f"callbackUrl({sign_in}, 'sample.example.azurecontainerapps.io')",
+                (
+                    f"callbackUrl({_bicep_authentication(signIn='true')}, "
+                    "'sample.example.azurecontainerapps.io')"
+                ),
+                *[
+                    f"callbackUrl({settings}, 'sample.example.io')"
+                    for settings in ("null", _bicep_authentication())
+                ],
+                (
+                    "authProperties("
+                    f"{_bicep_authentication(excludedPaths="['/health/ready']")})"
+                ),
+            ],
+        )
+    )
     issuer = f"https://login.microsoftonline.com/{TENANT_ID}/v2.0"
     registration = {"clientId": CLIENT_ID, "openIdIssuer": issuer}
     # API mode: bearer tokens only, 401 without one, no secret or forward proxy.
-    assert value(f"authProperties({_bicep_authentication()})") == {
+    assert api == {
         "platform": {"enabled": True},
         "globalValidation": {"unauthenticatedClientAction": "Return401"},
         "identityProviders": {
             "azureActiveDirectory": {"enabled": True, "registration": registration}
         },
     }
-    sign_in = _bicep_authentication(
-        signIn="true",
-        allowedAudiences=f"['api://{CLIENT_ID}']",
-        publicHostName="'app.example.com'",
-    )
-    properties = value(f"authProperties({sign_in})")
     assert isinstance(properties, dict)
     assert properties["globalValidation"] == {
         "unauthenticatedClientAction": "RedirectToLoginPage",
@@ -994,22 +1113,11 @@ def test_bicep_authentication_modes(relocated: Path) -> None:
         "validation": {"allowedAudiences": [f"api://{CLIENT_ID}"]},
     }
     assert properties["httpSettings"] == {"forwardProxy": {"convention": "Standard"}}
-    assert (
-        value(f"callbackUrl({sign_in}, 'sample.example.azurecontainerapps.io')")
-        == "https://app.example.com/.auth/login/aad/callback"
+    assert custom_host == "https://app.example.com/.auth/login/aad/callback"
+    assert app_host == (
+        "https://sample.example.azurecontainerapps.io/.auth/login/aad/callback"
     )
-    assert (
-        value(
-            f"callbackUrl({_bicep_authentication(signIn='true')}, "
-            "'sample.example.azurecontainerapps.io')"
-        )
-        == "https://sample.example.azurecontainerapps.io/.auth/login/aad/callback"
-    )
-    for settings in ("null", _bicep_authentication()):
-        assert value(f"callbackUrl({settings}, 'sample.example.io')") is None
-    excluded = value(
-        f"authProperties({_bicep_authentication(excludedPaths="['/health/ready']")})"
-    )
+    assert without_sign_in == [None, None]
     assert isinstance(excluded, dict)
     assert excluded["globalValidation"] == {
         "unauthenticatedClientAction": "Return401",
@@ -1017,9 +1125,8 @@ def test_bicep_authentication_modes(relocated: Path) -> None:
     }
 
 
-@pytest.mark.parametrize(
-    ("fields", "accepted"),
-    [
+def _authentication_guard_cases() -> list[tuple[dict[str, str], bool]]:
+    return [
         ({}, True),
         ({"publicHostName": "'app.example.com'"}, True),
         ({"clientId": "'not-a-guid'"}, False),
@@ -1031,27 +1138,28 @@ def test_bicep_authentication_modes(relocated: Path) -> None:
         ({"publicHostName": f"'{'a' * 64}.example.com'"}, False),
         ({"excludedPaths": "['/health/ready']"}, True),
         ({"excludedPaths": "['health/ready']"}, False),
-    ],
-)
-def test_bicep_authentication_guard(
-    relocated: Path, fields: dict[str, str], accepted: bool
-) -> None:
-    result = _bicep_value(
+    ]
+
+
+def test_bicep_authentication_guard(relocated: Path) -> None:
+    _, rejected = _guard_outcomes(
         relocated / "bicep",
-        f"requireAuthentication({_bicep_authentication(**fields)})",
+        _AUTH_HEADER,
+        [
+            (f"requireAuthentication({_bicep_authentication(**fields)})", accepted)
+            for fields, accepted in _authentication_guard_cases()
+        ],
     )
-    assert (result.returncode == 0) is accepted, result.stdout + result.stderr
-    if not accepted:
-        assert "authentication needs GUID" in result.stderr
+    for expression, errors in rejected:
+        assert "authentication needs GUID" in errors, f"{expression}: {errors}"
 
 
-def test_terraform_native_format(relocated: Path) -> None:
-    passed(invoke("terraform", relocated / "terraform", "fmt", "-check", "-recursive"))
+def test_terraform_native_format(packaged: Path) -> None:
+    iac.ok(_run("terraform", packaged / "terraform", "fmt", "-check", "-recursive"))
 
 
-@pytest.mark.parametrize(
-    ("overrides", "failure"),
-    [
+def _variable_contract_cases() -> list[iac.VariableCase]:
+    return [
         ({}, None),
         ({"stage": "test"}, None),
         ({"stage": "staging", "private_endpoint": PRIVATE_ENDPOINT}, "availability"),
@@ -1119,7 +1227,7 @@ def test_terraform_native_format(relocated: Path) -> None:
         ({"public_network_access": None}, None),
         # Omission (null) is the only absent form; an empty string is rejected.
         *[
-            pytest.param({name: ""}, name, id=f"empty_{name}")
+            ({name: ""}, name)
             for name in (
                 "existing_identity_resource_id",
                 "registry_server",
@@ -1379,73 +1487,48 @@ def test_terraform_native_format(relocated: Path) -> None:
                 ("infrastructure_subnet_id", None),
             ]
         ],
-    ],
-)
-def test_terraform_native_variable_contract_without_provider(
-    tmp_path: Path, overrides: dict[str, object], failure: str | None
-) -> None:
-    _variable_contract(tmp_path, overrides, failure)
+    ]
 
 
-def _variable_contract(
-    tmp_path: Path,
-    overrides: dict[str, object],
-    failure: str | None,
-    assertions: tuple[str, ...] = (),
-) -> None:
+def test_terraform_native_variable_contract_without_provider(tmp_path: Path) -> None:
     # Isolate the exact canonical declarations, NOT an alternate infrastructure copy.
     # This proves Terraform input validation, not AzAPI resource schema validation.
-    shutil.copyfile(ROOT / "terraform/variables.tf", tmp_path / "variables.tf")
-    (tmp_path / "inputs.auto.tfvars.json").write_text(
-        json.dumps({**INPUTS, **overrides}), encoding="utf-8"
+    iac.assert_variable_contract(
+        tmp_path,
+        ROOT / "terraform/variables.tf",
+        _run,
+        INPUTS,
+        _variable_contract_cases(),
     )
-    (tmp_path / "contract.tftest.hcl").write_text(
-        'run "contract" {\n  command = plan\n'
-        + (f"  expect_failures = [var.{failure}]\n" if failure else "")
-        + "".join(
-            f"  assert {{\n    condition = {condition}\n"
-            '    error_message = "The optional workspace ID must retain the caller value or null default."\n'
-            "  }\n"
-            for condition in assertions
-        )
-        + "}\n",
-        encoding="utf-8",
-    )
-    passed(invoke("terraform", tmp_path, "validate", "-json"))
-    passed(invoke("terraform", tmp_path, "test", "-no-color"))
-    assert not list(tmp_path.glob("*.tfstate*"))
 
 
-@pytest.mark.parametrize(
-    ("workspace_id", "accepted"),
-    [
-        pytest.param(None, True, id="omitted"),
-        *[
-            pytest.param(value, accepted, id=name)
-            for name, value, accepted in WORKSPACE_ID_CASES
-        ],
-    ],
-)
-def test_terraform_workspace_id_contract(
-    tmp_path: Path, workspace_id: str | None, accepted: bool
-) -> None:
+def test_terraform_workspace_id_contract(tmp_path: Path) -> None:
     variable = "existing_log_analytics_workspace_resource_id"
     # An explicit reference prevents undeclared tfvars warnings masquerading as success.
     (tmp_path / "outputs.tf").write_text(
         f'output "workspace_input" {{ value = var.{variable} }}\n', encoding="utf-8"
     )
-    _variable_contract(
+    iac.assert_variable_contract(
         tmp_path,
-        {} if workspace_id is None else {variable: workspace_id},
-        None if accepted else variable,
-        (f"var.{variable} == {json.dumps(workspace_id)}",) if accepted else (),
+        ROOT / "terraform/variables.tf",
+        _run,
+        INPUTS,
+        [
+            ({} if value is None else {variable: value}, None if ok else variable)
+            for value, ok in _WORKSPACE_IDS
+        ],
+        # Accepted IDs must retain the caller value or the null default.
+        conditions=[
+            [f"var.{variable} == {json.dumps(value)}"] if ok else []
+            for value, ok in _WORKSPACE_IDS
+        ],
     )
 
 
-def test_terraform_workspace_count_migration_preserves_address(relocated: Path) -> None:
+def test_terraform_workspace_count_migration_preserves_address(packaged: Path) -> None:
     source = "\n".join(
         path.read_text(encoding="utf-8")
-        for path in (relocated / "terraform").glob("*.tf")
+        for path in (packaged / "terraform").glob("*.tf")
     )
     moves = re.findall(r"moved\s*\{\s*from\s*=\s*(\S+)\s+to\s*=\s*(\S+)\s*\}", source)
     assert ("azapi_resource.workspace", "azapi_resource.workspace[0]") in moves, (
@@ -1454,9 +1537,8 @@ def test_terraform_workspace_count_migration_preserves_address(relocated: Path) 
     )
 
 
-@pytest.mark.parametrize(
-    ("expression", "accepted"),
-    [
+def _bicep_environment_cases() -> list[tuple[str, bool]]:
+    return [
         ("requireEnvironment({}, [])", True),
         (
             """requireEnvironment({ APP_POSTGRES_HOST: 'db.example.invalid', APP_AUTH_SCOPES: '["read"]' }, ['APP_POSTGRES_PASSWORD'])""",
@@ -1468,82 +1550,55 @@ def test_terraform_workspace_count_migration_preserves_address(relocated: Path) 
         ("requireEnvironment({ OTEL_SERVICE_NAME: 'value' }, [])", False),
         *[
             (f"requireEnvironment({{ {name}: 'value' }}, [])", False)
-            for name in (
-                "APP_POSTGRES_PASSWORD",
-                "APP_REDIS_URL",
-                "APP_AI_API_KEY",
-                "OTEL_EXPORTER_OTLP_HEADERS",
-            )
+            for name in CREDENTIAL_SLOTS
         ],
-        pytest.param(
-            "requireEnvironment({ app_postgres_host: 'db.example.invalid' }, [])",
-            True,
-            id="case_lowercase_nonsecret",
-        ),
+        ("requireEnvironment({ app_postgres_host: 'db.example.invalid' }, [])", True),
         *[
-            pytest.param(
-                f"requireEnvironment({{ {name.lower()}: 'value' }}, [])",
-                False,
-                id=f"case_lowercase_credential_{name.lower()}",
-            )
-            for name in (
-                "APP_POSTGRES_PASSWORD",
-                "APP_REDIS_URL",
-                "APP_AI_API_KEY",
-                "OTEL_EXPORTER_OTLP_HEADERS",
-            )
+            (f"requireEnvironment({{ {name.lower()}: 'value' }}, [])", False)
+            for name in CREDENTIAL_SLOTS
         ],
         *[
-            pytest.param(
-                f"requireEnvironment({{ {name.title()}: 'value' }}, [])",
-                False,
-                id=f"case_reserved_plain_{name.lower()}",
-            )
+            (f"requireEnvironment({{ {name.title()}: 'value' }}, [])", False)
             for name in RESERVED_VARIABLES
         ],
-        pytest.param(
+        (
             "requireEnvironment({ app_postgres_password: 'value' }, ['APP_POSTGRES_PASSWORD'])",
             False,
-            id="case_lowercase_credential_overrides_secret",
         ),
         *[
-            pytest.param(
-                f"requireEnvironment({{ {plain}: 'value' }}, ['{secret}'])",
-                False,
-                id=f"case_plain_secret_collision_{plain}",
-            )
+            (f"requireEnvironment({{ {name}: 'value' }}, [])", False)
+            for name in SECRET_SHAPED_VARIABLES
+        ],
+        *[
+            (f"requireEnvironment({{ {name}: 'value' }}, [])", True)
+            for name in NONSECRET_LOOKALIKES
+        ],
+        # Plain-to-secret collision, ignoring case, on a non-credential name.
+        ("requireEnvironment({ APP_REGION: 'value' }, [])", True),
+        *[
+            (f"requireEnvironment({{ {plain}: 'value' }}, ['{secret}'])", False)
             for plain, secret in (
-                ("APP_TOKEN", "aPp_ToKeN"),
-                ("aPp_ToKeN", "APP_TOKEN"),
+                ("APP_REGION", "aPp_ReGiOn"),
+                ("aPp_ReGiOn", "APP_REGION"),
             )
         ],
-    ],
-)
-def test_bicep_environment_map_guards(
-    relocated: Path, expression: str, accepted: bool
-) -> None:
-    directory = relocated / "bicep"
-    (directory / "environment.bicepparam").write_text(
-        "using none\nimport { requireEnvironment } from './app.bicep'\n"
-        f"param checked = {expression}\n",
-        encoding="utf-8",
-    )
-    result = invoke(
-        "bicep",
-        directory,
-        "build-params",
-        "environment.bicepparam",
-        "--no-restore",
-        "--stdout",
-    )
-    assert (result.returncode == 0) is accepted, result.stdout + result.stderr
-    if not accepted:
-        assert "environmentVariables" in result.stderr
+    ]
 
 
-@pytest.mark.parametrize(
-    ("values", "secret_variable", "failure"),
-    [
+def test_bicep_environment_map_guards(relocated: Path) -> None:
+    _, rejected = _guard_outcomes(
+        relocated / "bicep",
+        "using none\nimport { requireEnvironment } from './app.bicep'\n",
+        _bicep_environment_cases(),
+    )
+    for expression, errors in rejected:
+        assert "environmentVariables" in errors, f"{expression}: {errors}"
+
+
+def _terraform_environment_cases() -> list[
+    tuple[Mapping[str, object], str, str | None]
+]:
+    return [
         ({}, "APP_POSTGRES_PASSWORD", None),
         (
             {"APP_POSTGRES_HOST": "db.example.invalid", "APP_AUTH_SCOPES": '["read"]'},
@@ -1561,113 +1616,94 @@ def test_bicep_environment_map_guards(
         ({}, "AZURE_CLIENT_ID", "secret_references"),
         *[
             ({name: "value"}, "APP_VALUE", "environment_variables")
-            for name in (
-                "APP_POSTGRES_PASSWORD",
-                "APP_REDIS_URL",
-                "APP_AI_API_KEY",
-                "OTEL_EXPORTER_OTLP_HEADERS",
-            )
+            for name in CREDENTIAL_SLOTS
         ],
-        pytest.param(
+        (
             {"app_postgres_host": "db.example.invalid"},
             "APP_POSTGRES_PASSWORD",
             None,
-            id="case_lowercase_nonsecret",
         ),
-        pytest.param(
-            {},
-            "app_postgres_password",
-            None,
-            id="case_lowercase_credential_reference",
-        ),
+        # A lowercase credential name is fine as a Key Vault reference.
+        ({}, "app_postgres_password", None),
         *[
-            pytest.param(
-                {name.lower(): "value"},
-                "APP_VALUE",
-                "environment_variables",
-                id=f"case_lowercase_credential_{name.lower()}",
-            )
-            for name in (
-                "APP_POSTGRES_PASSWORD",
-                "APP_REDIS_URL",
-                "APP_AI_API_KEY",
-                "OTEL_EXPORTER_OTLP_HEADERS",
-            )
+            ({name.lower(): "value"}, "APP_VALUE", "environment_variables")
+            for name in CREDENTIAL_SLOTS
         ],
         *[
-            pytest.param(
-                {name.title(): "value"},
-                "APP_POSTGRES_PASSWORD",
-                "environment_variables",
-                id=f"case_reserved_plain_{name.lower()}",
-            )
+            ({name.title(): "value"}, "APP_POSTGRES_PASSWORD", "environment_variables")
             for name in RESERVED_VARIABLES
         ],
-        *[
-            pytest.param(
-                {},
-                name.lower(),
-                "secret_references",
-                id=f"case_reserved_secret_{name.lower()}",
-            )
-            for name in RESERVED_VARIABLES
-        ],
-        pytest.param(
+        *[({}, name.lower(), "secret_references") for name in RESERVED_VARIABLES],
+        (
             {"app_postgres_password": "value"},
             "APP_POSTGRES_PASSWORD",
             "environment_variables",
-            id="case_lowercase_credential_overrides_secret",
         ),
         *[
-            pytest.param(
-                {plain: "value"},
-                secret,
-                "environment_variables",
-                id=f"case_plain_secret_collision_{plain}",
-            )
-            for plain, secret in (
-                ("APP_TOKEN", "aPp_ToKeN"),
-                ("aPp_ToKeN", "APP_TOKEN"),
-            )
+            ({name: "value"}, "APP_VALUE", "environment_variables")
+            for name in SECRET_SHAPED_VARIABLES
         ],
-        pytest.param(
+        *[({name: "value"}, "APP_VALUE", None) for name in NONSECRET_LOOKALIKES],
+        # Plain-to-secret collision, ignoring case, on a non-credential name.
+        ({"APP_REGION": "value"}, "APP_VALUE", None),
+        ({"APP_REGION": "value"}, "aPp_ReGiOn", "environment_variables"),
+        ({"aPp_ReGiOn": "value"}, "APP_REGION", "environment_variables"),
+        # Plain-to-plain collision, ignoring case.
+        (
             {"APP_VALUE": "first", "app_value": "second"},
             "APP_POSTGRES_PASSWORD",
             "environment_variables",
-            id="case_plain_plain_collision",
         ),
-    ],
-)
-def test_terraform_environment_map_guards(
-    tmp_path: Path, values: dict[str, object], secret_variable: str, failure: str | None
-) -> None:
-    _variable_contract(
+    ]
+
+
+def test_terraform_environment_map_guards(tmp_path: Path) -> None:
+    iac.assert_variable_contract(
         tmp_path,
-        {
-            "environment_variables": values,
-            "existing_identity_resource_id": IDENTITY,
-            "secret_references": [
-                {**SECRET_REFERENCE, "environment_variable": secret_variable}
-            ],
-        },
-        failure,
+        ROOT / "terraform/variables.tf",
+        _run,
+        INPUTS,
+        [
+            (
+                {
+                    "environment_variables": values,
+                    "existing_identity_resource_id": IDENTITY,
+                    "secret_references": [
+                        {**SECRET_REFERENCE, "environment_variable": secret_variable}
+                    ],
+                },
+                failure,
+            )
+            for values, secret_variable, failure in _terraform_environment_cases()
+        ],
     )
 
 
 def test_terraform_case_insensitive_secret_secret_collision(tmp_path: Path) -> None:
-    _variable_contract(
+    iac.assert_variable_contract(
         tmp_path,
-        {
-            "existing_identity_resource_id": IDENTITY,
-            "secret_references": [
-                {**SECRET_REFERENCE, "name": name, "environment_variable": variable}
-                for name, variable in (
-                    ("first", "APP_TOKEN"),
-                    ("second", "aPp_ToKeN"),
-                )
-            ],
-        },
-        "secret_references",
+        ROOT / "terraform/variables.tf",
+        _run,
+        INPUTS,
+        [
+            (
+                {
+                    "existing_identity_resource_id": IDENTITY,
+                    "secret_references": [
+                        {
+                            **SECRET_REFERENCE,
+                            "name": name,
+                            "environment_variable": variable,
+                        }
+                        for name, variable in (
+                            ("first", "APP_TOKEN"),
+                            ("second", "aPp_ToKeN"),
+                        )
+                    ],
+                },
+                "secret_references",
+            )
+        ],
     )
 
 
@@ -1682,8 +1718,8 @@ def _init_terraform_mock_plans(directory: Path) -> None:
     mirror_path = Path(mirror).resolve(strict=True)
     assert mirror_path.is_dir()
     # -plugin-dir restricts init to this explicit, operator-provisioned local mirror.
-    passed(
-        invoke(
+    iac.ok(
+        _run(
             "terraform",
             directory,
             "init",
@@ -1692,6 +1728,23 @@ def _init_terraform_mock_plans(directory: Path) -> None:
             f"-plugin-dir={mirror_path}",
         )
     )
+
+
+def test_terraform_identity_client_id_does_not_require_telemetry(
+    relocated: Path,
+) -> None:
+    directory = relocated / "terraform"
+    _init_terraform_mock_plans(directory)
+    iac.ok(
+        _run(
+            "terraform",
+            directory,
+            "test",
+            "-no-color",
+            "-filter=tests/identity.tftest.hcl",
+        )
+    )
+    assert not list(directory.glob("*.tfstate*"))
 
 
 @pytest.mark.parametrize(
@@ -1772,8 +1825,8 @@ def test_terraform_workspace_reuse_mock_plan(
         + "}\n",
         encoding="utf-8",
     )
-    passed(
-        invoke(
+    iac.ok(
+        _run(
             "terraform",
             directory,
             "test",
@@ -1788,7 +1841,7 @@ def test_terraform_workspace_reuse_mock_plan(
 def test_terraform_full_native_validation_and_mock_plans(relocated: Path) -> None:
     directory = relocated / "terraform"
     _init_terraform_mock_plans(directory)
-    passed(invoke("terraform", directory, "validate", "-json"))
+    iac.ok(_run("terraform", directory, "validate", "-json"))
     # The 38 mocked AzAPI runs take a few minutes on an idle Windows laptop.
-    passed(invoke("terraform", directory, "test", "-no-color", timeout=600))
+    iac.ok(_run("terraform", directory, "test", "-no-color", timeout=600))
     assert not list(directory.glob("*.tfstate*"))

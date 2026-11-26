@@ -1,23 +1,28 @@
 name: agent-kit-frontend
 version: "0.1.0"
 license: MIT
-description: Optional accessible typed frontend capability bundle.
+description: Frontend guidance for typed React clients, accessibility, design systems, forms and browser tests.
+# Deploys native output for GitHub Copilot and Claude Code.
 targets: [copilot, claude]
+# Shipped folders, listed explicitly as apm-policy.yml requires.
 includes: [.apm/instructions/, .apm/prompts/, .apm/skills/]
 dependencies:
+  # Declared inline (registry: false) instead of resolved from the MCP registry, whose entries can move.
   mcp:
     - name: playwright
       registry: false
       transport: stdio
       command: bunx
-      args: ["--bun", "@playwright/mcp@0.0.80", "--isolated", "--headless"]
+      # Keeps the browser profile in memory and runs without a window.
+      args: ["--bun", "@playwright/mcp@0.0.85", "--isolated", "--headless"]
     - name: chrome-devtools
       registry: false
       transport: stdio
       command: bunx
+      # Uses a temporary profile, runs headless and disables usage statistics and CrUX lookups.
       args:
         - --bun
-        - chrome-devtools-mcp@1.9.0
+        - chrome-devtools-mcp@1.12.0
         - --isolated
         - --headless
         - --no-usage-statistics
@@ -26,9 +31,12 @@ dependencies:
       registry: false
       transport: stdio
       command: bunx
-      args: ["--bun", "shadcn@4.21.0", "mcp"]
+      args: ["--bun", "shadcn@4.23.0", "mcp"]
+    # Served on loopback only while Storybook runs.
     - name: storybook
       registry: false
       transport: http
       url: http://localhost:6006/mcp
+# Applies only when this package is the install root, as in apm:smoke: the empty
+# block turns on APM's approval gate, so dependency hooks and MCP servers need apm approve.
 executables: {}

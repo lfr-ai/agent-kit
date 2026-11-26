@@ -5,8 +5,6 @@ import pytest
 
 from platform_kit_runtime import RuntimeConfig
 
-pytestmark = pytest.mark.unit
-
 
 @pytest.mark.parametrize("timeout", [0.001, 1, 2.0, 60.0])
 def test_config_accepts_bounded_timeout(timeout: float) -> None:

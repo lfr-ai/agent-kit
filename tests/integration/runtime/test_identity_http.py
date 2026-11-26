@@ -30,8 +30,6 @@ from platform_kit_runtime.core.identity.models import (
 )
 from platform_kit_runtime.identity import BearerGuard, SessionGuard, create_identity
 
-pytestmark = pytest.mark.integration
-
 
 class Validator:
     async def validate(self, *, token: str, audience: str) -> Principal:

@@ -33,13 +33,18 @@ as words. Markdown fences hold code and command samples rather than prose;
 surrounding prose remains checked. Review samples separately, and remove this
 override if the project's fences contain prose that needs spell checking.
 
-Running it:
+Running it: use the version the repository already pins, never a package
+runner (`npx`, `bunx`) that resolves one at run time. With the frozen
+`cspell-cli` hook from the [pre-commit template](../assets/pre-commit-config.yaml.template):
 
 ```text
-npx --yes cspell@10 lint --no-progress --gitignore .
-npx --yes cspell@10 lint --no-progress --no-summary "docs/**/*.md" "src/**/*.py"
-npx --yes cspell@10 --words-only --unique "src/**/*.py"     # list unknown words
+pre-commit run cspell --all-files                       # whole repository
+pre-commit run cspell --files docs/guide.md src/app.py  # changed files only
 ```
+
+When CSpell is a locked JavaScript dev dependency instead, call it through a
+`package.json` script (for example `bun run cspell`) so the lockfile selects
+the version; `--words-only --unique` lists the unknown words.
 
 Triage each unknown word:
 

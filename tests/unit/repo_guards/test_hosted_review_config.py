@@ -23,7 +23,7 @@ def test_codecov_statuses_match_the_repository_coverage_policy() -> None:
     patch = status["patch"]
     assert isinstance(project, dict)
     assert isinstance(patch, dict)
-    assert project["default"] == {"target": "auto", "threshold": "1%"}
+    assert project["default"] == {"threshold": "1%"}
     assert patch["default"] == {"target": "90%"}
 
 
@@ -32,8 +32,9 @@ def test_coderabbit_uses_strict_review_defaults_and_project_guidance() -> None:
     reviews = config["reviews"]
     assert isinstance(reviews, dict)
     assert reviews["profile"] == "assertive"
-    assert reviews["request_changes_workflow"] is False
-    assert reviews["allow_author_approval"] is False
+    # Automatic approval is off by default; authors may not self-approve.
+    assert not {"request_changes_workflow", "allow_author_approval"} & set(reviews)
+    assert reviews["auto_approvals"] == {"allow_author_approval": False}
     # Auto review of non-draft pull requests is the CodeRabbit default.
     assert "auto_review" not in reviews
     instructions = reviews["path_instructions"]
@@ -57,3 +58,13 @@ def test_hosted_tools_complement_required_local_checks() -> None:
     assert tools == {"flake8": {"enabled": False}, "pylint": {"enabled": False}}
     # CodeRabbit has no native ty integration; CI owns type correctness.
     assert "ty" not in tools
+
+
+def test_coderabbit_path_exclusions_match_existing_paths() -> None:
+    reviews = _yaml(".coderabbit.yaml")["reviews"]
+    assert isinstance(reviews, dict)
+    filters = reviews["path_filters"]
+    assert isinstance(filters, list)
+    assert all(str(item).startswith("!") for item in filters)
+    stale = [item for item in filters if not any(_ROOT.glob(str(item)[1:]))]
+    assert stale == []

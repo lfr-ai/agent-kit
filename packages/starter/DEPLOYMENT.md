@@ -1,9 +1,111 @@
 # Starter Azure deployment
 
-This slice generates cloud sources only for `service=api` with `iac=bicep` or
-`iac=terraform`. `iac=none` emits neither `infra/`, a vendor script, nor a deploy
-workflow. `service=none` never emits cloud sources, even when IaC guidance is
-selected. Generation performs no fetch, installation, login, build or deployment.
+This slice generates cloud sources only for `service=api`. `iac=bicep` or
+`iac=terraform` generates the selected infrastructure and deployment path.
+`iac=none` generates no infrastructure; by default it also emits no deploy
+workflow. The opt-in `deployment_target=existing-container-app` instead emits
+image and deployment workflows that update a platform-provisioned Container App
+and ACR without generating or applying IaC. `service=none` never emits cloud
+sources. Generation performs no fetch, installation, login, build or deployment.
+
+## Existing platform-owned Container App
+
+Choose `deployment_target=existing-container-app` only for an API that will
+update an already-provisioned Azure Container App and Azure Container Registry.
+This option requires `service=api`, `iac=none` and `registry=acr`. It emits no
+`infra/`, vendor script, resource creation, identity, network, DNS or role
+assignment. It only builds an image, pushes it to the existing ACR, and updates
+the existing app's image to the exact build digest. The app must use
+single-revision mode. The deployment does not configure the app's ingress,
+environment, secrets, identity or registry pull settings.
+The existing app's container port and runtime configuration must also match the
+generated API image; this workflow does not migrate application settings.
+
+The platform owner remains responsible for the app, ACR, networking, DNS,
+runtime managed identity and its ACR pull authorization. The image-publishing
+and deployment identities each need federation and separate, narrowly scoped
+permissions; do not grant subscription-wide Owner merely to enable deployment.
+Configure the app's runtime identity separately from both CI identities. ACR
+using repository-permission ABAC requires the matching ABAC-aware registry
+roles rather than legacy `AcrPush`/`AcrPull`.
+
+For GitHub Actions, create protected environments named `dev`, `test`,
+`staging` and `prod` as needed, and configure these environment variables:
+`AZURE_IMAGE_CLIENT_ID`, `AZURE_DEPLOY_CLIENT_ID`, `AZURE_TENANT_ID`,
+`AZURE_SUBSCRIPTION_ID`,
+`AZURE_ACR_LOGIN_SERVER`, `AZURE_RESOURCE_GROUP`, and `AZURE_CONTAINER_APP`.
+`AZURE_HEALTH_URL` is optional and must be an HTTPS readiness URL. Configure
+[GitHub OIDC federation](https://learn.microsoft.com/en-us/azure/developer/github/connect-from-azure-openid-connect)
+for both environment identities and put deployment approvals on the environment.
+Grant the image identity ACR push and app read access; grant
+the deployment identity only the existing-app update permissions. The build
+workflow validates settings and single-revision mode before publishing; the
+pinned delivery workflow validates deployment inputs again before updating the
+image.
+
+For Azure Pipelines, create a protected variable group named
+`<project>-<environment>` with `AZURE_ACR_LOGIN_SERVER`, `AZURE_RESOURCE_GROUP`,
+`AZURE_CONTAINER_APP` and `AZURE_HEALTH_URL` (set the last value to `none` to
+skip readiness checks). Create federated Azure Resource Manager service
+connections `azure-image-<environment>` and `azure-deploy-<environment>` using
+[Azure Pipelines workload identity federation](https://learn.microsoft.com/en-us/azure/devops/pipelines/library/connect-to-azure).
+Authorize the image connection only for `image.yml` and the deploy connection
+only for `deploy.yml`; scope their permissions to ACR push/app read and app
+update respectively. Apply Required template checks only to the deploy
+connection, because the image pipeline is inline. Use an agent pool with
+private ACR/app network and DNS access when required; hosted runners cannot
+reach private endpoints.
+
+The deployment uses a new image digest, not a mutable tag. To roll back, run
+the deploy workflow again with the previously approved digest. This is an
+image-only rollback, not an infrastructure, schema or application-data rollback.
+No live Azure deployment is performed by generation or repository tests. The
+single-revision requirement follows Microsoft's
+[Container Apps revision guidance](https://learn.microsoft.com/en-us/azure/container-apps/revisions);
+configure the runtime identity and registry permissions per
+[managed identity image-pull guidance](https://learn.microsoft.com/en-us/azure/container-apps/managed-identity-image-pull)
+and the registry's
+[RBAC/ABAC model](https://learn.microsoft.com/en-us/azure/container-registry/container-registry-rbac-abac-repository-permissions).
+
+The remaining infrastructure and deployment procedures below describe the
+`iac=bicep` or `iac=terraform` path unless they explicitly say otherwise.
+
+## Django services
+
+`framework=django` deploys the same image and infrastructure, with these
+differences:
+
+- Bicep and Terraform default `APP_ALLOWED_HOSTS` to `[".azurecontainerapps.io"]`,
+  because Container Apps ingress routes by host name. Replace it with your custom
+  domain through the environment settings when you add one.
+- Supply `APP_SECRET_KEY` as a Container Apps secret reference. It is required
+  only once an installed app signs data (auth, messages or sessions), and the
+  startup guard and `app.E001` system check validate that. Django refuses
+  startup when those apps have no stable key. Run the full deployment checks
+  with real production configuration; this guard does not execute every
+  deployment check or prove a hosted workflow ran.
+- Run `django-admin migrate` from the new image as a Container Apps job, with
+  the migration identity that owns the schema (not the runtime identity, which
+  has only table and sequence privileges), before traffic shifts. The app never
+  migrates at startup, so replicas cannot race on schema changes.
+- PostgreSQL readiness is not qualified for the current 2-second platform
+  probe timeout. Connection and default statement limits are each 5 seconds;
+  identity, DNS and socket work can add time. Do not treat these as one request
+  deadline or leave a migration's unlimited statement setting on a serving
+  replica. Qualify transport cancellation and align the probe budget using
+  real PostgreSQL and managed identity before production use.
+- Entra token acquisition owns and closes a credential context for each new
+  database connection. Offline tests do not certify live identity transport,
+  database TLS or token retry latency.
+
+The generated pipeline does not create or execute that migration job, serialize
+migrations, or implement pre-traffic expand/migrate/contract orchestration.
+Its single-revision deployment is not an automatic safe rollout for arbitrary
+schema changes. Before adding business models, define the job, migration
+identity, timeout, failure gate, backwards-compatible schema window and rollback
+procedure. Static collection/serving also needs an explicit owner if Django
+admin or staticfiles is selected. See the
+[framework walkthrough](../../docs/framework-modernization.md#migration-and-rollback-walkthrough).
 
 ## Trust and ownership
 
@@ -49,7 +151,8 @@ delivery modules create:
   and a Monitoring Metrics Publisher role assignment to the runtime identity.
   The default `telemetry=none` omits Insights and its exporter wiring, not
   console diagnostics or platform alert rules.
-- An optional email action group and restart/HTTP 5xx metric alerts, or those
+- An optional email action group and restart, HTTP 5xx, CPU, memory and latency
+  metric alerts, or those
   alerts referencing an existing caller-owned group (Teams, email or both).
   Staging and prod require a destination; dev/test can explicitly opt out.
 - Selected PostgreSQL and/or text AI resources through their shared modules;
@@ -74,7 +177,7 @@ ACA supplies TLS termination and load balancing; no nginx or certificate service
 is added.
 
 **Azure Redis is blocked:** the currently reviewed Entra integration has an
-unresolved token-renewal shutdown lifecycle. `cache=redis` with cloud IaC fails
+unresolved token-renewal shutdown lifecycle. `cache=redis` with Azure IaC fails
 generation explicitly; it neither provisions a cache nor falls back to keys.
 Use `iac=none` for existing local Redis behavior until a supported runtime path
 is reviewed. No cloud-cache readiness is claimed.
@@ -135,7 +238,7 @@ the configured retention. Live streaming is not historical storage, and
 collection is not guaranteed lossless. There is one sanitized access record per
 request; a separate problem event adds failure attribution. SDK log export and
 ingress HTTP logging are not enabled. Failures before application middleware have
-no application access record. The two alerts use platform metrics independently
+no application access record. The five alerts use platform metrics independently
 of log collection; see the [delivery test procedure](../delivery/infra/container-apps-alerts/REFERENCE.md).
 
 ## Bicep: offline, immutable vendoring
@@ -167,15 +270,18 @@ a new source review. Reproduce from the reviewed checkout to verify authenticity
 Existing output is never overwritten; review a separately generated tree for an
 upgrade. Do not copy uncommitted toolkit files into `vendor/`.
 
-The workflow pins Bicep `0.48.1`. `using none` lets the parameter file omit the
+The workflow pins Bicep `0.49.2`. `using none` lets the parameter file omit the
 image; the existing deployment workflow injects the built digest after compiling
 parameters. This also means standalone parameter compilation is not full
 parameter-to-template validation.
 
 ## Terraform: immutable modules, caller-owned state
 
-The root pins Terraform `1.16.7`, AzAPI `2.13.0`, and all selected delivery modules
-with full-SHA Git URLs. It declares an empty `azurerm` backend. No provider lock is
+The root accepts Terraform `~> 1.16.6` (the workstation install); CI and
+deployment install exactly `1.16.7`. Azure DevOps verifies its SHA-256; GitHub
+relies on the commit-pinned `hashicorp/setup-terraform` action. It pins AzAPI
+`2.13.0` and all selected delivery modules with full-SHA Git URLs. It declares
+an empty `azurerm` backend. No provider lock is
 fabricated by Copier. An approved operator must initialize the generated root,
 review and commit its platform-appropriate `.terraform.lock.hcl`, and provision
 the state backend before dispatch. CI and deployment fail closed without the
@@ -205,6 +311,10 @@ through the caller's approved process; changing IaC selection does not migrate i
 
 ## GitHub setup and execution
 
+The following steps cover the IaC deployment path. For
+`deployment_target=existing-container-app`, use the platform-owned setup at the
+start of this guide instead.
+
 1. Review and commit application locks, parameters, vendor files or provider lock.
    The generated app's own `task ci` remains the application gate.
 2. Create and protect each selected **dev/test/staging/prod** environment with required reviewers,
@@ -226,6 +336,12 @@ through the caller's approved process; changing IaC selection does not migrate i
    target group. A reusable-workflow call cannot read variables scoped
    to an environment that only the called job declares. The region defaults to
    that group.
+   Optionally set the repository variable `AZURE_HEALTH_URL_<STAGE>` (for example
+   `AZURE_HEALTH_URL_DEV`) to an HTTPS readiness URL such as
+   `https://<host>/health/ready`; after the apply, delivery then requires a 2xx
+   response, retrying briefly. Unset skips the check, and so does an ACR registry
+   bootstrap, which deploys no app. Staging and prod are private,
+   so their check needs a `runs-on` runner with VNet/DNS access.
 5. Explicitly dispatch **Deploy environment** on reviewed `main`, choosing a cloud
    stage and a reviewed Linux runner label. Private data-plane checks and PostgreSQL
    bootstrap require VNet/DNS access; the exposed `runs-on` input passes through to
@@ -250,10 +366,11 @@ ACR, the Image workflow is call-only.
 
 ## Image registry
 
-The `registry` answer applies to `service=api` with cloud IaC.
+The `registry` answer applies to `service=api` with Azure IaC or
+`deployment_target=existing-container-app`.
 
-**`acr` (default).** Each environment's stack owns an Azure Container Registry
-through the delivery `container-registry` module. Names come from
+**`acr` with Azure IaC (default).** Each environment's stack owns an Azure
+Container Registry through the delivery `container-registry` module. Names come from
 `registryName`/`registry_name` in each parameter file (5-50 lowercase letters and
 digits, globally unique: change the generated value if it is taken), and
 `registrySku`/`registry_sku` picks Basic or Standard for dev/test, and the
@@ -265,6 +382,12 @@ deploying principal gets **AcrPush**, and the app pulls through
 `registryServer` with that user-assigned identity; no registry password exists.
 Staging/prod registries are private (private endpoint and `containerRegistry` DNS
 zone) and use the module's prod stage, so they also get its lock and retention.
+
+**`acr` with the existing target.** The platform team owns the existing ACR and
+its configuration. The image workflow validates the login server and pushes a
+digest-pinned image; it does not create the registry or alter registry
+permissions. The platform must authorize the CI identity to push and the
+Container App's runtime identity to pull.
 
 - The image job runs in the selected GitHub environment with `id-token: write`,
   logs in with `azure/login` (OIDC) and `az acr login`, pushes with Buildx,
@@ -298,14 +421,35 @@ With `ci=azure-devops`, no `.github/` directory is generated. Instead:
 | File | Purpose |
 | --- | --- |
 | `.azuredevops/pipelines/ci.yml` | PR and main quality gate; extends `python-ci.yml` |
-| `.azuredevops/pipelines/iac.yml` | Check-only Bicep or Terraform gate; extends `bicep-check.yml` or `terraform-check.yml` |
-| `.azuredevops/pipelines/image.yml` | Manual build and push to the selected environment's ACR; prints the digest |
-| `.azuredevops/pipelines/deploy.yml` | Manual preview then deploy of one environment; extends `azure-deploy.yml` with `deployBranch: refs/heads/main` |
+| `.azuredevops/pipelines/ci-web.yml` (React only) | Separate frozen-lock web gate; extends `bun-ci.yml` |
+| `.azuredevops/pipelines/iac.yml` | For IaC selections: check-only Bicep or Terraform gate |
+| `.azuredevops/pipelines/image.yml` | Manual build and push to the selected or existing environment's ACR; prints the digest |
+| `.azuredevops/pipelines/deploy.yml` | IaC preview/deploy or, with the existing target, image-only update of the existing app |
 
-Every pipeline references the toolkit through repository resource `delivery`
-pinned with `ref: <kit_commit>`. Azure DevOps deployment supports `registry=acr`
-only. The pinned commit must contain the `deployBranch` and `pool` parameters of
-`extends/azure-deploy.yml`.
+With `deployment_target=existing-container-app`, the generated `image.yml` and
+`deploy.yml` are manual and main-only; `iac.yml` is not generated. Create a
+variable group `<project>-<environment>` containing the ACR login server,
+resource group, Container App name and HTTPS readiness URL (`none` to skip it).
+Create federated service connections `azure-image-<environment>` and
+`azure-deploy-<environment>`, and an Azure DevOps environment with approvals
+and exclusive lock. Authorize the image connection only for `image.yml` and
+the deploy connection only for `deploy.yml`; grant image push/app read and app
+update permissions separately. Add Branch control to both connections and the
+Required template check only to the deploy connection. The image pipeline
+validates settings before Azure login, verifies the existing app is in
+single-revision mode, and prints its exact digest. Dispatch `deploy.yml` on
+`main` with that digest; the delivery template validates it and changes only
+the existing app's image. Use a private-capable agent pool for private ACR,
+app ingress, DNS or readiness checks, with Docker Buildx installed.
+
+The following detailed setup steps describe the IaC deployment path; do not
+apply its state-backend, registry-bootstrap or infrastructure permissions to
+the existing-Container-App path.
+
+For the IaC path, deployment pipelines reference the toolkit through repository
+resource `delivery`, pinned with `ref: <kit_commit>`. Azure DevOps deployment
+supports `registry=acr` only. The pinned commit must contain the `deployBranch`
+and `pool` parameters of the selected Delivery template.
 
 1. Create a GitHub service connection named `agent-kit-github` (or edit `endpoint`)
    and authorize it for these pipelines only.
@@ -327,14 +471,22 @@ only. The pinned commit must contain the `deployBranch` and `pool` parameters of
    preview stage passes only the connection checks.
 5. Create variable group `<project>-<environment>` per environment with
    `AZURE_RESOURCE_GROUP` (Bicep) or `TFSTATE_STORAGE_ACCOUNT` (Terraform).
-6. Make `ci.yml` and `iac.yml` required build policies on `main`, together with the
+6. Make `ci.yml`, `iac.yml` and, when emitted, `ci-web.yml` required build policies
+   on `main`, together with the
    approver, comment-resolution and work-item-linking policies in the
    [branch policy baseline](../delivery/docs/consuming.md#azure-pipelines).
+   Register the web pipeline separately and supply its reviewed `BUN_SHA256`;
+   the generated web README specifies the archive/version. Require its success
+   for the same commit before manual image delivery; emitting it does not
+   automatically create a cross-pipeline deployment dependency.
 7. To deploy, run `image.yml` on `main` for the environment (select an agent pool
    with private-registry access for staging/prod), copy the printed digest, then
    run `deploy.yml` with that `image` and, for staging/prod, the same private
    `pool`. For the first deployment of an environment, run `deploy.yml` with
-   `registryBootstrap` set before building the image.
+   `registryBootstrap` set before building the image. To require a 2xx readiness
+   response after the deploy, also set `healthUrl` to an HTTPS URL such as
+   `https://<host>/health/ready`; the default `none` skips the check, and a
+   `registryBootstrap` run skips it because it deploys no app.
 
 **Known gap: `image.yml` extends no toolkit template yet.** It is an inline
 deployment job, so the *Required template* checks in steps 3 and 4 block its
@@ -366,6 +518,21 @@ must remain private, regenerate or update with `registry=acr`. Do not make
 private application images public merely to satisfy the starter.
 
 ## Alerts and existing receivers
+
+Every deployed app gets five metric alerts with the module's default
+thresholds: restarts, HTTP 5xx, CPU, memory and latency (see the
+[alerts module](../delivery/infra/container-apps-alerts/README.md#what-is-included)).
+Who is notified, and how, is one choice per environment file
+(`infra/<stage>.bicepparam` or `infra/<stage>.tfvars`):
+
+| Choice | Use for | Bicep / Terraform settings |
+| --- | --- | --- |
+| Email list | Simple email-only notification; the stack creates the action group | `alertEmailReceivers` / `alert_email_receivers` = addresses; group ID empty; unmonitored false |
+| Existing action group | Teams, SMS, voice, ITSM, Logic Apps or a shared on-call group, configured by its owner | `alertActionGroupResourceId` / `alert_action_group_resource_id` = the group's ARM ID; receivers empty; unmonitored false |
+| Unmonitored | Dev/test only; rules exist but notify nobody (generated default there) | `alertsUnmonitored` / `alerts_unmonitored` = true; receivers and group ID empty |
+
+Generated staging/prod files contain `REPLACE_WITH_ACTION_GROUP_ARM_ID`, which
+environment validation rejects until replaced.
 
 Alert destinations are caller-owned environment **parameter-file configuration**,
 not Copier answers. Set `alertEmailReceivers` / `alert_email_receivers` to create
@@ -412,10 +579,10 @@ group as "external" without an approved state/ownership migration.
 
 ## Application settings and existing resources
 
-With cloud IaC, `data=postgresql` and `ai_service=text` now select both application
+With Azure IaC, `data=postgresql` and `ai_service=text` now select both application
 integrations and shared-module provisioning. `auth=entra-bearer` still requires a
 caller-owned app registration and trust settings. `cache=redis` is blocked for
-cloud IaC as described above. Local behavior is unchanged.
+Azure IaC as described above. Local behavior is unchanged.
 
 Use `environmentVariables` / `environment_variables` for additional nonsecret
 **string** settings, and `secretReferences` / `secret_references` for credentials
@@ -441,7 +608,7 @@ local Compose is not a staging/production deployment path.
 | --- | --- | --- |
 | Provisioned PostgreSQL | Generated `APP_POSTGRES_HOST`, `APP_POSTGRES_DATABASE`, `APP_POSTGRES_USER`, `APP_POSTGRES_ENTRA_AUTHENTICATION=true`, `APP_POSTGRES_MANAGED_IDENTITY_CLIENT_ID` | None; password authentication is disabled |
 | Azure Redis | Unsupported pending runtime lifecycle review | No key fallback |
-| Entra bearer | `APP_AUTH_TENANT_ID`, `APP_AUTH_CLIENT_ID`, `APP_AUTH_AUDIENCE`, `APP_AUTH_ORIGIN`; `APP_AUTH_SCOPES` / `APP_AUTH_ROLES` JSON arrays with at least one permission | None; do not substitute the runtime identity for the API's trust configuration |
+| Entra bearer | `APP_AUTH_TENANT_ID`, `APP_AUTH_CLIENT_ID`, `APP_AUTH_AUDIENCE`, `APP_AUTH_ORIGIN`; `APP_AUTH_SCOPES` / `APP_AUTH_ROLES` JSON arrays with at least one permission. The pre-build check rejects deployment until these are set | None; do not substitute the runtime identity for the API's trust configuration |
 | Provisioned text AI | Generated `APP_AI_API_BASE` (OpenAI v1 endpoint), `APP_AI_MODEL=openai/<deployment>`, `APP_AI_ENTRA_AUTHENTICATION=true`, `APP_AI_MANAGED_IDENTITY_CLIENT_ID` | None; API key/version inputs are rejected |
 
 Encode arrays/objects as strings, not nested IaC objects. Deploy once without
@@ -495,11 +662,12 @@ param environmentVariables = {
 param secretReferences = []
 ```
 
-Equivalent Terraform fields:
+Equivalent Terraform fields (`.tfvars` and the pre-build check accept literals only,
+not `jsonencode()`):
 
 ```hcl
 environment_variables = {
-  APP_AUTH_SCOPES = jsonencode(["read"])
+  APP_AUTH_SCOPES = "[\"read\"]"
 }
 secret_references = []
 ```

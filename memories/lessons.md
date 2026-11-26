@@ -1,5 +1,19 @@
 # Lessons
 
+## APM allowlists match identities, not pinned reference strings
+
+APM 0.35.0 removes the ref from its canonical dependency identity before matching
+policy. Adding `#v0.1.0` to an exact allow entry therefore rejects the intended
+dependency; keep pins in manifests/locks. Also, `profiles/*` cannot match nested
+`profiles/starters/backend` or `profiles/native/copilot`: `*` covers one segment.
+Evidence: the generated-consumer tests in
+[test_generation.py](../tests/integration/starter/test_generation.py) now execute
+the pinned policy checker, accept the selected closure and reject unselected
+packages and MCP servers. Rendering an apparently plausible allowlist was not
+enough. The manual-adoption policy also requires separate starter/native path
+patterns; its regression rejects an unrelated repository while accepting the
+supported profile families.
+
 ## Windows reserved-path checks interpret drive prefixes
 
 `ntpath.isreserved("a:metadata")` treats `a:` as a drive prefix rather than a
@@ -39,7 +53,9 @@ Evidence: the Sphinx reStructuredText Primer and the `kit-python-service` checke
 
 ## A local policy filename is not automatic enforcement
 
-APM 0.33.0 native policy discovery can depend on remote organization configuration.
+APM native policy discovery can depend on remote organization configuration
+(observed on 0.33.0; the pinned 0.35.0 still discovers org-level policy from
+the Git host).
 The supported workflow checks the local file explicitly; direct vendor invocation
 is not a mandatory-policy boundary.
 Evidence: [policy contract](../docs/policy.md) and its release-tag sources.
@@ -52,7 +68,8 @@ Evidence: [compatibility](../docs/compatibility.md) and composition tests.
 
 ## Native delivery hashes differ from raw source hashes
 
-APM 0.33.0 normalizes CRLF to LF for UTF-8, non-NUL per-file delivery hashes.
+APM 0.33.0 normalized CRLF to LF for UTF-8, non-NUL per-file delivery hashes
+(not re-observed separately on the pinned 0.35.0).
 Source provenance keeps authored bytes exact; native ledger verification uses
 the released normalization without removing lone carriage returns.
 Evidence: provenance tests and the real install/compile/frozen smoke gate.
@@ -66,7 +83,8 @@ unsupported platforms fail explicitly. Evidence: output race and containment tes
 ## A successful legacy pack can contain no first-party capabilities
 
 APM 0.33.0 `pack --format apm` returned zero for a root-only package but its ZIP
-contained only a lockfile. Distribution uses an inspected, licensed source ZIP;
+contained only a lockfile (not rechecked on the pinned 0.35.0). Distribution
+uses an inspected, licensed source ZIP;
 extract before installation. Evidence: source-archive tests and compatibility notes.
 
 ## uv writes an ignore marker beside distributions
@@ -125,13 +143,6 @@ key is still reported. Evidence: direct hook run and a non-`rev` probe.
 cannot find the file specified" because `cmd` parses `<`. Use `~=` for the CLI
 call, or edit `pyproject.toml` and run `uv lock`. Evidence: the pip-audit addition.
 
-## Hashed build constraints need a newer minimum uv
-
-Current uv documents `build-constraint-dependencies` entries as tables with
-`requirement` and `hashes`, but uv 0.10 rejects that form ("invalid type: map,
-expected a string"). Keep exact string pins until `required-version` is raised.
-Evidence: `uv lock` failed with the table form and passed with string pins.
-
 ## A pinned role model that the host lacks disables the role
 
 Copilot role files rendered with `model: ["GPT-5 mini", "Claude Haiku 4.5"]`
@@ -163,7 +174,8 @@ of the synced folder. Evidence: provenance took 5s directly and 56-77s through
 (APM 0.33.0) wrote skills to `~/.agents/skills` and `~/.claude/skills`,
 instructions to `~/.claude/rules` and `~/.copilot/instructions`, and prompts to
 `~/.claude/commands` and `~/.copilot/prompts`. Native agent roles were not
-delivered; Claude drops the `agent:` prompt field with a warning. Evidence: a
+delivered; Claude drops the `agent:` prompt field with a warning. Not rechecked
+on the pinned 0.35.0. Evidence: a
 throwaway `USERPROFILE` install.
 
 ## Reproduce the Ubuntu CI leg in a container before pushing
@@ -278,4 +290,59 @@ disappeared mid-task, and once a half-applied rename left tests importing a
 module that did not exist yet. Before a commit or a full `task verify`, check
 for a concurrent writer: `git status --porcelain` stable for several minutes and
 no newer file times. Give each parallel session its own `git worktree add`
-checkout and branch instead of sharing one tree.
+checkout and branch instead of sharing one tree. A smoke check that read the
+live checkout reported `git-guard.policy is missing or altered` after another
+session edited it mid-run; the hook check now compares delivered bytes with the
+composed copy APM installed, while script names still come from the checkout so
+a script dropped by composition is caught. Evidence:
+`test_hook_delivery_compares_the_composed_copy_not_the_live_checkout`.
+
+## Parallel test runs from several sessions saturate a 4-core host
+
+Agent sessions each started `task verify` (`--numprocesses=auto`, four workers
+plus subprocess coverage); a forgotten tree was still running after 85 minutes
+while the editor became unresponsive. `pytest.ini` caps xdist at two workers and
+`tests/conftest.py` queues pytest runs on a per-user lock. The cap alone made
+the full `task verify` test gate exceed its 75-minute session timeout
+(4644.98 s for 7,003 tests). The gate now uses at most two workers locally with
+a 150-minute session deadline, and every CPU with 75 minutes in CI. Gotchas: an
+unreferenced `FileLock(...).acquire()` is
+garbage-collected and released, so keep the lock in a variable; pytest-cov
+erases `.coverage.*` before conftest hooks run, so the lock cannot protect
+coverage data. Evidence: `tests/unit/repo_guards/test_pytest_run_lock.py` and a
+held-lock run that printed `Waiting up to 1800 s` and started no workers until
+the holder exited.
+
+## Suite time follows process launches, not test count
+
+Under real-time scanning and subprocess coverage, each Python, Terraform, Bicep,
+Copier or Bash launch on this host costs seconds (a bare interpreter start took
+1.3-1.7 s), so tests that launch once per case dominate the run. Batch cases into
+one launch, render each template variant once per session, and share read-only
+trees per module. `FastTierBudget` in `tests/conftest.py` fails a CI run with
+unmarked unit or property tests over 60 s and reports them locally. A
+`--session-timeout` stop prints failures and durations but no coverage report.
+Evidence: the container-apps tests dropped from 534 launches and 4826 s to 34
+launches and 264 s; the starter suite from 75 to 33 minutes.
+
+## A completion tool's summary is the whole visible answer
+
+VS Code Autopilot renders only the `task_complete` summary and collapses the
+turn's earlier text (microsoft/vscode#341413, microsoft/vscode#314661,
+microsoft/vscode#334073). A placeholder summary ("summary below") hid an entire
+report from the user. Put the full answer in the last message or summary;
+`scripts/answer_guard.py` now denies a `task_complete` call, or blocks a Claude
+Stop, whose text lacks the `tldr;` handoff or points to an answer "above" or
+"below". A marker-only check was not enough: the next summary, "The report above
+is the complete answer … tldr;", passed it and hid the report again.
+
+## APM replay drift can mean the canonical source changed
+
+After editing the canonical adoption guide, APM 0.35.0 reported both native
+copies as modified even though their bytes still matched the initial source,
+HEAD and index. They were ordinary distinct files, not links. Replay compared
+the new local source with the old projections; it did not prove someone edited
+the projections. Check the ledger, file hashes and authorized source delta
+before choosing a repair. Refresh through APM only after ruling out independent
+output edits; do not restore generated files by hand. Evidence: the
+[framework review](../docs/framework-modernization.md) source/projection audit.

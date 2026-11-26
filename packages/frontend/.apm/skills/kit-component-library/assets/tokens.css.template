@@ -1,34 +1,46 @@
 /* src/shared/ui/tokens.css
  * Design tokens as CSS custom properties. Components reference semantic tokens
  * (--color-action-bg), never raw palette values, so themes swap in one place.
+ * light-dark() follows color-scheme: the system preference by default, or the
+ * data-theme override from the theme toggle.
  * Contrast targets: text 4.5:1, large text and UI boundaries 3:1 (WCAG 2.2 AA).
  */
 
 :root {
+  color-scheme: light dark;
+
   /* Palette: raw values, used only by the semantic layer below. */
+  --palette-blue-200: #bfdbfe;
+  --palette-blue-300: #93c5fd;
   --palette-blue-600: #1d4ed8;
   --palette-blue-700: #1e40af;
+  --palette-red-300: #fca5a5;
   --palette-red-600: #b91c1c;
   --palette-gray-50: #f9fafb;
+  --palette-gray-100: #f3f4f6;
   --palette-gray-200: #e5e7eb;
+  --palette-gray-300: #d1d5db;
+  --palette-gray-400: #9ca3af;
   --palette-gray-600: #4b5563;
+  --palette-gray-700: #374151;
+  --palette-gray-800: #1f2937;
   --palette-gray-900: #111827;
   --palette-white: #ffffff;
 
-  /* Semantic colors. */
-  --color-text: var(--palette-gray-900);
-  --color-text-muted: var(--palette-gray-600);
-  --color-surface: var(--palette-white);
-  --color-surface-subtle: var(--palette-gray-50);
-  --color-border: var(--palette-gray-600);
-  --color-border-subtle: var(--palette-gray-200);
-  --color-action-bg: var(--palette-blue-600);
-  --color-action-bg-hover: var(--palette-blue-700);
-  --color-action-text: var(--palette-white);
+  /* Semantic colors: light value first, dark value second. */
+  --color-text: light-dark(var(--palette-gray-900), var(--palette-gray-100));
+  --color-text-muted: light-dark(var(--palette-gray-600), var(--palette-gray-300));
+  --color-surface: light-dark(var(--palette-white), var(--palette-gray-900));
+  --color-surface-subtle: light-dark(var(--palette-gray-50), var(--palette-gray-800));
+  --color-border: light-dark(var(--palette-gray-600), var(--palette-gray-400));
+  --color-border-subtle: light-dark(var(--palette-gray-200), var(--palette-gray-700));
+  --color-action-bg: light-dark(var(--palette-blue-600), var(--palette-blue-300));
+  --color-action-bg-hover: light-dark(var(--palette-blue-700), var(--palette-blue-200));
+  --color-action-text: light-dark(var(--palette-white), var(--palette-gray-900));
   --color-danger-bg: var(--palette-red-600);
   --color-danger-text: var(--palette-white);
-  --color-error-text: var(--palette-red-600);
-  --color-focus-ring: var(--palette-blue-600);
+  --color-error-text: light-dark(var(--palette-red-600), var(--palette-red-300));
+  --color-focus-ring: light-dark(var(--palette-blue-600), var(--palette-blue-300));
 
   /* Spacing scale (4px base) and sizing. */
   --space-1: 0.25rem;
@@ -56,24 +68,15 @@
   --duration-fast: 120ms;
   --duration-base: 200ms;
   --easing-standard: cubic-bezier(0.2, 0, 0, 1);
-
-  color-scheme: light dark;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --color-text: #f3f4f6;
-    --color-text-muted: #d1d5db;
-    --color-surface: #111827;
-    --color-surface-subtle: #1f2937;
-    --color-border: #9ca3af;
-    --color-border-subtle: #374151;
-    --color-action-bg: #93c5fd;
-    --color-action-bg-hover: #bfdbfe;
-    --color-action-text: #111827;
-    --color-error-text: #fca5a5;
-    --color-focus-ring: #93c5fd;
-  }
+/* The theme toggle's explicit choice overrides the system preference. */
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
 }
 
 @media (prefers-reduced-motion: reduce) {

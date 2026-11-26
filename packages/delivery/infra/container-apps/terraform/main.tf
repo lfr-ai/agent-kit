@@ -15,16 +15,20 @@ locals {
     liveness  = { initialDelaySeconds = 10, periodSeconds = 10, timeoutSeconds = 2, failureThreshold = 3 }
     readiness = { initialDelaySeconds = 5, periodSeconds = 5, timeoutSeconds = 2, failureThreshold = 3 }
   }
+  # Concurrent HTTP requests per replica before the scaler adds another replica.
+  http_scale_concurrent_requests = "100"
   # Plain values only: the connection string is an identifier, not a credential.
   # OTLP headers are credentials and arrive through secret_references instead.
-  telemetry_variables = concat(
+  platform_variables = concat(
     var.application_insights_connection_string == null && var.otlp_endpoint == null ? [] : [
       { name = "OTEL_SERVICE_NAME", value = var.app_name },
       { name = "OTEL_RESOURCE_ATTRIBUTES", value = "deployment.environment.name=${var.stage}" },
     ],
     var.application_insights_connection_string == null ? [] : [
       { name = "APPLICATIONINSIGHTS_CONNECTION_STRING", value = var.application_insights_connection_string },
-      # Selects the user-assigned identity for Entra ID authenticated ingestion.
+    ],
+    var.existing_identity_resource_id == null ? [] : [
+      # Select the runtime identity even when telemetry is disabled.
       { name = "AZURE_CLIENT_ID", value = data.azapi_resource.identity[0].output.properties.clientId },
     ],
     var.otlp_endpoint == null ? [] : [
@@ -287,7 +291,7 @@ resource "azapi_resource" "app" {
             }], [for name, value in var.environment_variables : {
             name  = name
             value = value
-          }], local.telemetry_variables)
+          }], local.platform_variables)
           probes = [
             {
               type             = "Startup"
@@ -317,7 +321,7 @@ resource "azapi_resource" "app" {
         scale = {
           minReplicas = var.availability.min_replicas
           maxReplicas = var.availability.max_replicas
-          rules       = [{ name = "http", http = { metadata = { concurrentRequests = "100" } } }]
+          rules       = [{ name = "http", http = { metadata = { concurrentRequests = local.http_scale_concurrent_requests } } }]
         }
       }
     }

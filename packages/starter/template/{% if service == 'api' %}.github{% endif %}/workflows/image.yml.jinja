@@ -1,8 +1,8 @@
 {% if registry == 'acr' %}{% raw %}name: Image
 
-# Builds once per deployment into the selected environment's private registry. The
+# Builds once per deployment into the selected environment's ACR. The
 # job runs in that GitHub environment so its OIDC subject matches the federated
-# credential of the identity that the stack grants AcrPush.
+# credential of the environment's registry-publishing identity.
 on:
   workflow_call:
     inputs:
@@ -13,7 +13,8 @@ on:
       registry:
         description: Login server of the environment's Azure Container Registry.
         type: string
-        required: true
+        required: false
+        default: ""
       runs-on:
         description: Linux runner with Docker and network access to the registry (private in staging and prod).
         type: string
@@ -22,6 +23,27 @@ on:
       image:
         description: Pushed image reference pinned by digest.
         value: ${{ jobs.image.outputs.image }}
+{% endraw %}
+{% if deployment_target == 'existing-container-app' %}
+{% raw %}
+      registry:
+        description: Validated existing Azure Container Registry login server.
+        value: ${{ jobs.image.outputs.registry }}
+      resource-group:
+        description: Existing platform-owned resource group.
+        value: ${{ jobs.image.outputs.resource-group }}
+      container-app:
+        description: Existing platform-owned Container App.
+        value: ${{ jobs.image.outputs.container-app }}
+      health-url:
+        description: Optional HTTPS readiness URL.
+        value: ${{ jobs.image.outputs.health-url }}
+      deployment-client-id:
+        description: Federated identity used only to update the existing app.
+        value: ${{ jobs.image.outputs.deployment-client-id }}
+{% endraw %}
+{% endif %}
+{% raw %}
 
 permissions: {}
 
@@ -37,6 +59,17 @@ jobs:
       attestations: write
     outputs:
       image: ${{ steps.reference.outputs.image }}
+{% endraw %}
+{% if deployment_target == 'existing-container-app' %}
+{% raw %}
+      registry: ${{ steps.name.outputs.registry }}
+      resource-group: ${{ steps.name.outputs.resource-group }}
+      container-app: ${{ steps.name.outputs.container-app }}
+      health-url: ${{ steps.name.outputs.health-url }}
+      deployment-client-id: ${{ steps.name.outputs.deployment-client-id }}
+{% endraw %}
+{% endif %}
+{% raw %}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -44,26 +77,101 @@ jobs:
       - name: Check registry and isolate credentials
         id: name
         env:
-          REGISTRY: ${{ inputs.registry }}
+          REGISTRY: ${{ inputs.registry || vars.AZURE_ACR_LOGIN_SERVER }}
+{% endraw %}
+{% if deployment_target == 'existing-container-app' %}
+{% raw %}
+          REF: ${{ github.ref }}
+          RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+          CONTAINER_APP: ${{ vars.AZURE_CONTAINER_APP }}
+          HEALTH_URL: ${{ vars.AZURE_HEALTH_URL }}
+          IMAGE_CLIENT_ID: ${{ vars.AZURE_IMAGE_CLIENT_ID }}
+          DEPLOY_CLIENT_ID: ${{ vars.AZURE_DEPLOY_CLIENT_ID }}
+          TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+{% endraw %}
+{% endif %}
+{% raw %}
         run: |
           set -euo pipefail
-          [[ "$REGISTRY" =~ ^[a-z0-9]{5,50}\.azurecr\.io$ ]] || {
+{% endraw %}
+{% if deployment_target == 'existing-container-app' %}
+{% raw %}
+          [[ "$REF" == refs/heads/main ]] || {
+            echo "::error::Existing Container App deployment is limited to reviewed main"
+            exit 1
+          }
+          for name in RESOURCE_GROUP CONTAINER_APP IMAGE_CLIENT_ID DEPLOY_CLIENT_ID TENANT_ID SUBSCRIPTION_ID; do
+            [[ -n "${!name}" ]] || {
+              echo "::error::Set the protected environment variable AZURE_${name}"
+              exit 1
+            }
+          done
+          [[ "$CONTAINER_APP" =~ ^[a-z0-9][a-z0-9-]{0,30}[a-z0-9]$ ]] || {
+            echo "::error::AZURE_CONTAINER_APP must be a 2-32 character lowercase Container App name"
+            exit 1
+          }
+          for id in "$IMAGE_CLIENT_ID" "$DEPLOY_CLIENT_ID" "$TENANT_ID" "$SUBSCRIPTION_ID"; do
+            [[ "$id" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]] || {
+              echo "::error::Azure client, tenant and subscription IDs must be GUIDs"
+              exit 1
+            }
+          done
+          if [[ -n "$HEALTH_URL" && ! "$HEALTH_URL" =~ ^https://[^[:space:]]+$ ]]; then
+            echo "::error::AZURE_HEALTH_URL must be an HTTPS URL or unset"
+            exit 1
+          fi
+{% endraw %}
+{% endif %}
+{% raw %}
+          # Azure Container Registry name length limits.
+          readonly name_min=5 name_max=50
+          login_server="^[a-z0-9]{${name_min},${name_max}}\.azurecr\.io$"
+          [[ "$REGISTRY" =~ $login_server ]] || {
             echo "::error::registry must be an Azure Container Registry login server"
             exit 1
           }
           # Job-scoped Azure CLI and Docker credentials: nothing persists on self-hosted runners.
           echo "AZURE_CONFIG_DIR=${RUNNER_TEMP}/azure-cli" >> "$GITHUB_ENV"
           echo "DOCKER_CONFIG=${RUNNER_TEMP}/docker" >> "$GITHUB_ENV"
+{% endraw %}
+{% if deployment_target == 'existing-container-app' %}
+{% raw %}
+          echo "registry=${REGISTRY}" >> "$GITHUB_OUTPUT"
+          echo "resource-group=${RESOURCE_GROUP}" >> "$GITHUB_OUTPUT"
+          echo "container-app=${CONTAINER_APP}" >> "$GITHUB_OUTPUT"
+          echo "health-url=${HEALTH_URL}" >> "$GITHUB_OUTPUT"
+          echo "deployment-client-id=${DEPLOY_CLIENT_ID}" >> "$GITHUB_OUTPUT"
+{% endraw %}
+{% endif %}
+{% raw %}
           echo "name=${REGISTRY}/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
       - name: Azure login
         uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          client-id: ${{ vars.AZURE_IMAGE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+{% endraw %}
+{% if deployment_target == 'existing-container-app' %}
+{% raw %}
+      - name: Verify the existing app uses single-revision mode
+        env:
+          RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+          CONTAINER_APP: ${{ vars.AZURE_CONTAINER_APP }}
+        run: |
+          set -euo pipefail
+          mode="$(az containerapp show --name "$CONTAINER_APP" --resource-group "$RESOURCE_GROUP" --query properties.configuration.activeRevisionsMode --output tsv)"
+          [[ "$mode" == Single ]] || {
+            echo "::error::The platform-owned Container App must use single-revision mode"
+            exit 1
+          }
+{% endraw %}
+{% endif %}
+{% raw %}
       - name: Registry login
         env:
-          REGISTRY: ${{ inputs.registry }}
+          REGISTRY: ${{ inputs.registry || vars.AZURE_ACR_LOGIN_SERVER }}
         run: az acr login --name "${REGISTRY%%.*}"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build and push
@@ -87,14 +195,23 @@ jobs:
         env:
           NAME: ${{ steps.name.outputs.name }}
           DIGEST: ${{ steps.build.outputs.digest }}
-        run: echo "image=${NAME}@${DIGEST}" >> "$GITHUB_OUTPUT"
+        run: |
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || {
+            echo "::error::Build did not return a valid image digest"
+            exit 1
+          }
+          echo "image=${NAME}@${DIGEST}" >> "$GITHUB_OUTPUT"
       - name: Remove registry and Azure credentials
         if: always()
         env:
-          REGISTRY: ${{ inputs.registry }}
+          REGISTRY: ${{ inputs.registry || vars.AZURE_ACR_LOGIN_SERVER }}
         run: |
+          set -euo pipefail
           docker logout "$REGISTRY" || true
-          rm -rf "${AZURE_CONFIG_DIR:?}" "${DOCKER_CONFIG:?}"
+          rm -rf -- \
+            "${AZURE_CONFIG_DIR:-${RUNNER_TEMP}/azure-cli}" \
+            "${DOCKER_CONFIG:-${RUNNER_TEMP}/docker}"
 {% endraw %}{% else %}{% raw %}name: Image
 
 on:

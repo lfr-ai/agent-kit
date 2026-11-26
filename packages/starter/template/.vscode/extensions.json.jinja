@@ -1,13 +1,21 @@
 {
   "recommendations": [
+{%- if web == 'react' %}
+    "biomejs.biome",
+{%- endif %}
     "davidanson.vscode-markdownlint",
     "editorconfig.editorconfig",
 {%- if service == 'api' %}
     "charliermarsh.ruff",
+{%- endif %}
+{%- if (service == 'api' or web == 'react') and ci == 'github' %}
     "github.vscode-github-actions",
 {%- endif %}
 {%- if iac == 'terraform' %}
     "hashicorp.terraform",
+{%- endif %}
+{%- if service == 'api' and ci == 'azure-devops' %}
+    "ms-azure-devops.azure-pipelines",
 {%- endif %}
 {%- if iac == 'bicep' %}
     "ms-azuretools.vscode-bicep",
@@ -16,14 +24,12 @@
     "ms-azuretools.vscode-containers",
     "ms-python.debugpy",
     "ms-python.python",
-{%- endif %}
-{%- if kind in ['frontend', 'fullstack'] %}
-    "ms-playwright.playwright",
+    "ms-python.vscode-python-envs",
 {%- endif %}
     "redhat.vscode-yaml",
     "tamasfe.even-better-toml",
     "task.vscode-task"
-{%- if kind in ['frontend', 'fullstack'] %},
+{%- if web == 'react' %},
     "vitest.explorer"
 {%- endif %}
   ],

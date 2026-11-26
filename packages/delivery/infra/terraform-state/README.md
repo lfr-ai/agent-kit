@@ -134,7 +134,7 @@ uv run --locked pytest tests\integration\delivery\infra\test_terraform_state.py 
 ```
 
 The tests use the repository's installed pinned Bicep/Terraform toolchain and the
-**Azure/azapi 2.13.0** pin. Full Terraform validation reuses the
+**Azure/azapi 2.13.0** baseline. Full Terraform validation reuses the
 `CONTAINER_APPS_AZAPI_MIRROR` provider mirror. Missing tools or providers are
 skips, not live validation.
 

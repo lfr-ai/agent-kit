@@ -18,11 +18,19 @@ export type FormFieldProps = Readonly<{
   children: (control: FieldControlProps) => ReactElement;
 }>;
 
-export function FormField({ label, hint, error, required = false, children }: FormFieldProps): ReactElement {
+export function FormField({
+  label,
+  hint,
+  error,
+  required = false,
+  children,
+}: FormFieldProps): ReactElement {
   const id = useId();
   const hintId = `${id}-hint`;
   const errorId = `${id}-error`;
-  const describedBy = [hint ? hintId : null, error ? errorId : null].filter(Boolean).join(" ");
+  const describedBy = [hint ? hintId : null, error ? errorId : null]
+    .filter(Boolean)
+    .join(" ");
 
   return (
     <div className="form-field" data-invalid={error ? "" : undefined}>

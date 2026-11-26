@@ -3,13 +3,15 @@
 import asyncio
 from dataclasses import replace
 import json
+import secrets
 from typing import Final
 
 import pytest
 
-from platform_kit_runtime.application.identity import IdentityService
+from platform_kit_runtime.application.identity import _SECRET_BYTES, IdentityService
 from platform_kit_runtime.core.identity.data import decode_session, encode_session
 from platform_kit_runtime.core.identity.models import (
+    OPAQUE_PATTERN,
     REFRESH_MARGIN_SECONDS,
     AuthenticationRequiredError,
     IdentityConfig,
@@ -212,6 +214,32 @@ def test_logout_during_refresh_cannot_revive_session() -> None:
     asyncio.run(verify())
 
 
+def test_concurrent_refresh_losers_use_the_winning_tokens() -> None:
+    async def verify() -> None:
+        store, provider = MemoryStore(), Provider()
+        identity = service(store=store, provider=provider, graph=Graph())
+        provider.tokens = replace(provider.tokens, expires_at=0)
+        login = await identity.login(return_to="/")
+        result = await identity.callback(
+            binding=login.binding, state="valid-state", code="valid-code", previous=None
+        )
+        requests = [
+            asyncio.create_task(identity.session(session_id=result.session_id))
+            for _ in range(3)
+        ]
+        await provider.refresh_started.wait()
+        await asyncio.sleep(0)
+        provider.refresh_finish.set()
+        sessions = await asyncio.gather(*requests)
+
+        assert store.updates == len(requests)
+        stored = decode_session(next(iter(store.values.values())))
+        assert all(item == stored for item in sessions)
+        assert stored.tokens.expires_at == 4_000_000_000
+
+    asyncio.run(verify())
+
+
 def test_clock_bounds_refresh_margin_and_absolute_expiry() -> None:
     async def verify() -> None:
         now = [1_000_000.0]
@@ -298,6 +326,11 @@ def test_unparsable_returns_fail_closed_before_url_parsing(path: str) -> None:
 @pytest.mark.parametrize("path", ["/a:b", "/[", "/next?to=//[x"])
 def test_relative_returns_with_url_delimiters_are_unchanged(path: str) -> None:
     assert safe_return_path(path) == path
+
+
+def test_opaque_pattern_matches_generated_secret_length() -> None:
+    assert OPAQUE_PATTERN.fullmatch(secrets.token_urlsafe(_SECRET_BYTES))
+    assert OPAQUE_PATTERN.fullmatch(secrets.token_urlsafe(_SECRET_BYTES + 1)) is None
 
 
 def test_permissions_are_all_required_and_explicit() -> None:

@@ -22,7 +22,7 @@ extends:
 {%- if iac == 'bicep' %}
   template: packages/delivery/azure-devops/extends/bicep-check.yml@delivery
   parameters:
-    bicepVersion: "0.48.1"
+    bicepVersion: "0.49.2"
     path: infra
     extraSteps:
       - bash: python3 scripts/vendor_bicep.py --check

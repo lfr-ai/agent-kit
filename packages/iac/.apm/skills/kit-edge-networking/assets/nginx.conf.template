@@ -67,23 +67,23 @@ http {
         # least_conn suits mixed request durations. With many nginx replicas
         # prefer "random two least_conn" (power of two choices).
         least_conn;
-        # Passive health: max_fails failures within fail_timeout take a server
-        # out for fail_timeout; ignored when the group has a single server.
+        # Passive health: 3 failures (default 1) within fail_timeout (default
+        # 10s) take a server out for fail_timeout; ignored when the group has a
+        # single server.
         # Open-source nginx has no active checks or slow_start; let the
         # platform remove unready instances through readiness.
-        server ${UPSTREAM_ADDR} max_fails=3 fail_timeout=10s;
-        server ${UPSTREAM_ADDR_2} max_fails=3 fail_timeout=10s;
+        server ${UPSTREAM_ADDR} max_fails=3;
+        server ${UPSTREAM_ADDR_2} max_fails=3;
         # Reuse upstream connections (implicit default only from nginx 1.29.7).
         # Keep keepalive_timeout below the application server's keep-alive
         # timeout (uvicorn defaults to 5s), or raise both together.
         keepalive 32;
-        keepalive_requests 1000;
         keepalive_timeout 4s;
     }
 
-    ssl_protocols TLSv1.2 TLSv1.3;
+    # ssl_protocols (TLSv1.2 TLSv1.3) and ssl_prefer_server_ciphers (off) keep
+    # their defaults, which match the Mozilla intermediate profile.
     ssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;
-    ssl_prefer_server_ciphers off;
     # X25519MLKEM768 needs OpenSSL 3.5 or newer; remove it on older builds.
     ssl_ecdh_curve X25519MLKEM768:X25519:prime256v1:secp384r1;
     ssl_session_timeout 1d;
@@ -145,6 +145,8 @@ http {
 
         # Shared proxy headers. A location that sets any proxy_set_header
         # replaces this whole list, so repeat every line there.
+        # HTTP/1.1 is needed for upstream keepalive; it is only the default from
+        # nginx 1.29.7, and this template supports 1.25.1.
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
@@ -155,10 +157,10 @@ http {
         proxy_connect_timeout 5s;
         proxy_send_timeout 30s;
         proxy_read_timeout 30s;
-        # Try another server only after connection errors or timeouts; nginx
-        # does not pass non-idempotent requests (POST, PATCH, LOCK) to another
-        # server once they were sent.
-        proxy_next_upstream error timeout;
+        # proxy_next_upstream keeps its default (error timeout): another server
+        # is tried only after connection errors or timeouts, and nginx does not
+        # pass non-idempotent requests (POST, PATCH, LOCK) to another server once
+        # they were sent.
         proxy_next_upstream_tries 2;
         proxy_next_upstream_timeout 10s;
 
@@ -166,7 +168,7 @@ http {
 
         # Load balancer probe: forwards to application readiness so a draining
         # or unready instance leaves rotation.
-        location = /readyz {
+        location = /health/ready {
             access_log off;
             proxy_pass http://app;
         }
@@ -184,7 +186,6 @@ http {
             proxy_cache edge_cache;
             proxy_cache_key $scheme$host$request_uri;
             proxy_cache_lock on;
-            proxy_cache_lock_timeout 5s;
             proxy_cache_use_stale error timeout updating http_500 http_502 http_503 http_504;
             proxy_cache_background_update on;
             proxy_cache_revalidate on;
@@ -210,8 +211,8 @@ http {
             # edge:stream (server-sent events: deliver each event immediately)
             proxy_pass http://app;
             proxy_buffering off;
-            proxy_cache off;
-            gzip off;
+            # gzip and proxy_cache are off by default; if a later change turns
+            # either on at the http or server level, turn it off here.
             proxy_read_timeout 1h;
         }
     }

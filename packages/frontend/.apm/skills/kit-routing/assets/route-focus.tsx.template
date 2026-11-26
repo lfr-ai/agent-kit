@@ -1,38 +1,36 @@
 // src/app/route-focus.tsx
-// After client-side navigation, set the document title from the deepest route
-// handle and move focus to the page heading so assistive technology users hear
-// where they are. Search-param changes (filters) do not move focus.
+// After client-side navigation, set the document title from the deepest route's
+// staticData.title and move focus to the page heading so assistive technology
+// users hear where they are. Search-param changes (filters) do not move focus.
+import { useMatches, useRouterState } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
-import { useLocation, useMatches } from "react-router";
-
-type TitledHandle = Readonly<{ title: string }>;
-
-function hasTitle(handle: unknown): handle is TitledHandle {
-  return (
-    typeof handle === "object" &&
-    handle !== null &&
-    "title" in handle &&
-    typeof handle.title === "string"
-  );
-}
 
 export function RouteFocus({ appName }: Readonly<{ appName: string }>): null {
-  const { pathname } = useLocation();
-  const matches = useMatches();
-  const isFirstRender = useRef(true);
-  const title = matches
-    .map((match) => match.handle)
-    .filter(hasTitle)
-    .at(-1)?.title;
+  // The resolved location changes only after the new page has loaded, so the
+  // heading queried below belongs to the destination, not the previous page.
+  const pathname = useRouterState({
+    select: (state) => state.resolvedLocation?.pathname,
+  });
+  const title = useMatches({
+    select: (matches) =>
+      matches
+        .map((match) => match.staticData.title)
+        .findLast((value) => value !== undefined),
+  });
+  const previousPathname = useRef(pathname);
 
   useEffect(() => {
     document.title = title ? `${title} | ${appName}` : appName;
   }, [title, appName]);
 
   useEffect(() => {
-    if (isFirstRender.current) {
+    if (pathname === undefined || previousPathname.current === pathname) {
+      return;
+    }
+    const isFirstLoad = previousPathname.current === undefined;
+    previousPathname.current = pathname;
+    if (isFirstLoad) {
       // Initial load: the browser already starts at the top of the document.
-      isFirstRender.current = false;
       return;
     }
     const heading = document.querySelector<HTMLElement>("main h1");

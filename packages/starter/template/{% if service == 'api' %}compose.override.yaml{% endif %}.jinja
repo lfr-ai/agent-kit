@@ -1,0 +1,36 @@
+# Local development layer. `docker compose up` merges this file over compose.yaml
+# automatically; passing -f skips it, so `-f compose.yaml` stays free of host
+# ports and the .env file. Every port is loopback only and follows a .env knob.
+services:
+  app:
+    env_file:
+      - path: .env
+        required: false
+    ports:
+      # LOCAL_APP_PORT in .env moves the host port if 8080 is taken.
+      - "127.0.0.1:${LOCAL_APP_PORT:-8080}:8080"
+    develop:
+      # `docker compose up --build --watch` rebuilds on these image inputs. The
+      # image holds a non-editable install on a read-only filesystem, so neither
+      # a source bind mount nor a `sync` action would take effect.
+      watch:
+        - action: rebuild
+          path: src
+        - action: rebuild
+          path: pyproject.toml
+        - action: rebuild
+          path: uv.lock
+{%- if cache == 'redis' %}
+
+  redis:
+    ports:
+      # LOCAL_REDIS_PORT in .env moves the host port if 6379 is taken.
+      - "127.0.0.1:${LOCAL_REDIS_PORT:-6379}:6379"
+{%- endif %}
+{%- if data == 'postgresql' %}
+
+  postgres:
+    ports:
+      # The host port follows APP_POSTGRES_PORT so it can avoid a native server.
+      - "127.0.0.1:${APP_POSTGRES_PORT:-5432}:5432"
+{%- endif %}

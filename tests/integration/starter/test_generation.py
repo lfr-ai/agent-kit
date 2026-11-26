@@ -7,25 +7,14 @@ import tomllib
 
 from apm_cli.policy.parser import load_policy
 from apm_cli.policy.policy_checks import run_policy_checks
-from copier import run_copy
 import pytest
+from tests.integration.starter.rendering import Renders
 import yaml
 
 from agent_kit.infrastructure.apm import APM_VERSION
 
 _ROOT = Path(__file__).resolve().parents[3]
 _TASK_TIMEOUT_SECONDS = 180
-
-
-@pytest.fixture(scope="module")
-def template_source(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """Copy only generator sources, without Git or repository-local state."""
-    source = tmp_path_factory.mktemp("starter-source")
-    shutil.copyfile(_ROOT / "copier.yml", source / "copier.yml")
-    shutil.copytree(
-        _ROOT / "packages/starter/template", source / "packages/starter/template"
-    )
-    return source
 
 
 @pytest.mark.parametrize(
@@ -44,34 +33,49 @@ def template_source(tmp_path_factory: pytest.TempPathFactory) -> Path:
     ],
 )
 def test_starter_declares_one_profile_without_copying_capabilities(
-    template_source: Path,
-    tmp_path: Path,
+    renders: Renders,
     kind: str,
     ai: bool,
     identity: bool,
     iac: str,
     profile: str,
 ) -> None:
-    destination = tmp_path / "consumer"
-    run_copy(
-        str(template_source),
-        destination,
-        data={
+    destination = renders.shared(
+        {
             "project_name": "example-app",
             "kind": kind,
             "ai": ai,
             "identity": identity,
             "iac": iac,
             "agent_provider": ["copilot", "claude"],
-        },
-        defaults=True,
-        quiet=True,
+        }
     )
     manifest = yaml.safe_load((destination / "apm.yml").read_text(encoding="utf-8"))
     assert manifest["license"] == "LicenseRef-Proprietary"
     assert manifest["dependencies"]["apm"] == [
         f"lfr-ai/agent-kit/profiles/starters/{profile.removeprefix('starter-')}#v0.1.0"
     ]
+    selected = manifest["dependencies"]["apm"][0].partition("#")[0]
+    profile_path = selected.removeprefix("lfr-ai/agent-kit/")
+    profile_manifest = yaml.safe_load(
+        (_ROOT / profile_path / "apm.yml").read_text(encoding="utf-8")
+    )
+    expected_dependencies = {
+        selected,
+        *(
+            dependency.partition("#")[0]
+            if isinstance(dependency, str)
+            else f"lfr-ai/agent-kit/{dependency['path']}"
+            for dependency in profile_manifest["dependencies"]["apm"]
+        ),
+    }
+    policy = yaml.safe_load(
+        (destination / "apm-policy.yml").read_text(encoding="utf-8")
+    )
+    assert set(policy["dependencies"]["allow"]) == expected_dependencies
+    assert set(policy["mcp"]["allow"]) == {
+        server["name"] for server in profile_manifest["dependencies"]["mcp"]
+    }
     assert manifest["targets"] == ["copilot", "claude"]
     assert not (destination / "apm.lock.yaml").exists()
     assert not (destination / ".apm").exists()
@@ -96,20 +100,59 @@ def test_starter_declares_one_profile_without_copying_capabilities(
 
 
 @pytest.mark.parametrize(
+    ("dependency_type", "dependency", "check_name"),
+    [
+        (
+            "apm",
+            "lfr-ai/agent-kit/packages/terraform#v0.1.0",
+            "dependency-allowlist",
+        ),
+        (
+            "mcp",
+            {
+                "name": "azure",
+                "registry": False,
+                "transport": "http",
+                "url": "https://example.invalid/mcp",
+            },
+            "mcp-allowlist",
+        ),
+    ],
+)
+def test_starter_policy_rejects_unselected_dependency_and_server(
+    renders: Renders,
+    tmp_path: Path,
+    dependency_type: str,
+    dependency: str | dict[str, object],
+    check_name: str,
+) -> None:
+    destination = renders.copy({}, tmp_path / "consumer")
+    policy, warnings = load_policy(destination / "apm-policy.yml")
+    assert not warnings
+    baseline = run_policy_checks(destination, policy, fail_fast=False)
+    assert all(check.passed for check in baseline.checks), [
+        (check.name, check.message, check.details)
+        for check in baseline.checks
+        if not check.passed
+    ]
+    manifest_path = destination / "apm.yml"
+    manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+    manifest["dependencies"][dependency_type].append(dependency)
+    manifest_path.write_text(yaml.safe_dump(manifest), encoding="utf-8")
+
+    result = run_policy_checks(destination, policy, fail_fast=False)
+
+    checks = {check.name: check.passed for check in result.checks}
+    assert not checks[check_name]
+
+
+@pytest.mark.parametrize(
     "project_name",
     ["../escape", "a;echo", "a b", "CON", "com2", "lpt9", "app\n", "a" * 65, ""],
 )
-def test_starter_rejects_unsafe_names(
-    template_source: Path, tmp_path: Path, project_name: str
-) -> None:
+def test_starter_rejects_unsafe_names(renders: Renders, project_name: str) -> None:
     with pytest.raises(ValueError, match="Use a lowercase hyphenated project name"):
-        run_copy(
-            str(template_source),
-            tmp_path / "rejected",
-            data={"project_name": project_name},
-            defaults=True,
-            quiet=True,
-        )
+        renders.shared({"project_name": project_name})
 
 
 @pytest.mark.parametrize(
@@ -130,33 +173,17 @@ def test_starter_rejects_unsafe_names(
     ],
 )
 def test_starter_rejects_unsupported_combinations(
-    template_source: Path,
-    tmp_path: Path,
+    renders: Renders,
     data: dict[str, object],
     message: str,
 ) -> None:
     with pytest.raises(ValueError, match=message):
-        run_copy(
-            str(template_source),
-            tmp_path / "rejected",
-            data=data,
-            defaults=True,
-            quiet=True,
-        )
+        renders.shared(data)
 
 
 @pytest.mark.parametrize("target", ["copilot", "claude"])
-def test_starter_preserves_one_selected_target(
-    template_source: Path, tmp_path: Path, target: str
-) -> None:
-    destination = tmp_path / target
-    run_copy(
-        str(template_source),
-        destination,
-        data={"agent_provider": [target]},
-        defaults=True,
-        quiet=True,
-    )
+def test_starter_preserves_one_selected_target(renders: Renders, target: str) -> None:
+    destination = renders.shared({"agent_provider": [target]})
     manifest = yaml.safe_load((destination / "apm.yml").read_text(encoding="utf-8"))
     assert manifest["targets"] == [target]
     taskfile = yaml.safe_load(
@@ -172,6 +199,24 @@ def test_starter_preserves_one_selected_target(
         assert compile_commands == [
             f"uv run --locked --no-sync apm compile --target {target}"
         ]
+
+
+def test_starter_policy_preserves_shared_security_controls(renders: Renders) -> None:
+    policy = yaml.safe_load(
+        (renders.shared({}) / "apm-policy.yml").read_text(encoding="utf-8")
+    )
+    consumer = yaml.safe_load(
+        (_ROOT / ".apm/skills/kit-apm-adopt/assets/apm-policy.yml.template").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert policy.keys() == consumer.keys()
+    for section in ("enforcement", "fetch_failure", "security", "manifest"):
+        assert policy[section] == consumer[section]
+    assert policy["mcp"].keys() == consumer["mcp"].keys()
+    for key in policy["mcp"].keys() - {"allow"}:
+        assert policy["mcp"][key] == consumer["mcp"][key]
+    assert set(policy["mcp"]["allow"]) <= set(consumer["mcp"]["allow"])
 
 
 def test_starter_has_no_generation_scripts() -> None:
@@ -193,9 +238,20 @@ def test_starter_has_no_generation_scripts() -> None:
     ],
 )
 def test_consumer_policy_requires_explicit_consent_not_local_source(
-    tmp_path: Path, includes: object, explicit: bool, relative: str
+    renders: Renders,
+    tmp_path: Path,
+    includes: object,
+    explicit: bool,
+    relative: str,
 ) -> None:
-    policy, warnings = load_policy(_ROOT / relative)
+    policy_path = (
+        renders.shared({}) / "apm-policy.yml"
+        if relative.endswith(".jinja")
+        else _ROOT / relative
+    )
+    policy_text = policy_path.read_text(encoding="utf-8")
+    assert "trust_transitive" not in yaml.safe_load(policy_text)["mcp"]
+    policy, warnings = load_policy(policy_path)
     assert not warnings
     manifest: dict[str, object] = {
         "name": "consumer",
@@ -214,14 +270,46 @@ def test_consumer_policy_requires_explicit_consent_not_local_source(
     assert result.passed is explicit
 
 
+@pytest.mark.parametrize(
+    ("dependency", "allowed"),
+    [
+        ("lfr-ai/agent-kit/profiles/backend#v0.1.0", True),
+        ("lfr-ai/agent-kit/profiles/starters/backend#v0.1.0", True),
+        ("lfr-ai/agent-kit/profiles/native/copilot#v0.1.0", True),
+        ("lfr-ai/agent-kit/profiles/native/claude#v0.1.0", True),
+        ("unreviewed/example/profiles/backend#v0.1.0", False),
+    ],
+)
+def test_manual_policy_recognizes_supported_profile_paths(
+    tmp_path: Path, dependency: str, allowed: bool
+) -> None:
+    policy, warnings = load_policy(
+        _ROOT / ".apm/skills/kit-apm-adopt/assets/apm-policy.yml.template"
+    )
+    assert not warnings
+    manifest = {
+        "name": "consumer",
+        "version": "0.1.0",
+        "license": "LicenseRef-Proprietary",
+        "includes": [],
+        "dependencies": {"apm": [dependency]},
+    }
+    (tmp_path / "apm.yml").write_text(yaml.safe_dump(manifest), encoding="utf-8")
+
+    result = run_policy_checks(tmp_path, policy, fail_fast=False)
+
+    checks = {check.name: check.passed for check in result.checks}
+    assert checks["dependency-allowlist"] is allowed
+    assert result.passed is allowed
+
+
 def test_starter_task_commands_parse_without_installing(
-    template_source: Path, tmp_path: Path
+    renders: Renders, tmp_path: Path
 ) -> None:
     executable = shutil.which("task")
     if executable is None:
         pytest.skip("Task is unavailable")
-    destination = tmp_path / "consumer"
-    run_copy(str(template_source), destination, defaults=True, quiet=True)
+    destination = renders.copy({}, tmp_path / "consumer")
     before = {
         path.relative_to(destination): path.read_bytes()
         for path in destination.rglob("*")

@@ -65,5 +65,5 @@ Optionally add an RFC 8288 `Link` header with `rel="next"`. Return
 
 - [RFC 8288 - Web Linking](https://www.rfc-editor.org/rfc/rfc8288.html)
 - [RFC 4648 - Base64url encoding](https://www.rfc-editor.org/rfc/rfc4648.html#section-5)
-- [Google AIP-158 - Pagination](https://google.aip.dev/158)
+- [Azure API design considerations: pagination](https://github.com/microsoft/api-guidelines/blob/vNext/azure/ConsiderationsForServiceDesign.md#pagination)
 - [Microsoft REST API guidelines: collections](https://github.com/microsoft/api-guidelines/blob/vNext/azure/Guidelines.md)

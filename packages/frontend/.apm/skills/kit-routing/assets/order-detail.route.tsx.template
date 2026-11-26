@@ -1,42 +1,41 @@
 // src/features/orders/routes/order-detail.route.tsx
-// Route module: the loader validates params and warms the query cache before
-// render; the component reads the same query so background refreshes still work.
+// Route loader and page. The loader validates the id and warms the query cache
+// before render; the page reads the same query so background refreshes still work.
 import { useSuspenseQuery, type QueryClient } from "@tanstack/react-query";
+import { getRouteApi, Link, notFound } from "@tanstack/react-router";
 import { useId, type ReactElement } from "react";
-import { data, Link, useLoaderData, type LoaderFunctionArgs } from "react-router";
 import { z } from "zod";
 import { ApiError } from "@/shared/api/http-client";
 import { formatOrderTotal, orderStatusLabel, ordersQueries } from "@/features/orders";
 
-const paramsSchema = z.object({
-  orderId: z.string().regex(/^ord_[A-Za-z0-9]{1,40}$/),
-});
+const HTTP_NOT_FOUND = 404;
+const orderIdSchema = z.string().regex(/^ord_[A-Za-z0-9]{1,40}$/);
+// Children of the pathless "authenticated" layout carry its id as a prefix.
+const route = getRouteApi("/authenticated/orders/$orderId");
 
-export function orderDetailLoader(queryClient: QueryClient) {
-  return async ({ params }: LoaderFunctionArgs): Promise<{ orderId: string }> => {
-    const parsed = paramsSchema.safeParse(params);
-    if (!parsed.success) {
-      // A malformed id can never exist: answer like a missing page, without a request.
-      throw data("Order not found", { status: 404 });
+export async function loadOrderDetail(
+  queryClient: QueryClient,
+  rawOrderId: string,
+): Promise<void> {
+  const parsed = orderIdSchema.safeParse(rawOrderId);
+  if (!parsed.success) {
+    // A malformed id can never exist: answer like a missing page, without a request.
+    throw notFound();
+  }
+  try {
+    await queryClient.ensureQueryData(ordersQueries.detail(parsed.data));
+  } catch (error) {
+    if (error instanceof ApiError && error.status === HTTP_NOT_FOUND) {
+      throw notFound();
     }
-    const { orderId } = parsed.data;
-    try {
-      await queryClient.ensureQueryData(ordersQueries.detail(orderId));
-    } catch (error) {
-      if (error instanceof ApiError && [401, 403, 404].includes(error.status)) {
-        throw data(error.message, { status: error.status });
-      }
-      throw error;
-    }
-    return { orderId };
-  };
+    // 401, 403, and server failures reach the route error component.
+    throw error;
+  }
 }
-
-type Loader = ReturnType<typeof orderDetailLoader>;
 
 export function OrderDetailPage(): ReactElement {
   const headingId = useId();
-  const { orderId } = useLoaderData<Loader>();
+  const { orderId } = route.useParams();
   const { data: order, isFetching } = useSuspenseQuery(ordersQueries.detail(orderId));
 
   return (

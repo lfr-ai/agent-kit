@@ -64,4 +64,5 @@ The sunset date must not be earlier than the deprecation date.
 - [RFC 8288 - Web Linking](https://www.rfc-editor.org/rfc/rfc8288.html)
 - [OpenAPI Specification 3.1.1](https://spec.openapis.org/oas/v3.1.1.html)
 - [Semantic Versioning 2.0.0](https://semver.org/)
-- [Google AIP-185 - API versioning](https://google.aip.dev/185)
+- [Microsoft Azure REST API Guidelines: API versioning](https://github.com/microsoft/api-guidelines/blob/vNext/azure/Guidelines.md#api-versioning)
+- [Azure versioning and breaking change guidelines](https://github.com/microsoft/api-guidelines/blob/vNext/azure/VersioningGuidelines.md)

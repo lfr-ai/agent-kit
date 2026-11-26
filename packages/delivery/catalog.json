@@ -4,7 +4,7 @@
       "azure-deploy": {
         "parameters": {
           "bicepVersion": {
-            "default": "0.48.1",
+            "default": "0.49.2",
             "required": false,
             "type": "string"
           },
@@ -37,12 +37,12 @@
             "type": "string"
           },
           "terraformSha256": {
-            "default": "5454efcf7fc87f0c2113111b9a5c7182f0ca1c6f0f23a1e110a50770a8fe473b",
+            "default": "4638628058e71a55212b1c563712eac03b902128f40740f3dc8174df12135061",
             "required": false,
             "type": "string"
           },
           "terraformVersion": {
-            "default": "1.16.7",
+            "default": "1.17.1",
             "required": false,
             "type": "string"
           },
@@ -68,6 +68,49 @@
           }
         },
         "path": "azure-devops/extends/azure-deploy.yml"
+      },
+      "azure-existing-container-app": {
+        "parameters": {
+          "containerApp": {
+            "required": true,
+            "type": "string"
+          },
+          "deployBranch": {
+            "default": "refs/heads/main",
+            "required": false,
+            "type": "string"
+          },
+          "environmentName": {
+            "required": true,
+            "type": "string"
+          },
+          "healthUrl": {
+            "required": true,
+            "type": "string"
+          },
+          "image": {
+            "required": true,
+            "type": "string"
+          },
+          "pool": {
+            "default": "hosted",
+            "required": false,
+            "type": "string"
+          },
+          "registry": {
+            "required": true,
+            "type": "string"
+          },
+          "resourceGroup": {
+            "required": true,
+            "type": "string"
+          },
+          "serviceConnection": {
+            "required": true,
+            "type": "string"
+          }
+        },
+        "path": "azure-devops/extends/azure-existing-container-app.yml"
       },
       "bicep-check": {
         "parameters": {
@@ -342,7 +385,7 @@
       "azure-deploy": {
         "parameters": {
           "bicepVersion": {
-            "default": "0.48.1",
+            "default": "0.49.2",
             "required": false,
             "type": "string"
           },
@@ -354,6 +397,21 @@
           "environment": {
             "required": true,
             "type": "string"
+          },
+          "healthMaxTimeSeconds": {
+            "default": 10,
+            "required": false,
+            "type": "number"
+          },
+          "healthRetries": {
+            "default": 10,
+            "required": false,
+            "type": "number"
+          },
+          "healthRetryDelaySeconds": {
+            "default": 15,
+            "required": false,
+            "type": "number"
           },
           "healthUrl": {
             "default": "",
@@ -397,12 +455,12 @@
             "type": "string"
           },
           "terraformSha256": {
-            "default": "5454efcf7fc87f0c2113111b9a5c7182f0ca1c6f0f23a1e110a50770a8fe473b",
+            "default": "4638628058e71a55212b1c563712eac03b902128f40740f3dc8174df12135061",
             "required": false,
             "type": "string"
           },
           "terraformVersion": {
-            "default": "1.16.7",
+            "default": "1.17.1",
             "required": false,
             "type": "string"
           },
@@ -448,6 +506,11 @@
             "required": true,
             "type": "string"
           },
+          "downloadRetries": {
+            "default": 3,
+            "required": false,
+            "type": "number"
+          },
           "lockfile": {
             "default": "bun.lock",
             "required": false,
@@ -486,6 +549,11 @@
       },
       "setup-terraform": {
         "parameters": {
+          "downloadRetries": {
+            "default": 3,
+            "required": false,
+            "type": "number"
+          },
           "terraformSha256": {
             "required": true,
             "type": "string"
@@ -499,6 +567,11 @@
       },
       "setup-tflint": {
         "parameters": {
+          "downloadRetries": {
+            "default": 3,
+            "required": false,
+            "type": "number"
+          },
           "tflintSha256": {
             "required": true,
             "type": "string"
@@ -657,6 +730,7 @@
         "infra/container-apps/terraform/main.tf",
         "infra/container-apps/terraform/outputs.tf",
         "infra/container-apps/terraform/tests/foundation.tftest.hcl",
+        "infra/container-apps/terraform/tests/identity.tftest.hcl",
         "infra/container-apps/terraform/variables.tf",
         "infra/container-apps/terraform/versions.tf"
       ],
@@ -848,7 +922,7 @@
     "delivery-azure-deploy": {
       "inputs": {
         "bicep-version": {
-          "default": "0.48.1",
+          "default": "0.49.2",
           "description": "Exact Bicep CLI version without the leading v.",
           "required": false,
           "type": "string"
@@ -859,7 +933,6 @@
           "type": "string"
         },
         "health-url": {
-          "default": "",
           "description": "Optional HTTPS URL that must answer 2xx after deployment, for example https://<public host>/health/ready.",
           "required": false,
           "type": "string"
@@ -871,25 +944,21 @@
           "type": "string"
         },
         "image": {
-          "default": "",
           "description": "Optional registry/repository@sha256 digest passed as containerImage (Bicep) or container_image (Terraform).",
           "required": false,
           "type": "string"
         },
         "parameters": {
-          "default": "",
           "description": "Parameters file relative to working-directory; empty selects <environment>.bicepparam or <environment>.tfvars.",
           "required": false,
           "type": "string"
         },
         "protected": {
-          "default": false,
           "description": "Require reviewers like prod (fail closed when they cannot be verified).",
           "required": false,
           "type": "boolean"
         },
         "resource-group": {
-          "default": "",
           "description": "Existing target resource group; required for Bicep only.",
           "required": false,
           "type": "string"
@@ -901,7 +970,7 @@
           "type": "string"
         },
         "terraform-version": {
-          "default": "1.16.7",
+          "default": "1.17.1",
           "description": "Exact Terraform version.",
           "required": false,
           "type": "string"
@@ -931,7 +1000,7 @@
     "delivery-bicep-check": {
       "inputs": {
         "bicep-version": {
-          "description": "Exact Bicep CLI version without the leading v, for example 0.48.1.",
+          "description": "Exact Bicep CLI version without the leading v, for example 0.49.2.",
           "required": true,
           "type": "string"
         },
@@ -1000,10 +1069,60 @@
       "secrets": {},
       "sourceRoot": "repository"
     },
+    "delivery-existing-container-app": {
+      "inputs": {
+        "client-id": {
+          "description": "Deployment-only Azure client ID validated by the caller's protected environment job.",
+          "required": true,
+          "type": "string"
+        },
+        "container-app": {
+          "description": "Name of the existing platform-owned Azure Container App.",
+          "required": true,
+          "type": "string"
+        },
+        "environment": {
+          "description": "Protected GitHub environment providing Azure tenant/subscription identifiers and OIDC trust.",
+          "required": true,
+          "type": "string"
+        },
+        "health-url": {
+          "description": "HTTPS readiness URL reachable from the selected runner.",
+          "required": true,
+          "type": "string"
+        },
+        "image": {
+          "description": "Exact existing-ACR registry/repository@sha256 digest built and pushed by the caller.",
+          "required": true,
+          "type": "string"
+        },
+        "registry": {
+          "description": "Hostname of the existing ACR that contains image; no scheme or repository path.",
+          "required": true,
+          "type": "string"
+        },
+        "resource-group": {
+          "description": "Existing platform-owned resource group containing the Container App.",
+          "required": true,
+          "type": "string"
+        },
+        "runs-on": {
+          "description": "Linux runner label with Bash, Azure CLI and curl; use an in-network runner for private targets.",
+          "required": true,
+          "type": "string"
+        }
+      },
+      "path": ".github/workflows/delivery-existing-container-app.yml",
+      "permissions": {
+        "contents": "read",
+        "id-token": "write"
+      },
+      "secrets": {},
+      "sourceRoot": "repository"
+    },
     "delivery-python-ci": {
       "inputs": {
         "base-url": {
-          "default": "",
           "description": "URL of a deployed environment, exported as BASE_URL for the smoke and e2e tasks.",
           "required": false,
           "type": "string"
@@ -1053,7 +1172,6 @@
     "delivery-terraform-check": {
       "inputs": {
         "run-tests": {
-          "default": false,
           "description": "Run reviewed plan/mock-only terraform tests; tests may otherwise create resources.",
           "required": false,
           "type": "boolean"
@@ -1070,7 +1188,6 @@
           "type": "string"
         },
         "tflint-version": {
-          "default": "",
           "description": "Exact TFLint version without the leading v; empty skips linting.",
           "required": false,
           "type": "string"
@@ -1100,7 +1217,6 @@
     "python-check": {
       "inputs": {
         "base-url": {
-          "default": "",
           "description": "Optional deployed environment URL exposed as BASE_URL to the Task.",
           "required": false,
           "type": "string"

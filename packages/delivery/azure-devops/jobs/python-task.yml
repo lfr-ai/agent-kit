@@ -63,7 +63,9 @@ jobs:
   - job: ${{ parameters.name }}
     displayName: task ${{ parameters.task }}
     timeoutInMinutes: ${{ parameters.timeoutMinutes }}
+    # A check-only job needs no cleanup, so a cancelled run stops within a minute.
     cancelTimeoutInMinutes: 1
+    # Absolute path of the working directory for the publish tasks below.
     variables:
       - ${{ if eq(parameters.workingDirectory, '.') }}:
           - name: pythonTaskRoot
@@ -72,6 +74,7 @@ jobs:
           - name: pythonTaskRoot
             value: $(System.DefaultWorkingDirectory)/${{ parameters.workingDirectory }}
     steps:
+      # Rejects floating versions and option-like Task names before checkout.
       - bash: |
           set -euo pipefail
           if [[ ! "${PYTHON_VERSION}" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ||
@@ -81,6 +84,7 @@ jobs:
             exit 1
           fi
         displayName: Validate version and Task inputs
+        # Inputs reach the script only as environment variables, never as expressions in its text.
         env:
           PYTHON_VERSION: ${{ parameters.pythonVersion }}
           UV_VERSION: ${{ parameters.uvVersion }}
@@ -88,6 +92,7 @@ jobs:
 
       - checkout: self
         fetchDepth: ${{ parameters.fetchDepth }}
+        # Keeps the job access token out of the checkout's git config.
         persistCredentials: false
 
       - template: ../steps/setup-python-uv.yml
@@ -96,6 +101,7 @@ jobs:
           uvVersion: ${{ parameters.uvVersion }}
           uvRequirementsFile: ${{ parameters.uvRequirementsFile }}
           workingDirectory: ${{ parameters.workingDirectory }}
+          # The locked sync runs below, after preSteps such as private feed sign-in.
           sync: false
 
       - ${{ if ne(parameters.bunVersion, '') }}:
@@ -113,10 +119,13 @@ jobs:
         workingDirectory: ${{ parameters.workingDirectory }}
 
       - ${{ if ne(parameters.bunVersion, '') }}:
-          - bash: bun install --frozen-lockfile
+          # Fails rather than changing bun.lock when it is out of date, and
+          # skips install-time lifecycle scripts that would run package code.
+          - bash: bun install --frozen-lockfile --ignore-scripts
             displayName: Install locked JavaScript tooling
             workingDirectory: ${{ parameters.bunWorkingDirectory }}
 
+      # Hook environments are keyed by the hashed config and reused through PRE_COMMIT_HOME.
       - ${{ if parameters.preCommitCache }}:
           - task: Cache@2
             displayName: Cache pre-commit environments
@@ -126,6 +135,7 @@ jobs:
                 "pre-commit" | "$(Agent.OS)"
               path: $(Pipeline.Workspace)/.cache/pre-commit
 
+      # Runs in the environment from the locked sync above; --no-sync skips a second sync.
       - bash: uv run --locked --no-sync task "${TASK_NAME}"
         displayName: task ${{ parameters.task }}
         workingDirectory: ${{ parameters.workingDirectory }}
@@ -135,15 +145,14 @@ jobs:
           ${{ if parameters.preCommitCache }}:
             PRE_COMMIT_HOME: $(Pipeline.Workspace)/.cache/pre-commit
 
+      # Publishing runs even when the gate fails, so failed runs still report results.
       - ${{ if parameters.publishTestResults }}:
           - task: PublishTestResults@2
             displayName: Publish test results
             condition: succeededOrFailed()
             inputs:
-              testResultsFormat: JUnit
               searchFolder: $(pythonTaskRoot)
               testResultsFiles: ${{ parameters.testResultsFile }}
-              failTaskOnFailedTests: false
 
       - ${{ if parameters.publishCoverage }}:
           - task: PublishCodeCoverageResults@2

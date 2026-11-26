@@ -1,23 +1,80 @@
 name: Consumer explicit APM policy
 version: "1.0.0"
+# Fail closed: violations and an unreadable policy both stop the install (APM defaults to warn).
 enforcement: block
 fetch_failure: block
 dependencies:
+  # APM matches package identities here; manifests and locks own version pins.
   allow:
-    - "lfr-ai/agent-kit/profiles/*"
-    - "lfr-ai/agent-kit/packages/*"
+    - "lfr-ai/agent-kit/profiles/starters/{{ kind }}{{ '-ai' if ai or ai_service | default('none') != 'none' else '' }}{{ '-identity' if identity or auth | default('none') != 'none' else '' }}{{ '-' ~ iac if iac != 'none' else '' }}"
+    - lfr-ai/agent-kit/packages/shared
+    - lfr-ai/agent-kit/packages/workflows
+{% if kind in ['backend', 'fullstack'] %}
+    - lfr-ai/agent-kit/packages/backend
+{% endif %}
+{% if kind in ['frontend', 'fullstack'] %}
+    - lfr-ai/agent-kit/packages/frontend
+{% endif %}
+{% if kind == 'fullstack' %}
+    - lfr-ai/agent-kit/packages/coordination
+{% endif %}
+{% if ai or ai_service != 'none' %}
+    - lfr-ai/agent-kit/packages/ai
+{% endif %}
+{% if identity or auth != 'none' %}
+    - lfr-ai/agent-kit/packages/identity
+{% endif %}
+{% if iac != 'none' %}
+    - lfr-ai/agent-kit/packages/iac
+    - "lfr-ai/agent-kit/packages/{{ iac }}"
+{% endif %}
+    # Both are declared by the profile; APM applies their native target filters.
+    - lfr-ai/agent-kit/profiles/native/copilot
+    - lfr-ai/agent-kit/profiles/native/claude
 mcp:
-  allow: [azure, chrome-devtools, context7, github, langfuse-docs, microsoft-learn, playwright, postman, shadcn, storybook, temporal-docs, terraform]
+  # A declaration permits review, not automatic startup or authentication.
+  allow:
+    - context7
+    - github
+    - microsoft-learn
+{% if kind in ['backend', 'fullstack'] %}
+    - postman
+{% endif %}
+{% if kind in ['frontend', 'fullstack'] %}
+    - chrome-devtools
+    - playwright
+    - shadcn
+    - storybook
+{% endif %}
+{% if ai or ai_service != 'none' %}
+    - langfuse-docs
+{% endif %}
+{% if iac == 'bicep' %}
+    - azure
+{% elif iac == 'terraform' %}
+    - terraform
+{% endif %}
+  # The packages define their MCP servers inline in apm.yml (registry: false).
   self_defined: allow
-  trust_transitive: false
+  # Local servers run over stdio; remote servers use streamable HTTP.
   transport:
-    allow: [http, stdio]
+    allow:
+      - http
+      - stdio
 manifest:
-  required_fields: [name, version, license]
+  # Every package states its identity and license.
+  required_fields:
+    - name
+    - version
+    - license
+  # Every package declares an includes: list; a missing list or includes: auto fails.
   require_explicit_includes: true
+  # Manifests may not declare lifecycle scripts.
   scripts: deny
 security:
+  # Every locked dependency carries a content hash.
   integrity:
     require_hashes: true
+  # Deployed files that differ from the lockfile fail the audit.
   audit:
     fail_on_drift: true

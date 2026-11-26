@@ -18,12 +18,20 @@ license: MIT
   [API fetch interceptor](assets/auth-fetch.ts.template) with
   [tests](assets/auth-fetch.test.ts.template) and
   [native POST body regression](assets/auth-fetch.standards.test.ts.template),
-  [route guard and role-aware UI](assets/route-guard.tsx.template).
+  [route guard and role-aware UI](assets/route-guard.tsx.template),
+  [header user menu with avatar and initials fallback](assets/user-menu.tsx.template).
+- BFF contract: `createBffSessionSource()` defaults to the toolkit runtime
+  routes: `GET /auth/me` (user and `csrf_token`), `GET /auth/login?return_to=`,
+  `POST /auth/logout` with `X-CSRF-Token`, and `GET /auth/avatar`. Override
+  `RUNTIME_BFF` fields through options for another BFF. Pass
+  `source.csrfToken` as `createAuthFetch`'s `getCsrfToken` so unsafe API calls
+  send the same session token.
 - Related owners: the typed HTTP client in `kit-state-data` (pass the
-  interceptor as its `fetchImpl`), safe return paths and error boundaries in
-  `kit-routing`, public client settings in `kit-runtime-config`, and
-  server-side token validation and authorization in the backend `kit-auth`
-  skill when that bundle is selected.
+  interceptor as its `fetchImpl`), safe return paths, error boundaries and the
+  app shell in `kit-routing`, the theme toggle in `kit-design-system`, public
+  client settings in `kit-runtime-config`, and server-side token validation
+  and authorization in the backend `kit-auth` skill when that bundle is
+  selected.
 
 ## Procedure
 

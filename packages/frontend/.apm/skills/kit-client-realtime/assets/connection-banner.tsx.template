@@ -28,9 +28,15 @@ function describe(status: ConnectionStatus): string | null {
   }
 }
 
-export function ConnectionBanner({ status, onRetry }: ConnectionBannerProps): ReactElement {
+export function ConnectionBanner({
+  status,
+  onRetry,
+}: ConnectionBannerProps): ReactElement {
   const message = describe(status);
-  const canRetry = status.kind === "reconnecting" || status.kind === "failed" || status.kind === "stale";
+  const canRetry =
+    status.kind === "reconnecting" ||
+    status.kind === "failed" ||
+    status.kind === "stale";
   // The live region stays mounted so screen readers observe changes to its content.
   return (
     <div role="status" aria-live="polite" className="connection-banner">

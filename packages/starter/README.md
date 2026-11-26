@@ -1,7 +1,7 @@
 # Starter foundation
 
 The root [Copier configuration](../../copier.yml) renders APM onboarding and an
-optional executable FastAPI service. It installs nothing, starts nothing,
+optional executable FastAPI or Django service. It installs nothing, starts nothing,
 queries no cloud account and does not initialize or publish a repository.
 
 Copier is development-only tooling. Its GPL `jinja2-ansible-filters`
@@ -12,29 +12,47 @@ projects never depend on it.
 ## Choices
 
 - `kind`: library, backend, frontend or fullstack development guidance.
-- `ai` and `identity`: existing APM guidance flags, not executable features.
+- `ai`: AI development guidance, not an executable model service.
+- `identity`: identity development guidance; with React, also emits the optional
+  MSAL browser integration. Browser sign-in does not protect backend endpoints.
 - `service`: `none` (default) or `api` for backend/fullstack.
+- `web`: `none` (default) or `react` for frontend/fullstack. The Vite development
+  proxy connects the SPA to the API; production hosting/routing is a separate
+  operator decision. See the generated `web/README.md`.
+- API-only `framework`: `fastapi` (default) on the async `platform-kit-runtime`,
+  or `django` (5.2 LTS) on Django's own settings, system checks, ORM and test
+  client, served by gunicorn. Django supports `data`, `telemetry`, `iac`, `ci`
+  and `registry`. It rejects `cache`, `auth` and `ai_service`, which are
+  FastAPI runtime features. Django migrations run as a release step, never at
+  startup.
 - API-only `data`: `none` (default) or `postgresql`.
 - API-only `cache`: `none` (default) or `redis` shared rate limiting.
-  Azure Redis with cloud IaC is blocked pending a supported Entra renewal/shutdown
+  Azure Redis with Azure IaC is blocked pending a supported Entra renewal/shutdown
   lifecycle; local Redis with `iac=none` is unchanged. No key fallback is supplied.
 - API-only `auth`: `none` (default) or `entra-bearer`.
 - API-only `ai_service`: `none` (default) or internal `text` generation.
 - API-with-IaC `telemetry`: `none` (default) or `application-insights` for
   managed-identity-authenticated traces. Console diagnostics and platform
   alerts do not depend on this choice.
-- `iac`: `none` (default), `bicep` or `terraform`; no IaC means no deployment
-  scaffold. Selected IaC with the API adds dev/test/staging/prod parameter files
-  and deployment templates; rendering itself never creates resources. An approved
-  deployment provisions only selected PostgreSQL/text-AI services.
-- API-with-IaC `registry`: `acr` (default; a private per-environment Azure
-  Container Registry, OIDC push and managed-identity pull) or `ghcr` (public
-  GHCR image; dev/evaluation only).
-- API-only `ci`: `github` (default) or `azure-devops` (Azure Pipelines that
-  extend the pinned delivery templates; requires `registry=acr` with IaC). Only
-  the selected system's files are emitted.
-- `kit_commit`: empty for capability-only adoption; an API requires an explicit,
-  reviewed 40-character lowercase hexadecimal commit, excluding all-zero values.
+- `iac`: `none` (default), `bicep` or `terraform`; selected IaC with the API adds
+  dev/test/staging/prod parameter files and deployment templates. Rendering
+  itself never creates resources. An approved deployment provisions only
+  selected PostgreSQL/text-AI services.
+- API-only `deployment_target`: `none` (default) or `existing-container-app`.
+  The opt-in target requires `iac=none` and `registry=acr`; it generates
+  digest-pinned image/deploy workflows for an existing platform-owned Azure
+  Container App and ACR, but no infrastructure or resource configuration.
+- API `registry`: `acr` (default with IaC or the existing-app target; OIDC push,
+  while the selected IaC stack or platform configures image pulls) or `ghcr`
+  (public GHCR image; dev/evaluation only).
+- `ci`: `github` (default) also validates React-only projects. `azure-devops`
+  requires an API and extends pinned delivery templates; IaC or
+  `existing-container-app` requires `registry=acr`. React adds a separate
+  required Bun pipeline on Azure DevOps. Only the selected system's files are
+  emitted.
+- `kit_commit`: empty for capability-only adoption; an API or React CI requires
+  an explicit, reviewed 40-character lowercase hexadecimal commit, excluding
+  all-zero values.
 - `agent_provider`: Copilot, Claude or both.
 
 Executable AI/identity choices also select their corresponding APM guidance.
@@ -42,7 +60,10 @@ No automatic HEAD discovery occurs: a dirty checkout is not a reviewed release.
 No credentials, alert destinations or provider secrets belong in Copier answers.
 
 ```powershell
-uv run --locked --no-sync copier copy --defaults --data project_name=my-app --data kind=backend --data service=api --data kit_commit=<reviewed-published-40-character-sha> . <empty-destination>
+uv run --locked --no-sync copier copy --defaults `
+  --data project_name=my-app --data kind=backend --data service=api `
+  --data kit_commit=<reviewed-published-40-character-sha> `
+  . <empty-destination>
 ```
 
 The reviewed commit must be published and contain `packages/runtime`; the
@@ -70,20 +91,47 @@ commit `uv.lock`; startup uses the existing lock without syncing.
 Agent capability installation remains the separate `task setup` workflow.
 `task verify` checks APM ownership plus application checks; use
 `task test -- tests/test_health.py -k live` for focused application feedback.
+Selected React adds `web:check` to verification and `web:ci` to CI, including
+frontend-only projects. Review and commit `web/bun.lock` before frozen CI runs.
+Web checks do not build a release artifact; run `task web:build` separately.
 With no selector, pytest discovers only the application tests, not installed
-capabilities. Ruff and pytest configuration remain in dedicated files.
+capabilities. Ruff and pytest configuration remain in dedicated files. The API's
+`ruff.toml` selects the toolkit's rule families, banned APIs and import policy
+with Ruff's default complexity limits, and excludes installed capabilities.
+Python APIs also pin `ty==0.0.85`: `task typecheck` checks the default project
+scope, including sources, tests and scripts, without installing dependencies.
+`task check`, `task verify` and both CI adapters reach that gate, including
+API-plus-React projects. No-service projects receive neither `ty` nor the
+Python type gate. Existing API consumers must review the generated dependency
+change and update their own lock before running locked checks.
+Every render includes `.editorconfig` and `.gitattributes` that keep files UTF-8
+with LF line endings. Python and the React scaffold use an 88-column formatter
+width; Markdown and YAML use 120 columns. The image creates its non-root user from one
+`APP_UID`/`APP_GID` definition, so Compose needs no `user:` override.
 
-The generated application has health routes, safe error responses and explicit
+Every rendered project includes workspace watcher/search exclusions and a
+read-only OneDrive preflight before setup, verification and API development
+tasks. Keep checkouts outside sync roots; editor exclusions do not configure
+sync clients or antivirus. The API remains serial (no xdist dependency), keeps
+temporary test trees only for failures, and restricts Uvicorn reload to `src`.
+Run heavy workflows sequentially, including across agent worktrees. Existing
+consumers must review and apply the Copier update; changing this source does
+not modify previously generated projects or user-global settings.
+
+The generated API has health routes, safe error responses and explicit
 stdlib structured logging with correlation filtering. Raw access URLs, headers,
 bodies and exception text are not serialized; Uvicorn raw access logging is off.
 Errors retain logger/module/function/line, exception class and bounded traceback
 frame identifiers, without filenames, source lines or locals. Configuration
 failures report declared field names and cause class, with no exception context.
-There is no frontend, business logic, migration or seed data.
+React is optional. There is no business logic, application schema, migration or
+seed data.
 
 ## Opt-in executable services
 
-Settings live in `src/app/settings.py`: process environment overrides local
+FastAPI reads settings in `src/app/settings.py`; Django reads typed environment
+values in `src/app/environment.py` and maps them to native Django settings.
+Process environment overrides local
 `.env`, which overrides defaults. `.env.example` documents local settings;
 `.env.dev.example`, `.env.test.example`, `.env.staging.example` and
 `.env.prod.example` document the same selected features for every cloud stage,
@@ -93,6 +141,17 @@ git-ignored, while secret-free examples remain tracked. Remote examples keep TLS
 enabled and require operator-supplied endpoints and credentials/identities.
 Missing or invalid required configuration fails without credential values.
 Disabled features install/import no optional service libraries.
+
+The runtime integrations below are FastAPI-specific. Django's selected
+PostgreSQL integration uses its native ORM/backend and connection lifecycle,
+not SQLAlchemy or FastAPI dependency injection. Django does not currently
+generate the Redis, bearer-auth or text-generation integrations.
+Its test settings discard inherited application/Azure/telemetry configuration
+and disable `.env` before loading synthetic settings. Installed signing apps
+require a stable secret at Django startup, not just when a system check is run.
+Each new Entra database connection owns and closes its credential acquisition
+context. PostgreSQL readiness is not yet qualified against the Container Apps
+2-second probe deadline; see [deployment limitations](DEPLOYMENT.md#django-services).
 
 - PostgreSQL composes the runtime database factory, readiness probe and disposal
   lifespan. The database is on `app.state.database` for session injection.
@@ -142,3 +201,6 @@ health app can start quickly after published artifacts and dependencies are
 available; download and setup times are not measured guarantees. Cloud
 provisioning and release readiness are separate, unmeasured workflows.
 Tag-to-tag Copier update qualification also remains outside this slice.
+
+For the systematic architecture, DRF, browser-security, Ansible and migration
+decisions, see the [framework review](../../docs/framework-modernization.md).

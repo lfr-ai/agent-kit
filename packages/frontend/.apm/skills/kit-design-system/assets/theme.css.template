@@ -1,14 +1,28 @@
 /* src/styles/theme.css
  * Single source of design tokens for Tailwind CSS v4 (CSS-first, no JavaScript
- * config file). Layers: palette (raw values, used only here), semantic
- * roles in :root and .dark, and @theme inline mappings that generate utilities
- * such as bg-surface, text-muted-foreground, rounded-md, and shadow-raised.
+ * config file). Layers: palette (raw values, used only here), semantic roles in
+ * :root defined with light-dark(), and @theme inline mappings that generate
+ * utilities such as bg-surface, text-muted-foreground, rounded-md, and
+ * shadow-raised. light-dark() follows color-scheme: the system preference by
+ * default, or the data-theme override set by the theme toggle.
  * Contrast targets per pair: text 4.5:1, large text and UI boundaries 3:1.
  */
 @import "tailwindcss";
 
-/* Class-based dark mode so users can override the system preference. */
-@custom-variant dark (&:where(.dark, .dark *));
+/* Components rarely need dark: because the semantic roles already switch.
+ * For the exceptions, dark: matches the same effective scheme as light-dark():
+ * an explicit data-theme="dark", or a dark system preference with no override
+ * ("system" removes the attribute). */
+@custom-variant dark {
+  &:where([data-theme="dark"], [data-theme="dark"] *) {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:where(:root:not([data-theme]), :root:not([data-theme]) *) {
+      @slot;
+    }
+  }
+}
 
 /* Palette: raw values that must not generate utilities. Only the semantic
  * layer below may reference them. */
@@ -59,43 +73,34 @@
   --duration-base: 200ms;
 }
 
-/* Semantic roles: the only values components may reference. */
+/* Semantic roles: the only values components may reference. Light value
+ * first, dark value second. */
 :root {
-  --surface: var(--palette-neutral-0);
-  --surface-raised: var(--palette-neutral-50);
-  --foreground: var(--palette-neutral-900);
-  --muted-foreground: var(--palette-neutral-700);
-  --border: var(--palette-neutral-500);
-  --border-subtle: var(--palette-neutral-200);
-  --primary: var(--palette-blue-600);
-  --primary-hover: var(--palette-blue-700);
-  --primary-foreground: var(--palette-neutral-0);
-  --danger: var(--palette-red-600);
-  --danger-foreground: var(--palette-neutral-0);
-  --success: var(--palette-green-700);
-  --ring: var(--palette-blue-600);
-  --radius: 0.5rem;
-  --shadow-raised-color: oklch(0.13 0.028 262 / 12%);
+  color-scheme: light dark;
 
+  --surface: light-dark(var(--palette-neutral-0), var(--palette-neutral-950));
+  --surface-raised: light-dark(var(--palette-neutral-50), var(--palette-neutral-900));
+  --foreground: light-dark(var(--palette-neutral-900), var(--palette-neutral-50));
+  --muted-foreground: light-dark(var(--palette-neutral-700), var(--palette-neutral-200));
+  --border: var(--palette-neutral-500);
+  --border-subtle: light-dark(var(--palette-neutral-200), var(--palette-neutral-800));
+  --primary: light-dark(var(--palette-blue-600), var(--palette-blue-300));
+  --primary-hover: light-dark(var(--palette-blue-700), var(--palette-neutral-200));
+  --primary-foreground: light-dark(var(--palette-neutral-0), var(--palette-neutral-950));
+  --danger: light-dark(var(--palette-red-600), var(--palette-red-300));
+  --danger-foreground: light-dark(var(--palette-neutral-0), var(--palette-neutral-950));
+  --success: light-dark(var(--palette-green-700), var(--palette-green-300));
+  --ring: light-dark(var(--palette-blue-600), var(--palette-blue-300));
+  --radius: 0.5rem;
+  --shadow-raised-color: light-dark(oklch(0.13 0.028 262 / 12%), oklch(0 0 0 / 40%));
+}
+
+/* The theme toggle's explicit choice; without the attribute the system decides. */
+:root[data-theme="light"] {
   color-scheme: light;
 }
 
-.dark {
-  --surface: var(--palette-neutral-950);
-  --surface-raised: var(--palette-neutral-900);
-  --foreground: var(--palette-neutral-50);
-  --muted-foreground: var(--palette-neutral-200);
-  --border: var(--palette-neutral-500);
-  --border-subtle: var(--palette-neutral-800);
-  --primary: var(--palette-blue-300);
-  --primary-hover: var(--palette-neutral-200);
-  --primary-foreground: var(--palette-neutral-950);
-  --danger: var(--palette-red-300);
-  --danger-foreground: var(--palette-neutral-950);
-  --success: var(--palette-green-300);
-  --ring: var(--palette-blue-300);
-  --shadow-raised-color: oklch(0 0 0 / 40%);
-
+:root[data-theme="dark"] {
   color-scheme: dark;
 }
 

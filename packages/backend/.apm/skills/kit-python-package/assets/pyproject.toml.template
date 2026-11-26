@@ -2,7 +2,7 @@
 # Replace order-tools / order_tools, then run check_pyproject.py and a real build.
 
 [build-system]
-requires = ["hatchling>=1.27"]
+requires = ["hatchling>=1.27,<2"]
 build-backend = "hatchling.build"
 
 [project]
@@ -10,9 +10,9 @@ name = "order-tools"
 version = "0.1.0"
 description = "Command-line tools for exporting and validating orders."
 readme = "README.md"
+# A floor only; installers skip releases that do not support the interpreter.
 requires-python = ">=3.12"
 license = "MIT"
-license-files = ["LICENSE"]
 authors = [{ name = "Example Maintainers", email = "maintainers@example.com" }]
 keywords = ["orders", "export", "cli"]
 classifiers = [
@@ -30,42 +30,40 @@ dependencies = [
     "pydantic>=2.7",
 ]
 
-[project.optional-dependencies]
-postgres = ["psycopg[binary]>=3.2"]
-
 [project.urls]
-Homepage = "https://example.com/order-tools"
-Source = "https://example.com/order-tools/source"
-Issues = "https://example.com/order-tools/issues"
 Changelog = "https://example.com/order-tools/changelog"
+Homepage = "https://example.com/order-tools"
+Issues = "https://example.com/order-tools/issues"
+Source = "https://example.com/order-tools/source"
 
+# The generated command calls main() and exits with its return value.
 [project.scripts]
 order-tools = "order_tools.cli:main"
 
+# A plugin group discovered through importlib.metadata.entry_points().
 [project.entry-points."order_tools.exporters"]
 csv = "order_tools.exporters.csv:CSVExporter"
 
+# Extras are opt-in runtime features such as order-tools[postgres], never test tools.
+[project.optional-dependencies]
+postgres = ["psycopg[binary]>=3.2"]
+
+# Development tools (PEP 735) that are never published with the package.
 [dependency-groups]
-test = ["pytest>=8", "pytest-cov>=5"]
-lint = ["ruff>=0.6"]
-freeze = ["pyinstaller>=6.10"]
 dev = [
     { include-group = "test" },
     { include-group = "lint" },
 ]
+freeze = ["pyinstaller>=6.10"]
+lint = ["ruff>=0.6"]
+test = ["pytest>=8", "pytest-cov>=5"]
 
-[tool.hatch.build.targets.wheel]
-packages = ["src/order_tools"]
-
+# Lists what the sdist ships, so local configuration and secrets stay out.
 [tool.hatch.build.targets.sdist]
 include = [
     "src/order_tools",
     "tests",
-    "README.md",
-    "LICENSE",
 ]
 exclude = [
-    "**/__pycache__", # Interpreter caches are rebuilt, not distributed.
-    "**/*.pyc",      # Ship source, not interpreter-specific bytecode.
-    ".env*",         # Local environment files may contain credentials.
+    ".env*",         # local environment files may contain credentials
 ]

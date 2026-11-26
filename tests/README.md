@@ -19,19 +19,21 @@ Unit layer folders follow the current `src/agent_kit/` layers; a layer without
 unit tests has no folder. A subfolder replaces a shared file-name prefix only
 when it mirrors one source area (`starter/`, `delivery/infra/`); feature tests
 over a layered package, such as `runtime/`, and the cross-cutting
-`repo_guards/` stay flat. `pytest.ini` puts `packages/delivery` on the import
-path for `delivery_tools`. The `source_root` fixture builds a complete synthetic
-source tree in `tmp_path`.
+`repo_guards/` stay flat. Importlib mode loads test modules without adding their
+directories to the import path. `pytest.ini` explicitly adds the repository root
+for `scripts` and `tests` helpers, and `packages/delivery` for `delivery_tools`.
+The `source_root` fixture builds a complete synthetic source tree in `tmp_path`.
 
 The released APM CLI boundary is exercised separately by `task apm:smoke`
 ([`scripts/apm_smoke.py`](../scripts/apm_smoke.py)), not by pytest. It tests
 composed source-package delivery, not resolution of a published profile
 dependency closure; see [compatibility](../docs/compatibility.md#package-boundaries).
-Each vendor command streams its output with a 120-second deadline and closed
-stdin. `task apm:smoke -- --session --timeout-seconds 90` runs one skill with an
-explicit shorter deadline. Synthetic process regressions cover timeout cleanup
-of a launcher and child, output streaming, stdin closure and fixture isolation;
-they do not certify a native agent session.
+The deadline for each vendor command and how to change it are described in
+[smoke process boundaries](../docs/compatibility.md#smoke-process-boundaries).
+Synthetic process regressions cover timeout cleanup
+of a launcher and child, output streaming, fixture isolation, and closed stdin
+for the smoke runner, adapter, and verifier; they do not certify a native agent
+session.
 The process-boundary tests also assert that `python -m agent_kit` has no public
 entry point.
 [Capability evaluation cases](evals/README.md) additionally describe observed
@@ -64,14 +66,51 @@ Keep filesystem isolation for mutation tests. Use `--durations=10` on a scoped
 run before changing scheduling or declaring a test slow. A speed improvement
 must preserve the same required final outcomes, not remove negative cases.
 
+Each unmarked `unit` or `property` test must finish setup, call and teardown
+within 60 seconds. `tests/conftest.py` lists offenders after every run and fails
+an otherwise passing run when `CI=true`. Fix an offender by cutting process
+launches (one Terraform test file with a `run` block per case, one Bicep build
+per parameter set, cached Copier renders, shared read-only trees), or mark it
+`slow` under the rule above. A module- or session-scoped fixture's setup counts
+against the first test that uses it and its teardown against the last, so keep
+shared trees cheap to build or mark their module `slow`. `task verify -- tests`
+also lists the 25 slowest tests over 5 seconds. pytest stops itself after 150
+minutes locally or 75 minutes in CI, 15 minutes before the gate's kill (which
+also allows the 30-minute workload wait below), so the summary of every failure
+and the durations still print (exit code 2); the coverage report does not. Idle
+xdist workers take queued tests from busy ones (`--dist=worksteal`), because
+durations range from milliseconds to minutes.
+
 `pytest.ini` owns discovery, markers, and strictness (`strict = true` for config,
-markers, unique parametrization ids, and xfail; warnings as errors). Coverage settings live
-in `.coveragerc`; subprocesses started by integration tests are measured too.
+markers, unique parametrization ids, and xfail; warnings as errors). Only failed
+tests keep their `tmp_path` directories (`tmp_path_retention_policy = failed`),
+because IaC tests copy provider binaries. Coverage settings live in
+`.coveragerc`; subprocesses started by integration tests are measured too.
 
 Run verification, tox, and all-file hooks sequentially in a shared checkout.
+`task verify`, test-running pytest controllers, and `task apm:smoke` share a
+workload slot for the same user and temporary directory: the lock file
+`agent-kit-pytest.lock` in `%TEMP%` on Windows (`agent-kit-pytest-<uid>.lock`
+on POSIX). A run that finds the slot taken prints `Waiting up to 1800 s ...`
+and queues behind the other workload. If the slot is still taken after
+1800 seconds, pytest exits 4, and `task verify` and `task apm:smoke` exit 1.
+Nested cooperating subprocesses inherit their
+owner's slot and serialize with siblings; query-only runs (`--collect-only`,
+`--fixtures`, `--markers`) skip it. The operating system releases the lock
+when its owner exits, but a child can continue if the owner's 30-minute child
+wait times out or the owner is forcibly killed. Join children before the owner
+scope ends. Uncooperative commands, already-running old serial pytest processes,
+and independent processes using different temporary directories are not
+controlled. pytest-cov erases the checkout's coverage files before the pytest
+lock is taken, so still start only one direct `--cov` run per checkout at a time.
 Preserve the complete output of a failed run before retrying; a passing retry
-does not identify the original failure. To limit local CPU use without changing
-the suite, set `PYTEST_XDIST_AUTO_NUM_WORKERS=4` before an `auto` run.
+does not identify the original failure. `pytest.ini` caps xdist at two workers
+per run. This leaves CPU headroom without changing test selection. The test
+gate of `task verify` (or `task verify -- tests` alone) sets its own worker
+count: at most two locally and every available CPU when `CI=true`; its static
+stage likewise runs at most two gates at once locally. Plain pytest
+runs stay serial; use `-n 0` with `task test` for a small test selection, or
+pass `--maxprocesses=4` to pytest to raise the cap deliberately.
 
 ## Adding a test
 

@@ -2,7 +2,7 @@
 
 Model calls are slow, rate limited, and occasionally unavailable. Apply every
 call policy in one wrapper around the adapter
-([llm_policies.py.template](../assets/llm_policies.py.template)) so the
+([policies.py.template](../assets/policies.py.template)) so the
 effective behavior is visible and testable.
 
 ## Deadlines
@@ -48,17 +48,19 @@ holding resources. Stop when the next delay would cross the overall deadline.
 
 ## Rate limits and concurrency
 
-Providers limit requests per minute and tokens per minute, per key, model and
-region. Client-side controls:
+Azure OpenAI and Foundry deployments enforce tokens-per-minute and
+requests-per-minute quotas per deployment, model, subscription and region, and
+return 429 with `retry-after-ms` and `retry-after` headers when throttling.
+Client-side controls:
 
-- A concurrency limit per provider and alias (`max_concurrency`) bounds
+- A concurrency limit per deployment alias (`max_concurrency`) bounds
   in-flight requests and memory.
 - For predictable throughput, add a token-bucket limiter keyed by tokens per
   minute, using the estimated input plus maximum output tokens per request.
 - Share limits across workers through the gateway or a shared store; a
   per-process limiter alone multiplies with the number of processes.
 - Reduce demand before adding capacity: smaller prompts, lower output caps,
-  caching of deterministic results, and batching where the provider offers it.
+  caching of deterministic results, and the Azure Batch API for offline work.
 
 ## Circuit breaker
 
@@ -66,13 +68,16 @@ After a threshold of consecutive transient failures, the breaker opens and
 calls fail immediately with `LLMCircuitOpenError` for a cool-down period, then
 one probe call is allowed. This keeps a provider outage from turning into
 thread or connection exhaustion, and gives callers a fast, typed signal to show
-a degraded experience. Share one breaker per provider endpoint across callers.
+a degraded experience. Share one breaker per Azure endpoint across callers.
+An abandoned or transiently failed probe reopens for another cool-down;
+a permanent error closes the breaker because the provider responded. Earlier
+in-flight calls cannot change a newer breaker generation. This is an in-process
+guarantee, not a distributed circuit breaker.
 
 ## Cancellation
 
 When the user cancels or disconnects, cancel the in-flight task. The wrapper
-holds no state that needs cleanup beyond the concurrency slot, which is
-released by the async context manager.
+releases the concurrency slot and reopens an abandoned half-open probe.
 
 ## Testing the policies
 
@@ -83,10 +88,10 @@ any call, breaker open and probe, the concurrency cap, and content-free logs.
 
 ## Sources
 
-- [AWS Architecture Blog: exponential backoff and jitter](https://aws.amazon.com/blogs/architecture/exponential-backoff-and-jitter/)
+- [Azure Architecture Center: transient fault handling (randomized backoff)](https://learn.microsoft.com/azure/architecture/best-practices/transient-faults)
+- [Azure Architecture Center: Retry pattern](https://learn.microsoft.com/azure/architecture/patterns/retry)
 - [RFC 9110: Retry-After](https://www.rfc-editor.org/rfc/rfc9110#field.retry-after)
-- [OpenAI rate limits](https://platform.openai.com/docs/guides/rate-limits)
-- [OpenAI error codes](https://platform.openai.com/docs/guides/error-codes)
-- [Anthropic rate limits](https://docs.anthropic.com/en/api/rate-limits)
-- [Azure OpenAI quotas and limits](https://learn.microsoft.com/en-us/azure/ai-foundry/openai/quotas-limits)
+- [Microsoft: Azure OpenAI quotas and limits](https://learn.microsoft.com/azure/foundry/openai/quotas-limits)
+- [Microsoft: manage Azure OpenAI quota and 429 throttling](https://learn.microsoft.com/azure/foundry/openai/how-to/quota)
+- [Microsoft: troubleshoot Azure OpenAI HTTP errors](https://learn.microsoft.com/azure/foundry/openai/how-to/troubleshoot-errors)
 - [Python asyncio synchronization primitives](https://docs.python.org/3/library/asyncio-sync.html)

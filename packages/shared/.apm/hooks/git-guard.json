@@ -3,10 +3,10 @@
   "hooks": {
     "preToolUse": [
       {
-        "type": "command",
         "bash": "python3 ./scripts/git_guard.py",
         "powershell": "python ./scripts/git_guard.py",
-        "timeoutSec": 10
+        "timeoutSec": 10,
+        "onFailure": "block"
       }
     ]
   }

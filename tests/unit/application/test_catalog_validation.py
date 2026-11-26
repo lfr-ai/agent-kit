@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+from dataclasses import replace
 import json
 import shutil
 from typing import TYPE_CHECKING
@@ -20,6 +21,11 @@ from agent_kit.application.catalog.links import (
 )
 from agent_kit.application.catalog.manifest import included_paths
 from agent_kit.application.catalog.policy import POLICY, policy_mapping, same_value
+from agent_kit.application.catalog.repository import (
+    check_bundle_source,
+    check_root_documentation,
+    check_source_unicode,
+)
 from agent_kit.application.catalog.schema import (
     check_profile_cycles,
     check_references,
@@ -36,6 +42,7 @@ from agent_kit.core.models import (
     BundleKind,
     BundleSource,
     Catalog,
+    CatalogSnapshot,
     Finding,
     Profile,
     SourceDocument,
@@ -56,6 +63,11 @@ if TYPE_CHECKING:
         ("..", None),
         ("C:/drive", None),
         ("nested\\windows.md", None),
+        ("./packages/backend", None),
+        ("packages/backend/", None),
+        ("packages//backend", None),
+        ("packages/./backend", None),
+        ("./", None),
     ],
 )
 def test_contained_catalog_path_accepts_normal_and_rejects_unsafe(
@@ -242,13 +254,65 @@ def test_link_target_various_behaviors(
 def test_policy_mapping_rejects_modified_policy_values() -> None:
     """Any deviation from the strict policy contract is reported as a policy.value finding."""
     modified: dict[str, object] = dict(copy.deepcopy(POLICY))
-    # mutate an expected nested child to provoke a mismatch
+    # Mutate an expected nested child to provoke a mismatch.
     manifest = modified["manifest"]
     assert isinstance(manifest, dict)
     manifest["require_explicit_includes"] = False
     findings: list[Finding] = []
     assert not policy_mapping(modified, "apm-policy.yml", findings)
     assert any(item.code == "policy.value" for item in findings)
+
+
+def test_policy_mapping_accepts_omitted_transitive_default_without_mutation() -> None:
+    """Omitting APM's false default preserves the effective policy and input."""
+    minimal = copy.deepcopy(POLICY)
+    mcp = minimal["mcp"]
+    assert isinstance(mcp, dict)
+    del mcp["trust_transitive"]
+    original = copy.deepcopy(minimal)
+    findings: list[Finding] = []
+
+    assert policy_mapping(minimal, "apm-policy.yml", findings)
+    assert findings == []
+    assert minimal == original
+
+
+@pytest.mark.parametrize("value", [True, 0, 1, "false", None])
+def test_policy_mapping_rejects_invalid_explicit_transitive_trust(
+    value: object,
+) -> None:
+    """Explicit trust values must be exactly false, not merely false-like."""
+    modified: dict[str, object] = dict(copy.deepcopy(POLICY))
+    mcp = modified["mcp"]
+    assert isinstance(mcp, dict)
+    mcp["trust_transitive"] = value
+    findings: list[Finding] = []
+
+    assert not policy_mapping(modified, "apm-policy.yml", findings)
+    assert any(item.code == "policy.value" for item in findings)
+
+
+def test_policy_mapping_default_does_not_allow_unknown_keys() -> None:
+    """Default normalization cannot turn an unknown MCP field into valid policy."""
+    modified = copy.deepcopy(POLICY)
+    mcp = modified["mcp"]
+    assert isinstance(mcp, dict)
+    del mcp["trust_transitive"]
+    mcp["unknown"] = False
+    findings: list[Finding] = []
+
+    assert not policy_mapping(modified, "apm-policy.yml", findings)
+    assert any(item.code == "schema.unknown" for item in findings)
+
+
+def test_policy_mapping_requires_explicit_blocking_enforcement() -> None:
+    """Omitted enforcement must fail because APM defaults to warn, not block."""
+    modified = copy.deepcopy(POLICY)
+    del modified["enforcement"]
+    findings: list[Finding] = []
+
+    assert not policy_mapping(modified, "apm-policy.yml", findings)
+    assert any(item.code == "schema.missing" for item in findings)
 
 
 def test_compose_raises_for_unknown_profile_and_features_and_skill_availability(
@@ -259,15 +323,15 @@ def test_compose_raises_for_unknown_profile_and_features_and_skill_availability(
     svc = CatalogService()
     with pytest.raises(ValueError, match="unknown profile 'missing'"):
         svc.compose(snapshot, "missing", (), ("copilot",))
-    # unknown feature
+    # Unknown feature.
     with pytest.raises(ValueError, match="unknown feature profile 'missingfeature'"):
         svc.compose(snapshot, "shared", ("missingfeature",), ("copilot",))
-    # duplicate session skills
+    # Duplicate session skills.
     with pytest.raises(ValueError, match="session skill identifiers must be unique"):
         svc.compose(
             snapshot, "shared", (), ("copilot",), skills=("kit-shared", "kit-shared")
         )
-    # unavailable skill not part of the selected profile
+    # Unavailable skill not part of the selected profile.
     with pytest.raises(ValueError, match="skills unavailable in selected profile"):
         svc.compose(snapshot, "shared", (), ("copilot",), skills=("kit-backend",))
 
@@ -277,11 +341,11 @@ def test_parse_catalog_and_manifest_issues_are_reported(source_root: Path) -> No
     root = source_root
     catalog_path = root / "catalog.json"
     catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
-    # add a declared but absent bundle to exercise bundle.missing
+    # Add a declared but absent bundle to exercise bundle.missing.
     catalog["bundles"]["ghost"] = {"path": "packages/ghost", "kind": "portable"}
     catalog_path.write_text(json.dumps(catalog, indent=2), encoding="utf-8")
 
-    # corrupt a manifest to exercise manifest.includes and manifest.dependencies checks
+    # Corrupt a manifest to exercise manifest.includes and manifest.dependencies checks.
     manifest_path = root / "packages/backend/apm.yml"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     manifest["includes"] = []
@@ -290,7 +354,7 @@ def test_parse_catalog_and_manifest_issues_are_reported(source_root: Path) -> No
 
     report = CatalogService().validate(FileCatalogAdapter().load(root))
     codes = {f.code for f in report.findings}
-    # either an explicit missing bundle finding or a bundle root complaint is acceptable
+    # Either an explicit missing bundle finding or a bundle root complaint is acceptable.
     assert "bundle.missing" in codes or "bundle.root" in codes
     assert any(
         "manifest.includes" in f.code or "manifest.includes" in f.message
@@ -305,7 +369,7 @@ def test_parse_catalog_and_manifest_issues_are_reported(source_root: Path) -> No
 def test_validate_skill_frontmatter_and_body_errors(source_root: Path) -> None:
     """SKILL.md frontmatter shape, parent path, and body delimiters are validated."""
     skill = source_root / "packages/shared/.apm/skills/kit-shared/SKILL.md"
-    # remove YAML delimiters to provoke a skill.body error
+    # Remove YAML delimiters to provoke a skill.body error.
     skill.write_text(
         "name: kit-shared\ndescription: Shared skill.\n\nBody without frontmatter.\n",
         encoding="utf-8",
@@ -339,12 +403,12 @@ def test_effective_bundles_raises_for_unknown_profile() -> None:
 def test_exact_mapping_string_list_and_same_value_helpers() -> None:
     """exact_mapping, string_list and same_value validate shapes and values."""
     findings: list[Finding] = []
-    # non-mapping value
+    # Non-mapping value.
     assert exact_mapping(1, {"a"}, "p", findings) is None
     assert any(f.code == "schema.mapping" for f in findings)
 
     findings.clear()
-    # missing and unknown fields
+    # Missing and unknown fields.
     value = {"known": 1}
     res = exact_mapping(value, {"expected"}, "p", findings)
     assert res is not None
@@ -354,7 +418,7 @@ def test_exact_mapping_string_list_and_same_value_helpers() -> None:
     assert any(f.code == "schema.unknown" for f in findings)
 
     findings.clear()
-    # string list validations
+    # String list validations.
     assert string_list("nope", "p", findings) is None
     assert any(f.code == "schema.list" for f in findings)
     findings.clear()
@@ -364,7 +428,7 @@ def test_exact_mapping_string_list_and_same_value_helpers() -> None:
     assert string_list(["dup", "dup"], "p", findings) == ("dup", "dup")
     assert any(f.code == "schema.duplicate" for f in findings)
 
-    # same value comparisons
+    # Same value comparisons.
     assert same_value({"a": [1, 2]}, {"a": [1, 2]})
     assert not same_value({"a": [1]}, {"a": [1, 2]})
     assert not same_value(1, "1")
@@ -428,10 +492,21 @@ def make_bundle(
     )
 
 
+def test_symlinked_bundle_source_is_reported_once() -> None:
+    """A symlinked bundle root is one defect, not one finding per check."""
+    source = replace(make_bundle("x", [], None), root_is_symlink=True)
+    definition = Bundle(kind=BundleKind.PORTABLE, name="x", path="packages/x")
+    findings: list[Finding] = []
+
+    check_bundle_source(definition, source, findings)
+
+    assert [item.code for item in findings] == ["bundle.root"]
+
+
 def test_included_paths_various_edge_cases() -> None:
     """included_paths reports manifest shape and include path problems in many scenarios."""
     findings: list[Finding] = []
-    # use a BundleSource with manifest_error True
+    # Use a BundleSource with manifest_error True.
     bs = BundleSource(
         apm_exists=True,
         files=(),
@@ -448,13 +523,13 @@ def test_included_paths_various_edge_cases() -> None:
     assert included_paths(bs, findings, "0.1.0", ("copilot",)) == ()
     assert any(f.code == "manifest.read" for f in findings)
 
-    # manifest not an object
+    # Manifest not an object.
     bs = make_bundle("x", [], 1)
     findings.clear()
     assert included_paths(bs, findings, "0.1.0", ("copilot",)) == ()
     assert any(f.code == "manifest.schema" for f in findings)
 
-    # includes empty list
+    # Includes empty list.
     manifest = {
         "name": "x",
         "version": "0.1.0",
@@ -470,21 +545,21 @@ def test_included_paths_various_edge_cases() -> None:
     assert included_paths(bs, findings, "0.1.0", ("copilot",)) == ()
     assert any(f.code == "manifest.includes" for f in findings)
 
-    # include not beneath .apm
+    # Include not beneath .apm.
     manifest["includes"] = ["apm/bad"]
     bs = make_bundle("x", [sd], manifest)
     findings.clear()
     included_paths(bs, findings, "0.1.0", ("copilot",))
     assert any("beneath .apm" in f.message for f in findings)
 
-    # include escapes .apm
+    # Include escapes .apm.
     manifest["includes"] = [".apm/../escape"]
     bs = make_bundle("x", [sd], manifest)
     findings.clear()
     included_paths(bs, findings, "0.1.0", ("copilot",))
     assert any("escapes .apm" in f.message for f in findings)
 
-    # include has no resources
+    # Include has no resources.
     manifest["includes"] = [".apm/nothing"]
     bs = make_bundle("x", [sd], manifest)
     findings.clear()
@@ -531,7 +606,7 @@ def test_skill_records_detects_various_document_issues() -> None:
     assert (
         "skill.name" in codes or "skill.parent" in codes or "skill.description" in codes
     )
-    # valid skill should be in records
+    # Valid skill should be in records.
     assert "kit-good" in records
 
 
@@ -548,7 +623,7 @@ def test_validate_reports_invalid_native_assets(source_root: Path) -> None:
         / "agents.json"
     )
     asset_path.parent.mkdir(parents=True, exist_ok=True)
-    # write an object missing the required 'roles' field
+    # Write an object missing the required 'roles' field.
     asset_path.write_text('{"schema_version": 1}', encoding="utf-8")
 
     report = CatalogService().validate(FileCatalogAdapter().load(source_root))
@@ -558,7 +633,7 @@ def test_validate_reports_invalid_native_assets(source_root: Path) -> None:
 def test_parse_bundles_and_profiles_and_references_and_cycles() -> None:
     """Low-level parsing helpers report schema and reference errors for bundles and profiles."""
     findings: list[Finding] = []
-    # non-mapping bundles/profiles
+    # Non-mapping bundles/profiles.
     assert parse_bundles(1, findings) is None
     assert any(f.code == "catalog.bundles" for f in findings)
     findings.clear()
@@ -566,7 +641,7 @@ def test_parse_bundles_and_profiles_and_references_and_cycles() -> None:
     assert any(f.code == "catalog.profiles" for f in findings)
 
     findings.clear()
-    # check references for unknown bundles and profiles
+    # Check references for unknown bundles and profiles.
     bundles = (Bundle(kind=BundleKind.PORTABLE, name="b1", path="p1"),)
     profiles = (Profile(bundles=("missing",), extends=("x",), name="p"),)
     check_references(bundles, profiles, findings)
@@ -576,7 +651,7 @@ def test_parse_bundles_and_profiles_and_references_and_cycles() -> None:
     )
     findings.clear()
 
-    # detect cycles
+    # Detect cycles.
     profiles_cycle = (
         Profile(bundles=("b1",), extends=("p2",), name="p1"),
         Profile(bundles=("b1",), extends=("p1",), name="p2"),
@@ -594,7 +669,7 @@ def test_link_target_unsupported_scheme_and_empty_path() -> None:
     assert any(f.code == "links.scheme" for f in findings)
 
     findings.clear()
-    # empty path produces no finding
+    # Empty path produces no finding.
     link_target("", "doc.md", set(), findings, base_is_bundle=True)
     assert not findings
 
@@ -697,3 +772,77 @@ def test_link_index_never_matches_an_empty_or_partial_name() -> None:
     assert "" not in index
     assert "skills/ab" not in index
     assert "skills/abc" in index
+
+
+def _unicode_snapshot(
+    root: Path,
+    text: str | None,
+    *,
+    root_documents: tuple[SourceDocument, ...] = (),
+) -> CatalogSnapshot:
+    """Build a snapshot whose catalog, policy, manifest and skill hold ``text``."""
+    bundle = BundleSource(
+        apm_exists=True,
+        files=(make_doc("skills/kit-x/SKILL.md", text),),
+        kind="portable",
+        manifest=None,
+        manifest_document=make_doc("apm.yml", text),
+        manifest_error=False,
+        manifest_is_symlink=False,
+        name="x",
+        path="packages/x",
+        root_is_symlink=False,
+    )
+    return CatalogSnapshot(
+        bundles=(bundle,),
+        catalog=None,
+        catalog_document=make_doc("catalog.json", text),
+        catalog_error=False,
+        policy=None,
+        policy_document=make_doc("apm-policy.yml", text),
+        policy_error=False,
+        root=root,
+        root_documents=root_documents,
+        root_paths=(),
+        root_symlinks=(),
+        root_is_symlink=False,
+    )
+
+
+@pytest.mark.parametrize("text", [None, ""])
+def test_source_unicode_check_finds_nothing_in_unreadable_or_empty_text(
+    tmp_path: Path, text: str | None
+) -> None:
+    """Binary (no text) and empty documents hold no hidden Unicode to report."""
+    findings: list[Finding] = []
+
+    check_source_unicode(_unicode_snapshot(tmp_path, text), findings)
+
+    assert findings == []
+
+
+def test_source_unicode_check_names_each_source_holding_hidden_text(
+    tmp_path: Path,
+) -> None:
+    """Every captured text source is scanned and reported at its own path."""
+    findings: list[Finding] = []
+
+    check_source_unicode(_unicode_snapshot(tmp_path, "bad\u200btext"), findings)
+
+    assert [(item.code, item.path) for item in findings] == [
+        ("unicode.hidden", "catalog.json"),
+        ("unicode.hidden", "apm-policy.yml"),
+        ("unicode.hidden", "packages/x/apm.yml"),
+        ("unicode.hidden", "packages/x/.apm/skills/kit-x/SKILL.md"),
+    ]
+
+
+def test_unreadable_root_document_reports_only_a_read_failure(tmp_path: Path) -> None:
+    """A root document without decoded text is unreadable, not hidden Unicode."""
+    document = make_doc("AGENTS.md", None)
+    snapshot = _unicode_snapshot(tmp_path, "ok", root_documents=(document,))
+    findings: list[Finding] = []
+
+    check_root_documentation(snapshot, {"AGENTS.md": document}, findings)
+
+    assert [(item.code, item.path) for item in findings] == [("docs.read", "AGENTS.md")]

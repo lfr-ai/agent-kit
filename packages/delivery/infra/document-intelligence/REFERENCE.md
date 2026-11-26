@@ -84,7 +84,7 @@ someone changes them later. Enforce the security settings with Azure Policy
 ## Offline checks and pins
 
 Checked tool baseline: **Bicep 0.39.26** and **Terraform 1.11.3**. Terraform
-pins **Azure/azapi 2.13.0**, like every other delivery composition; azurerm 5.x
+allows **Azure/azapi 2.x from 2.13.0**, like every other delivery composition; azurerm 5.x
 `azurerm_cognitive_account` is the equivalent, and switching is a reviewed
 change with state migration. API versions: `Microsoft.CognitiveServices`
 2025-09-01, the newest GA version in the local Bicep type index,

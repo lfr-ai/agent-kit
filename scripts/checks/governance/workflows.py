@@ -12,10 +12,12 @@ from scripts.checks.governance.ci import (
     AUDIT_CALL,
     AUDIT_WORKFLOW,
     CI_WORKFLOW,
+    PR_TITLE_WORKFLOW,
     REVIEW_WORKFLOW,
     ci_findings,
     dependency_audit,
     dependency_review_workflow,
+    pr_title_findings,
 )
 from scripts.checks.governance.delivery import (
     DELIVERY_WORKFLOWS,
@@ -38,6 +40,13 @@ if TYPE_CHECKING:
 # delivery-* (reusable consumer interface).
 _CODEQL_WORKFLOW = "security-codeql.yml"
 _SCORECARD_WORKFLOW = "security-scorecard.yml"
+_CONTRACTS = {
+    CI_WORKFLOW: ci_findings,
+    PR_TITLE_WORKFLOW: pr_title_findings,
+    AUDIT_WORKFLOW: dependency_audit,
+    REVIEW_WORKFLOW: dependency_review_workflow,
+    RELEASE_WORKFLOW: release_findings,
+}
 _WORKFLOWS = {
     CI_WORKFLOW,
     RELEASE_WORKFLOW,
@@ -45,8 +54,13 @@ _WORKFLOWS = {
     REVIEW_WORKFLOW,
     _CODEQL_WORKFLOW,
     _SCORECARD_WORKFLOW,
+    PR_TITLE_WORKFLOW,
 } | DELIVERY_WORKFLOWS
-_REUSABLE = {CI_WORKFLOW: AUDIT_CALL, RELEASE_WORKFLOW: VERIFY_CALL}
+_REUSABLE = {
+    CI_WORKFLOW: AUDIT_CALL,
+    PR_TITLE_WORKFLOW: AUDIT_CALL,
+    RELEASE_WORKFLOW: VERIFY_CALL,
+}
 _OIDC_READ = {"contents": "read", "id-token": "write"}
 _PERMISSIONS = {
     (RELEASE_WORKFLOW, "publish"): {
@@ -158,15 +172,8 @@ def _workflow_specific(
     """
     if name in DELIVERY_WORKFLOWS:
         return delivery_workflow(name, triggers)
-    if name == CI_WORKFLOW:
-        return ci_findings(triggers, jobs)
-    if name == AUDIT_WORKFLOW:
-        return dependency_audit(triggers, jobs)
-    if name == REVIEW_WORKFLOW:
-        return dependency_review_workflow(triggers, jobs)
-    if name == RELEASE_WORKFLOW:
-        return release_findings(triggers, jobs)
-    return []
+    contract = _CONTRACTS.get(name)
+    return [] if contract is None else contract(triggers, jobs)
 
 
 def _workflow(root: Path, name: str) -> list[str]:

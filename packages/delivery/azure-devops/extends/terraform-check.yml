@@ -18,6 +18,7 @@ parameters:
   - name: runTests
     type: boolean
     default: false
+  # An exact image label, not ubuntu-latest, so the agent OS changes only through review.
   - name: vmImage
     type: string
     default: ubuntu-24.04
@@ -35,11 +36,13 @@ stages:
       - job: check
         displayName: terraform ${{ parameters.terraformVersion }}
         timeoutInMinutes: ${{ parameters.timeoutMinutes }}
+        # A check-only job needs no cleanup, so a cancelled run stops within a minute.
         cancelTimeoutInMinutes: 1
         pool:
           vmImage: ${{ parameters.vmImage }}
         steps:
           - checkout: self
+            # Keeps the job access token out of the checkout's git config.
             persistCredentials: false
 
           - template: ../steps/terraform-check.yml

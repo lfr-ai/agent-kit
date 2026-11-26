@@ -7,6 +7,8 @@
 # exported to Prometheus as http_server_request_duration_seconds_*.
 groups:
   - name: orders-api-slo-recording
+    # Pinned per group (default: the global evaluation_interval, 1m) so these
+    # rules evaluate every 30s in any Prometheus and in promtool tests.
     interval: 30s
     rules:
       - record: job:slo_errors_per_request:ratio_rate5m

@@ -9,8 +9,8 @@ license: MIT
 ## Procedure
 
 1. Read the [runtime and source guide](references/guide.md). Use Python first;
-   TypeScript is an alternative, not a second implementation. Do not install
-   SDKs into this toolkit or assume Bun can run the TypeScript worker.
+   TypeScript is an alternative, not a second implementation. Do not assume
+   Bun can run the TypeScript worker.
 2. Define the workflow input/result and domain errors as small typed records.
    Keep only orchestration in `@workflow.defn` / `@workflow.run`; use
    `@activity.defn` for network, model, database and tool calls.
@@ -18,7 +18,8 @@ license: MIT
    reads, blocking code, ordinary clock/random, unmanaged tasks or I/O in
    workflows. Sandbox pass-through is not a determinism exemption.
 4. Configure explicit Activity start-to-close and schedule-to-close timeouts,
-   finite retries, heartbeat for long work and a business deadline. Adapt the
+   finite retries, a heartbeat timeout only for long or resumable work and a
+   business deadline. Adapt the
    [stdlib policy preflight](assets/execution_policy.py); it does not simulate
    Temporal scheduling or guarantee every configured attempt can finish.
 5. Classify permanent failures as non-retryable `ApplicationError` types.
@@ -41,7 +42,7 @@ license: MIT
    Record draining, rollback and old-history retention; use Continue-As-New to
    bound history without losing operation keys.
 10. Run the original [SDK behavioral tests](assets/test_temporal_behavior.py.template)
-    in a consumer with its reviewed SDK/test server. Add heartbeat cancellation,
+    with pytest and pytest-asyncio against the reviewed SDK/test server. Add heartbeat cancellation,
     destination idempotency and old-history replay cases from the guide. Syntax
     checks and stdlib tests are not SDK execution.
 11. Secure namespace access, TLS and credentials; use payload codecs where

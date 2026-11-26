@@ -70,8 +70,9 @@ managed queues provide redrive tooling with the same semantics.
 
 ## Sources
 
-- [AWS Architecture Blog: exponential backoff and jitter](https://aws.amazon.com/blogs/architecture/exponential-backoff-and-jitter/)
-- [Amazon SQS dead-letter queues](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-dead-letter-queues.html)
+- [Azure Architecture Center: transient fault handling (randomized backoff)](https://learn.microsoft.com/azure/architecture/best-practices/transient-faults)
+- [Azure Architecture Center: Retry pattern](https://learn.microsoft.com/azure/architecture/patterns/retry)
+- [Compare Azure Storage queues and Service Bus queues: dead-lettering and poison messages](https://learn.microsoft.com/azure/service-bus-messaging/service-bus-azure-and-service-bus-queues-compared-contrasted)
 - [RabbitMQ dead letter exchanges](https://www.rabbitmq.com/docs/dlx)
 - [Azure Service Bus dead-letter queues](https://learn.microsoft.com/en-us/azure/service-bus-messaging/service-bus-dead-letter-queues)
 - [Celery: automatic retry for known exceptions](https://docs.celeryq.dev/en/stable/userguide/tasks.html#automatic-retry-for-known-exceptions)

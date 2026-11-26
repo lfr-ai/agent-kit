@@ -1,7 +1,5 @@
 """Reusable delivery checks and the reviewed Azure deployment workflow."""
 
-from __future__ import annotations
-
 import json
 import re
 from typing import Final
@@ -25,6 +23,8 @@ DEPLOY_ARTIFACT_PATH: Final[str] = "${{ runner.temp }}/delivery-azure-deploy"
 _DEPLOY_TARGET = "${{ inputs.environment }}"
 _DEPLOY_CONCURRENCY = {"group": f"delivery-azure-deploy-{_DEPLOY_TARGET}"}
 _DEPLOY_JOBS = ("preflight", "plan", "deploy")
+# Preview artifacts can hold compiled secrets or a saved plan; keep the shortest retention.
+_PREVIEW_RETENTION_DAYS = "1"
 _REVIEWER_CHECK = "Require a reviewed environment"
 _SECRET_EXPRESSION = re.compile(r"\$\{\{[^}]*\bsecrets\.")
 _AZURE_OIDC_LOGIN = {
@@ -136,8 +136,12 @@ def _deploy_identity_findings(jobs: dict[str, object]) -> list[str]:
         findings.append(
             f"{DEPLOY_WORKFLOW}: Azure login must use environment OIDC variables only"
         )
-    if len(uploads) != 1 or child_value(uploads[0], "retention-days") != "1":
+    if (
+        len(uploads) != 1
+        or child_value(uploads[0], "retention-days") != _PREVIEW_RETENTION_DAYS
+    ):
         findings.append(
-            f"{DEPLOY_WORKFLOW}: keep one preview artifact with retention-days: 1"
+            f"{DEPLOY_WORKFLOW}: keep one preview artifact with "
+            f"retention-days: {_PREVIEW_RETENTION_DAYS}"
         )
     return findings

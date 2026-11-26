@@ -1,5 +1,7 @@
 """Offline behavioral contracts for opt-in generated application services."""
 
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from importlib.util import find_spec
 import json
 import os
@@ -10,9 +12,9 @@ import subprocess
 import sys
 import tomllib
 
-from copier import run_copy
 import pytest
 from scripts.checks.conventions import CHECKER
+from tests.integration.starter.rendering import Renders
 import yaml
 
 _ROOT = Path(__file__).resolve().parents[3]
@@ -25,98 +27,215 @@ _OPTIONS = {
     "auth": "entra-bearer",
     "ai_service": "text",
 }
+# Runs settings-only probes of one render in one interpreter. Each case gets the
+# launch environment plus its own variables, its own working directory, fresh
+# ``app`` modules and captured output, as a separate ``python -c`` launch would.
+_PROBE_BATCH = """
+import contextlib, io, json, os, sys, traceback
+launch, original, results = os.getcwd(), dict(os.environ), []
+for case in json.load(sys.stdin):
+    os.chdir(case["workdir"] or launch)
+    os.environ.clear()
+    os.environ.update(original, **case["environment"])
+    for name in [name for name in sys.modules if name.partition(".")[0] == "app"]:
+        del sys.modules[name]
+    stdout, stderr, returncode = io.StringIO(), io.StringIO(), 0
+    with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+        try:
+            exec(compile(case["code"], "<string>", "exec"), {"__name__": "__main__"})
+        except BaseException:
+            traceback.print_exc()
+            returncode = 1
+    results.append([returncode, stdout.getvalue(), stderr.getvalue()])
+print(json.dumps(results))
+"""
 
 
-@pytest.fixture(scope="module")
-def source(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    root = tmp_path_factory.mktemp("services-source")
-    shutil.copyfile(_ROOT / "copier.yml", root / "copier.yml")
-    shutil.copytree(
-        _ROOT / "packages/starter/template", root / "packages/starter/template"
+@dataclass(frozen=True, kw_only=True, slots=True)
+class _Probe:
+    """One settings-only probe that may share an interpreter with others.
+
+    Attributes:
+        code: Source run as ``__main__``.
+        environment: Variables over the harness defaults, as sorted pairs.
+        workdir: Working directory of the probe; the render when unset.
+    """
+
+    code: str
+    environment: tuple[tuple[str, str], ...] = ()
+    workdir: Path | None = None
+
+
+def _probe(
+    code: str,
+    environment: Mapping[str, str] | None = None,
+    *,
+    workdir: Path | None = None,
+) -> _Probe:
+    return _Probe(
+        code=code,
+        environment=tuple(sorted((environment or {}).items())),
+        workdir=workdir,
     )
-    return root
 
 
-def _render(*, source: Path, destination: Path, **answers: str) -> Path:
-    run_copy(
-        str(source),
-        destination,
-        data={"service": "api", "kit_commit": _COMMIT, **answers},
-        defaults=True,
-        quiet=True,
-    )
-    return destination
+def _answers(**answers: str) -> dict[str, str]:
+    return {"service": "api", "kit_commit": _COMMIT, **answers}
+
+
+def _environment(**environment: str) -> dict[str, str]:
+    return {
+        **{
+            key: value
+            for key, value in os.environ.items()
+            if not key.startswith("APP_")
+        },
+        "PYTHONPATH": "src",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "APP_ENVIRONMENT": "test",
+        **environment,
+    }
+
+
+def _checked(
+    result: subprocess.CompletedProcess[str], case: str = ""
+) -> subprocess.CompletedProcess[str]:
+    output = result.stdout + result.stderr
+    assert result.returncode == 0, f"{case}: {output}" if case else output
+    assert "No Python files found" not in output
+    return result
 
 
 def _run(
     *, project: Path, code: str, **environment: str
 ) -> subprocess.CompletedProcess[str]:
-    result = subprocess.run(  # noqa: S603 - fixed offline Python probes
-        [sys.executable, "-c", code],
+    return _checked(
+        subprocess.run(  # noqa: S603 - fixed offline Python probes
+            [sys.executable, "-c", code],
+            cwd=project,
+            env=_environment(**environment),
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=_TIMEOUT_SECONDS,
+        )
+    )
+
+
+def _run_batch(
+    project: Path, probes: Iterable[_Probe]
+) -> dict[_Probe, subprocess.CompletedProcess[str]]:
+    """Run ``probes`` in one launch; each result reads as its own launch would."""
+    cases = list(dict.fromkeys(probes))
+    launch = subprocess.run(  # noqa: S603 - fixed offline Python probes
+        [sys.executable, "-c", _PROBE_BATCH],
         cwd=project,
-        env={
-            **{
-                key: value
-                for key, value in os.environ.items()
-                if not key.startswith("APP_")
-            },
-            "PYTHONPATH": "src",
-            "PYTHONDONTWRITEBYTECODE": "1",
-            "APP_ENVIRONMENT": "test",
-            **environment,
-        },
+        env=_environment(),
+        input=json.dumps(
+            [
+                {
+                    "code": probe.code,
+                    "environment": dict(probe.environment),
+                    "workdir": None if probe.workdir is None else str(probe.workdir),
+                }
+                for probe in cases
+            ]
+        ),
         capture_output=True,
         text=True,
         check=False,
         timeout=_TIMEOUT_SECONDS,
     )
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert "No Python files found" not in result.stdout + result.stderr
-    return result
+    if launch.returncode:
+        return dict.fromkeys(cases, launch)
+    return {
+        probe: subprocess.CompletedProcess(
+            [sys.executable, "-c", probe.code],
+            returncode,
+            stdout,
+            stderr + launch.stderr,
+        )
+        for probe, (returncode, stdout, stderr) in zip(
+            cases, json.loads(launch.stdout.splitlines()[-1]), strict=True
+        )
+    }
 
 
 @pytest.mark.parametrize("commit", ["", "main", "A" * 40, "0" * 40, "a" * 39])
 def test_api_requires_an_explicit_reviewed_commit(
-    source: Path, tmp_path: Path, commit: str
+    renders: Renders, commit: str
 ) -> None:
     with pytest.raises(ValueError, match=r"reviewed.*40"):
-        _render(source=source, destination=tmp_path / "app", kit_commit=commit)
+        renders.shared(_answers(kit_commit=commit))
 
 
 @pytest.mark.parametrize(("option", "selection"), _OPTIONS.items())
 def test_executable_services_require_api(
-    source: Path, tmp_path: Path, option: str, selection: str
+    renders: Renders, option: str, selection: str
 ) -> None:
     with pytest.raises(ValueError, match="requires service=api"):
-        _render(
-            source=source,
-            destination=tmp_path / "app",
-            service="none",
-            **{option: selection},
-        )
+        renders.shared(_answers(service="none", **{option: selection}))
 
 
-@pytest.mark.parametrize("stage", ["local", "dev", "test", "staging", "prod"])
-def test_generated_settings_require_explicit_supported_environment(
-    source: Path, tmp_path: Path, stage: str
-) -> None:
-    project = _render(source=source, destination=tmp_path / "app")
-    _run(
-        project=project,
-        code=f"""
+_SUPPORTED_STAGES = ("local", "dev", "test", "staging", "prod")
+_UNSUPPORTED_STAGES = (None, "", "production", "DEV", "unknown")
+
+
+def _supported_stage(stage: str) -> _Probe:
+    return _probe(
+        f"""
 from app.settings import load_settings
 assert load_settings().environment.value == {stage!r}
 """,
-        APP_ENVIRONMENT=stage,
+        {"APP_ENVIRONMENT": stage},
     )
+
+
+def _unsupported_stage(stage: str | None) -> _Probe:
+    return _probe(
+        f"""
+import os, traceback
+from app.settings import load_settings, ConfigurationError
+os.environ.pop("APP_ENVIRONMENT", None)
+value = {stage!r}
+if value is not None:
+    os.environ["APP_ENVIRONMENT"] = value
+try:
+    load_settings()
+except ConfigurationError as error:
+    assert error.fields == ("APP_ENVIRONMENT",)
+    print(traceback.format_exc())
+else:
+    raise AssertionError("Invalid environment accepted")
+""",
+    )
+
+
+@pytest.fixture(scope="module")
+def stage_probes(renders: Renders) -> dict[_Probe, subprocess.CompletedProcess[str]]:
+    """Run every supported and unsupported stage probe of the default render."""
+    return _run_batch(
+        renders.shared(_answers()),
+        [
+            *map(_supported_stage, _SUPPORTED_STAGES),
+            *map(_unsupported_stage, _UNSUPPORTED_STAGES),
+        ],
+    )
+
+
+@pytest.mark.parametrize("stage", _SUPPORTED_STAGES)
+def test_generated_settings_require_explicit_supported_environment(
+    stage_probes: dict[_Probe, subprocess.CompletedProcess[str]], stage: str
+) -> None:
+    _checked(stage_probes[_supported_stage(stage)])
 
 
 @pytest.mark.parametrize("iac", ["none", "bicep", "terraform"])
 @pytest.mark.parametrize("ci", ["github", "azure-devops"])
 def test_generated_stage_env_examples_start_without_azure(
-    source: Path, tmp_path: Path, iac: str, ci: str
+    renders: Renders, tmp_path: Path, iac: str, ci: str
 ) -> None:
-    project = _render(source=source, destination=tmp_path / "app", iac=iac, ci=ci)
+    project = renders.copy(_answers(iac=iac, ci=ci), tmp_path / "app")
     _run(
         project=project,
         code="""
@@ -166,17 +285,17 @@ _REMOTE_STAGE_VALUES = {
 
 @pytest.mark.parametrize("iac", ["none", "bicep", "terraform"])
 def test_stage_env_examples_keep_remote_service_configuration_explicit(
-    source: Path, tmp_path: Path, iac: str
+    renders: Renders, tmp_path: Path, iac: str
 ) -> None:
-    project = _render(
-        source=source,
-        destination=tmp_path / "app",
+    answers = _answers(
         iac=iac,
         data="postgresql",
         cache="redis" if iac == "none" else "none",
         auth="entra-bearer",
         ai_service="text",
     )
+    project = renders.shared(answers)
+    probes: dict[str, _Probe] = {}
     for stage in ("dev", "test", "staging", "prod"):
         example = project / f".env.{stage}.example"
         values = dict(
@@ -210,11 +329,11 @@ def test_stage_env_examples_keep_remote_service_configuration_explicit(
         assert blanks <= _REMOTE_STAGE_VALUES.keys()
         completed = {key: _REMOTE_STAGE_VALUES[key] for key in blanks}
         completed["APP_AUTH_SCOPES"] = '["access"]'
-        shutil.copyfile(example, project / ".env")
+        workdir = renders.copy(answers, tmp_path / stage)
+        shutil.copyfile(example, workdir / ".env")
         # The stage must come from the selected file, not the harness default.
-        _run(
-            project=project,
-            code=f"""
+        probes[stage] = _probe(
+            f"""
 import os
 from app.settings import ConfigurationError, load_settings
 del os.environ["APP_ENVIRONMENT"]
@@ -227,32 +346,18 @@ else:
 os.environ.update({completed!r})
 assert load_settings().environment.value == {stage!r}
 """,
+            workdir=workdir,
         )
+    results = _run_batch(project, probes.values())
+    for stage, probe in probes.items():
+        _checked(results[probe], stage)
 
 
-@pytest.mark.parametrize("stage", [None, "", "production", "DEV", "unknown"])
+@pytest.mark.parametrize("stage", _UNSUPPORTED_STAGES)
 def test_generated_settings_reject_missing_or_unknown_environment(
-    source: Path, tmp_path: Path, stage: str | None
+    stage_probes: dict[_Probe, subprocess.CompletedProcess[str]], stage: str | None
 ) -> None:
-    project = _render(source=source, destination=tmp_path / "app")
-    result = _run(
-        project=project,
-        code=f"""
-import os, traceback
-from app.settings import load_settings, ConfigurationError
-os.environ.pop("APP_ENVIRONMENT", None)
-value = {stage!r}
-if value is not None:
-    os.environ["APP_ENVIRONMENT"] = value
-try:
-    load_settings()
-except ConfigurationError as error:
-    assert error.fields == ("APP_ENVIRONMENT",)
-    print(traceback.format_exc())
-else:
-    raise AssertionError("Invalid environment accepted")
-""",
-    )
+    result = _checked(stage_probes[_unsupported_stage(stage)])
     assert "Invalid APP_" in result.stdout
 
 
@@ -262,45 +367,30 @@ _AI_ENTRA_ENV = {
     "APP_AI_ENTRA_AUTHENTICATION": "true",
     "APP_AI_MANAGED_IDENTITY_CLIENT_ID": "33333333-3333-4333-8333-333333333333",
 }
-
-
-def test_generated_ai_settings_accept_explicit_keyless_authentication(
-    source: Path, tmp_path: Path
-) -> None:
-    project = _render(source=source, destination=tmp_path / "app", ai_service="text")
-    _run(
-        project=project,
-        code="""
+_AI_KEYLESS = _probe(
+    """
 from app.settings import load_settings
 settings = load_settings()
 assert settings.text_config().entra_authentication is True
 assert settings.text_config().api_key is None
 """,
-        APP_ENVIRONMENT="test",
-        **_AI_ENTRA_ENV,
-    )
-
-
-@pytest.mark.parametrize(
-    ("field", "value"),
-    [
-        ("APP_AI_API_KEY", ""),
-        ("APP_AI_API_KEY", _SENSITIVE_MARKER),
-        ("APP_AI_MANAGED_IDENTITY_CLIENT_ID", None),
-        ("APP_AI_MANAGED_IDENTITY_CLIENT_ID", _SENSITIVE_MARKER),
-        ("APP_AI_ENTRA_AUTHENTICATION", "false"),
-        ("APP_AI_API_BASE", "https://provider.invalid"),
-        ("APP_AI_MODEL", "azure/deployment"),
-        ("APP_AI_API_VERSION", "2024-10-21"),
-    ],
+    {"APP_ENVIRONMENT": "test", **_AI_ENTRA_ENV},
 )
-def test_generated_ai_rejects_conflicting_authentication_safely(
-    source: Path, tmp_path: Path, field: str, value: str | None
-) -> None:
-    project = _render(source=source, destination=tmp_path / "app", ai_service="text")
-    result = _run(
-        project=project,
-        code=f"""
+_AI_CONFLICTS = (
+    ("APP_AI_API_KEY", ""),
+    ("APP_AI_API_KEY", _SENSITIVE_MARKER),
+    ("APP_AI_MANAGED_IDENTITY_CLIENT_ID", None),
+    ("APP_AI_MANAGED_IDENTITY_CLIENT_ID", _SENSITIVE_MARKER),
+    ("APP_AI_ENTRA_AUTHENTICATION", "false"),
+    ("APP_AI_API_BASE", "https://provider.invalid"),
+    ("APP_AI_MODEL", "azure/deployment"),
+    ("APP_AI_API_VERSION", "2024-10-21"),
+)
+
+
+def _ai_conflict(field: str, value: str | None) -> _Probe:
+    return _probe(
+        f"""
 import os, traceback
 from app.settings import load_settings, ConfigurationError
 os.environ.pop({field!r}, None)
@@ -314,10 +404,168 @@ except ConfigurationError:
 else:
     raise AssertionError("Conflicting AI configuration accepted")
 """,
-        APP_ENVIRONMENT="test",
-        **_AI_ENTRA_ENV,
+        {"APP_ENVIRONMENT": "test", **_AI_ENTRA_ENV},
     )
+
+
+@pytest.fixture(scope="module")
+def ai_probes(renders: Renders) -> dict[_Probe, subprocess.CompletedProcess[str]]:
+    """Run the keyless and every conflicting AI settings probe of one render."""
+    return _run_batch(
+        renders.shared(_answers(ai_service="text")),
+        [_AI_KEYLESS, *(_ai_conflict(*conflict) for conflict in _AI_CONFLICTS)],
+    )
+
+
+def test_generated_ai_settings_accept_explicit_keyless_authentication(
+    ai_probes: dict[_Probe, subprocess.CompletedProcess[str]],
+) -> None:
+    _checked(ai_probes[_AI_KEYLESS])
+
+
+@pytest.mark.parametrize(("field", "value"), _AI_CONFLICTS)
+def test_generated_ai_rejects_conflicting_authentication_safely(
+    ai_probes: dict[_Probe, subprocess.CompletedProcess[str]],
+    field: str,
+    value: str | None,
+) -> None:
+    result = _checked(ai_probes[_ai_conflict(field, value)])
     assert _SENSITIVE_MARKER not in result.stdout
+
+
+_AI_GATEWAY_ENV = {
+    "APP_AI_MODEL": "gateway/review-job",
+    "APP_AI_API_BASE": "https://gateway.invalid/team-a/v1/",
+    "APP_AI_API_KEY": "synthetic-virtual-key",
+}
+_AI_GATEWAY_CONFLICTS = (
+    ("APP_AI_API_KEY", ""),
+    ("APP_AI_API_VERSION", "preview"),
+    ("APP_AI_API_VERSION", "latest"),
+    ("APP_AI_API_VERSION", ""),
+    ("APP_AI_ENTRA_AUTHENTICATION", "true"),
+    ("APP_AI_MANAGED_IDENTITY_CLIENT_ID", "33333333-3333-4333-8333-333333333333"),
+    ("APP_AI_API_BASE", "http://gateway.invalid/v1"),
+)
+
+
+def _gateway_conflict(field: str, value: str) -> _Probe:
+    environment = {**_AI_GATEWAY_ENV, field: value}
+    if field == "APP_AI_ENTRA_AUTHENTICATION":
+        environment["APP_AI_MANAGED_IDENTITY_CLIENT_ID"] = (
+            "33333333-3333-4333-8333-333333333333"
+        )
+    return _probe(
+        """
+import importlib.abc, sys, traceback
+class Forbidden(importlib.abc.MetaPathFinder):
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname.partition(".")[0] in {
+            "openai", "azure", "litellm", "anthropic", "mistralai"
+        }:
+            raise AssertionError("Configuration must fail before SDK import")
+sys.meta_path.insert(0, Forbidden())
+from app.settings import ConfigurationError
+try:
+    import app.main
+except ConfigurationError as error:
+    assert "APP_AI_" in str(error)
+    assert error.__context__ is None
+    print(traceback.format_exc())
+else:
+    raise AssertionError("Conflicting gateway configuration accepted")
+""",
+        environment,
+    )
+
+
+@pytest.fixture(scope="module")
+def gateway_probes(renders: Renders) -> dict[_Probe, subprocess.CompletedProcess[str]]:
+    return _run_batch(
+        renders.shared(_answers(ai_service="text")),
+        [_gateway_conflict(*conflict) for conflict in _AI_GATEWAY_CONFLICTS],
+    )
+
+
+@pytest.mark.parametrize(("field", "value"), _AI_GATEWAY_CONFLICTS)
+def test_generated_gateway_rejects_conflicts_before_loading_sdks(
+    gateway_probes: dict[_Probe, subprocess.CompletedProcess[str]],
+    field: str,
+    value: str,
+) -> None:
+    result = _checked(gateway_probes[_gateway_conflict(field, value)])
+    assert _AI_GATEWAY_ENV["APP_AI_API_KEY"] not in result.stdout
+    assert _AI_GATEWAY_ENV["APP_AI_API_BASE"] not in result.stdout
+
+
+def test_generated_gateway_uses_existing_runtime_without_provider_sdks(
+    renders: Renders,
+) -> None:
+    _run(
+        project=renders.shared(_answers(ai_service="text")),
+        code="""
+import asyncio, importlib.abc, json, socket, sys
+from unittest.mock import patch
+import httpx, openai
+from platform_kit_runtime.ai import AIMessage, AIRole, TextRequest
+class Forbidden(importlib.abc.MetaPathFinder):
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname.partition(".")[0] in {
+            "azure", "litellm", "anthropic", "mistralai"
+        }:
+            raise AssertionError("Gateway loaded a provider SDK")
+sys.meta_path.insert(0, Forbidden())
+sent = []
+def handle(request):
+    sent.append(request)
+    assert str(request.url) == "https://gateway.invalid/team-a/v1/chat/completions"
+    assert request.headers["authorization"] == "Bearer synthetic-virtual-key"
+    assert json.loads(request.content) == {
+        "model": "review-job",
+        "messages": [{"role": "system", "content": "synthetic instruction"},
+                     {"role": "user", "content": "synthetic prompt"}],
+        "max_tokens": 64, "n": 1, "stream": False,
+    }
+    return httpx.Response(200, json={
+        "id": "offline", "object": "chat.completion", "created": 1,
+        "model": "review-job",
+        "choices": [{"index": 0, "finish_reason": "stop",
+                     "message": {"role": "assistant", "content": "answer"}}],
+        "usage": {"prompt_tokens": 1, "completion_tokens": 2, "total_tokens": 3},
+    })
+def no_network(*args, **kwargs):
+    raise AssertionError("Gateway test attempted network access")
+async def check():
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
+        original = openai.AsyncOpenAI
+        def client(**kwargs):
+            bound = original(**kwargs, http_client=http)
+            # Cold lazy SDK imports are setup for this wire probe, not inference.
+            _ = bound.chat.completions
+            return bound
+        with patch.object(openai, "AsyncOpenAI", client):
+            from app.main import app
+            assert not sent
+            async with app.router.lifespan_context(app):
+                assert not sent
+                result = await app.state.text_generator.generate(request=TextRequest(
+                    messages=(
+                        AIMessage(role=AIRole.SYSTEM, content="synthetic instruction"),
+                        AIMessage(role=AIRole.USER, content="synthetic prompt"),
+                    ), max_output_tokens=64,
+                ))
+                assert result.text == "answer"
+                assert result.usage.total_tokens == 3
+            assert not hasattr(app.state, "text_generator")
+    assert len(sent) == 1
+with asyncio.Runner() as runner:
+    runner.get_loop()
+    with patch("socket.socket.connect", no_network), \\
+         patch("socket.getaddrinfo", no_network):
+        runner.run(check())
+""",
+        **_AI_GATEWAY_ENV,
+    )
 
 
 _AI_ENTRA_LIFECYCLE_PROBE = """
@@ -373,9 +621,9 @@ print(json.dumps(events))
 
 @pytest.mark.parametrize("fail_startup", [False, True])
 def test_generated_ai_owns_explicit_renewable_credential_lifecycle(
-    source: Path, tmp_path: Path, fail_startup: bool
+    renders: Renders, fail_startup: bool
 ) -> None:
-    project = _render(source=source, destination=tmp_path / "app", ai_service="text")
+    project = renders.shared(_answers(ai_service="text"))
     result = _run(
         project=project,
         code=_AI_ENTRA_LIFECYCLE_PROBE,
@@ -402,29 +650,124 @@ def test_generated_ai_owns_explicit_renewable_credential_lifecycle(
     ],
 )
 def test_features_select_only_required_dependencies_and_guidance(
-    source: Path,
-    tmp_path: Path,
+    renders: Renders,
     answers: dict[str, str],
     extras: list[str],
     suffix: str,
 ) -> None:
-    project = _render(source=source, destination=tmp_path / "app", **answers)
-    manifest = tomllib.loads((project / "pyproject.toml").read_text())
+    project = renders.shared(_answers(**answers))
+    manifest = tomllib.loads((project / "pyproject.toml").read_text(encoding="utf-8"))
     qualifier = f"[{','.join(extras)}]" if extras else ""
     assert manifest["project"]["dependencies"][0].startswith(
         f"platform-kit-runtime{qualifier}>="
     )
     assert manifest["tool"]["uv"]["sources"]["platform-kit-runtime"]["rev"] == _COMMIT
-    apm = yaml.safe_load((project / "apm.yml").read_text())
+    apm = yaml.safe_load((project / "apm.yml").read_text(encoding="utf-8"))
     assert apm["dependencies"]["apm"] == [
         f"lfr-ai/agent-kit/profiles/starters/backend{suffix}#v0.1.0"
     ]
-    compose = yaml.safe_load((project / "compose.yaml").read_text())
-    assert set(compose["services"]) == {
+    compose = yaml.safe_load((project / "compose.yaml").read_text(encoding="utf-8"))
+    expected_services = {
         "app",
         *({"postgres"} if answers.get("data") else set()),
         *({"redis"} if answers.get("cache") else set()),
     }
+    assert set(compose["services"]) == expected_services
+    services = compose["services"]
+    expected_dependencies = {}
+    if "postgres" in services:
+        postgres = services["postgres"]
+        assert postgres["profiles"] == ["postgres"]
+        assert postgres["security_opt"] == ["no-new-privileges:true"]
+        assert postgres["healthcheck"]["test"][0] == "CMD-SHELL"
+        expected_dependencies["postgres"] = {
+            "condition": "service_healthy",
+            "required": False,
+        }
+    if "redis" in services:
+        redis = services["redis"]
+        assert redis["profiles"] == ["redis"]
+        assert redis["security_opt"] == ["no-new-privileges:true"]
+        assert redis["healthcheck"]["test"] == ["CMD", "redis-cli", "ping"]
+        expected_dependencies["redis"] = {
+            "condition": "service_healthy",
+            "required": False,
+        }
+    assert services["app"].get("depends_on", {}) == expected_dependencies
+    for name, service in services.items():
+        assert "ports" not in service, name
+        assert "env_file" not in service, name
+    override = yaml.safe_load(
+        (project / "compose.override.yaml").read_text(encoding="utf-8")
+    )
+    assert set(override["services"]) == expected_services
+    for name, service in override["services"].items():
+        # Only the app gets development settings; data services just publish.
+        allowed = {"env_file", "ports", "develop"} if name == "app" else {"ports"}
+        assert set(service) <= allowed, name
+        assert all(port.startswith("127.0.0.1:") for port in service["ports"]), name
+
+
+def test_compose_optional_services_are_inactive_by_default(
+    docker_compose: str, renders: Renders, tmp_path: Path
+) -> None:
+    project = renders.copy(_answers(data="postgresql", cache="redis"), tmp_path / "app")
+    (project / ".env").write_text(
+        "APP_POSTGRES_USER=app\n"
+        "APP_POSTGRES_DATABASE=app\n"
+        "APP_POSTGRES_PASSWORD=local-only\n",
+        encoding="utf-8",
+    )
+    environment = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith(("APP_", "COMPOSE_", "LOCAL_"))
+    }
+
+    for profile_args, expected_services in (
+        ([], {"app"}),
+        (["--profile", "*"], {"app", "postgres", "redis"}),
+    ):
+        result = subprocess.run(  # noqa: S603 - fixed local Compose model probe
+            [
+                docker_compose,
+                "compose",
+                *profile_args,
+                "config",
+                "--format",
+                "json",
+            ],
+            cwd=project,
+            env=environment,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=_TIMEOUT_SECONDS,
+        )
+        assert result.returncode == 0, result.stderr
+        assert set(json.loads(result.stdout)["services"]) == expected_services
+
+
+def test_compose_interpolates_postgres_settings_without_its_profile(
+    docker_compose: str, renders: Renders, tmp_path: Path
+) -> None:
+    project = renders.copy(_answers(data="postgresql"), tmp_path / "app")
+    result = subprocess.run(  # noqa: S603 - fixed local Compose model probe
+        [docker_compose, "compose", "config", "--quiet"],
+        cwd=project,
+        env={
+            key: value
+            for key, value in os.environ.items()
+            if not key.startswith(("APP_", "COMPOSE_"))
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=_TIMEOUT_SECONDS,
+    )
+    # The README tells users to set these first; an inactive profile does not help.
+    assert result.returncode != 0
+    assert "APP_POSTGRES_" in result.stderr
 
 
 @pytest.mark.parametrize(
@@ -432,27 +775,28 @@ def test_features_select_only_required_dependencies_and_guidance(
     [("APP_POSTGRES_PORT=55432\n", "55432"), ("", "5432")],
 )
 def test_compose_postgres_host_port_follows_settings(
-    source: Path, tmp_path: Path, port_setting: str, published_port: str
+    docker_compose: str,
+    renders: Renders,
+    tmp_path: Path,
+    port_setting: str,
+    published_port: str,
 ) -> None:
-    docker = shutil.which("docker")
-    if (
-        docker is None
-        or subprocess.run(  # noqa: S603 - fixed Compose availability probe
-            [docker, "compose", "version"],
-            capture_output=True,
-            check=False,
-            timeout=_TIMEOUT_SECONDS,
-        ).returncode
-    ):
-        pytest.skip("Docker Compose is unavailable")
-    project = _render(source=source, destination=tmp_path / "app", data="postgresql")
+    project = renders.copy(_answers(data="postgresql"), tmp_path / "app")
     (project / ".env").write_text(
         f"{port_setting}APP_POSTGRES_USER=app\n"
         "APP_POSTGRES_DATABASE=app\nAPP_POSTGRES_PASSWORD=local-only\n",
         encoding="utf-8",
     )
     result = subprocess.run(  # noqa: S603 - fixed local Compose model probe
-        [docker, "compose", "--profile", "postgres", "config", "--format", "json"],
+        [
+            docker_compose,
+            "compose",
+            "--profile",
+            "postgres",
+            "config",
+            "--format",
+            "json",
+        ],
         cwd=project,
         env={
             key: value
@@ -466,8 +810,10 @@ def test_compose_postgres_host_port_follows_settings(
     )
     assert result.returncode == 0, result.stderr
     services = json.loads(result.stdout)["services"]
-    published = [port["published"] for port in services["postgres"]["ports"]]
-    assert published == [published_port]
+    published = [
+        (port["host_ip"], port["published"]) for port in services["postgres"]["ports"]
+    ]
+    assert published == [("127.0.0.1", published_port)]
     environment = services["app"]["environment"]
     assert environment["APP_POSTGRES_HOST"] == "postgres"
     assert environment["APP_POSTGRES_PORT"] == "5432"
@@ -481,26 +827,20 @@ def test_compose_postgres_host_port_follows_settings(
     ],
 )
 def test_compose_loopback_host_ports_follow_local_settings(
-    source: Path, tmp_path: Path, port_settings: str, app_port: str, redis_port: str
+    docker_compose: str,
+    renders: Renders,
+    tmp_path: Path,
+    port_settings: str,
+    app_port: str,
+    redis_port: str,
 ) -> None:
-    docker = shutil.which("docker")
-    if (
-        docker is None
-        or subprocess.run(  # noqa: S603 - fixed Compose availability probe
-            [docker, "compose", "version"],
-            capture_output=True,
-            check=False,
-            timeout=_TIMEOUT_SECONDS,
-        ).returncode
-    ):
-        pytest.skip("Docker Compose is unavailable")
-    project = _render(source=source, destination=tmp_path / "app", cache="redis")
+    project = renders.copy(_answers(cache="redis"), tmp_path / "app")
     example = (project / ".env.example").read_text(encoding="utf-8")
     assert "# LOCAL_APP_PORT=8080\n" in example
     assert "# LOCAL_REDIS_PORT=6379\n" in example
     (project / ".env").write_text(port_settings, encoding="utf-8")
     result = subprocess.run(  # noqa: S603 - fixed local Compose model probe
-        [docker, "compose", "--profile", "redis", "config", "--format", "json"],
+        [docker_compose, "compose", "--profile", "redis", "config", "--format", "json"],
         cwd=project,
         env={
             key: value
@@ -544,16 +884,16 @@ print(json.dumps({"statuses": asyncio.run(check()), "modules": list(sys.modules)
 
 
 def test_default_is_local_and_emits_sanitized_structured_access_logs(
-    source: Path, tmp_path: Path
+    renders: Renders,
 ) -> None:
-    project = _render(source=source, destination=tmp_path / "app")
+    project = renders.shared(_answers())
     result = _run(project=project, code=_BASE_PROBE)
     payload = json.loads(result.stdout.splitlines()[-1])
     assert payload["statuses"] == [200, 200, 404]
     loaded = payload["modules"]
     assert not any(
         name.split(".")[0]
-        in {"redis", "sqlalchemy", "asyncpg", "jwt", "msal", "litellm"}
+        in {"redis", "sqlalchemy", "asyncpg", "jwt", "msal", "openai"}
         for name in loaded
     )
     assert result.stderr == ""
@@ -584,19 +924,17 @@ def test_default_is_local_and_emits_sanitized_structured_access_logs(
         "instance",
         "failure_reason",
     }
-    taskfile = yaml.safe_load((project / "Taskfile.yml").read_text())
+    taskfile = yaml.safe_load((project / "Taskfile.yml").read_text(encoding="utf-8"))
     assert "apm" not in str(taskfile["tasks"]["local:setup"])
     assert "--no-access-log" in str(taskfile["tasks"]["start"])
-    assert "--no-access-log" in (project / "Dockerfile").read_text()
+    assert "--no-access-log" in (project / "Dockerfile").read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize(("option", "selection"), _OPTIONS.items())
 def test_enabled_features_fail_safely_without_configuration(
-    source: Path, tmp_path: Path, option: str, selection: str
+    renders: Renders, option: str, selection: str
 ) -> None:
-    project = _render(
-        source=source, destination=tmp_path / "app", **{option: selection}
-    )
+    project = renders.shared(_answers(**{option: selection}))
     result = _run(
         project=project,
         code="""
@@ -630,6 +968,7 @@ _FEATURE_ENV = {
     "APP_AUTH_SCOPES": '["access"]',
     "APP_AI_MODEL": "openai/synthetic",
     "APP_AI_API_KEY": "synthetic-key",
+    "APP_AI_API_BASE": "https://provider.invalid/openai/v1/",
 }
 
 _LIFECYCLE_PROBE = """
@@ -726,9 +1065,9 @@ print(json.dumps({"statuses": statuses, "events": events}))
 
 @pytest.mark.parametrize("fail_startup", [False, True])
 def test_selected_services_use_runtime_factories_and_close_resources(
-    source: Path, tmp_path: Path, fail_startup: bool
+    renders: Renders, fail_startup: bool
 ) -> None:
-    project = _render(source=source, destination=tmp_path / "app", **_OPTIONS)
+    project = renders.shared(_answers(**_OPTIONS))
     environment = {**_FEATURE_ENV, **({"FAIL_STARTUP": "1"} if fail_startup else {})}
     result = json.loads(
         _run(project=project, code=_LIFECYCLE_PROBE, **environment).stdout.splitlines()[
@@ -747,8 +1086,8 @@ def test_selected_services_use_runtime_factories_and_close_resources(
         assert events.count("redis.hit") == 6
 
 
-def test_redis_requires_an_explicit_policy(source: Path, tmp_path: Path) -> None:
-    project = _render(source=source, destination=tmp_path / "app", cache="redis")
+def test_redis_requires_an_explicit_policy(renders: Renders) -> None:
+    project = renders.shared(_answers(cache="redis"))
     result = _run(
         project=project,
         code="""
@@ -768,11 +1107,11 @@ else:
 
 @pytest.mark.parametrize("iac", ["none", "bicep", "terraform"])
 def test_full_generated_service_passes_its_own_checks_offline(
-    source: Path, tmp_path: Path, iac: str
+    renders: Renders, tmp_path: Path, iac: str
 ) -> None:
     deployable = {"cache": "none", "telemetry": "application-insights"}
     options = {**_OPTIONS, **(deployable if iac != "none" else {})}
-    project = _render(source=source, destination=tmp_path / "app", iac=iac, **options)
+    project = renders.copy(_answers(iac=iac, **options), tmp_path / "app")
     environment = {
         **{
             key: value
@@ -785,7 +1124,7 @@ def test_full_generated_service_passes_its_own_checks_offline(
     }
     # Mirror the generated Taskfile's lint scope, then hold the rendered code to
     # the same naming, magic-number and docstring rules as the kit's sources.
-    code = ["src", *(["scripts"] if iac != "none" else [])]
+    code = ["src", "scripts"]
     for arguments in [
         ["-m", "ruff", "format", "--check", "--no-cache", *code, "tests"],
         ["-m", "ruff", "check", "--no-cache", *code, "tests"],
@@ -827,9 +1166,9 @@ print(json.dumps(True))
 
 
 def test_console_errors_keep_code_attribution_without_diagnostic_content(
-    source: Path, tmp_path: Path
+    renders: Renders,
 ) -> None:
-    project = _render(source=source, destination=tmp_path / "app")
+    project = renders.shared(_answers())
     result = _run(project=project, code=_DIAGNOSTIC_PROBE)
     assert result.stderr == ""
     assert _SENSITIVE_MARKER not in result.stdout
@@ -893,9 +1232,9 @@ print(json.dumps(results))
 
 
 def test_settings_diagnostics_identify_fields_without_values_or_context(
-    source: Path, tmp_path: Path
+    renders: Renders,
 ) -> None:
-    project = _render(source=source, destination=tmp_path / "app", **_OPTIONS)
+    project = renders.shared(_answers(**_OPTIONS))
     result = _run(project=project, code=_SETTINGS_DIAGNOSTIC_PROBE, **_FEATURE_ENV)
     assert _SENSITIVE_MARKER not in result.stdout + result.stderr
     for failure in json.loads(result.stdout.splitlines()[-1]):
@@ -962,9 +1301,9 @@ print(json.dumps(events))
 
 @pytest.mark.parametrize("fail_startup", [False, True])
 def test_postgresql_managed_identity_is_explicit_and_closed(
-    source: Path, tmp_path: Path, fail_startup: bool
+    renders: Renders, fail_startup: bool
 ) -> None:
-    project = _render(source=source, destination=tmp_path / "app", data="postgresql")
+    project = renders.shared(_answers(data="postgresql"))
     environment = {
         key: value
         for key, value in _FEATURE_ENV.items()
@@ -985,9 +1324,9 @@ def test_postgresql_managed_identity_is_explicit_and_closed(
 
 
 def test_postgresql_managed_identity_rejects_unsafe_or_implicit_settings(
-    source: Path, tmp_path: Path
+    renders: Renders,
 ) -> None:
-    project = _render(source=source, destination=tmp_path / "app", data="postgresql")
+    project = renders.shared(_answers(data="postgresql"))
     result = _run(
         project=project,
         code="""
@@ -1035,20 +1374,22 @@ print(json.dumps(fields))
 
 
 def test_readmes_link_the_deployment_guide_at_the_correct_location(
-    source: Path, tmp_path: Path
+    renders: Renders,
 ) -> None:
-    project = _render(source=source, destination=tmp_path / "app")
+    project = renders.shared(_answers())
     assert (
         f"https://github.com/lfr-ai/agent-kit/blob/{_COMMIT}/packages/starter/DEPLOYMENT.md"
-        in (project / "README.md").read_text()
+        in (project / "README.md").read_text(encoding="utf-8")
     )
-    assert "(DEPLOYMENT.md)" in (_ROOT / "packages/starter/README.md").read_text()
+    assert "(DEPLOYMENT.md)" in (_ROOT / "packages/starter/README.md").read_text(
+        encoding="utf-8"
+    )
 
 
 def test_postgresql_password_default_does_not_load_azure_identity(
-    source: Path, tmp_path: Path
+    renders: Renders,
 ) -> None:
-    project = _render(source=source, destination=tmp_path / "app", data="postgresql")
+    project = renders.shared(_answers(data="postgresql"))
     result = _run(
         project=project,
         code="""
@@ -1065,7 +1406,9 @@ print(json.dumps(not any(name.startswith("azure.identity") for name in sys.modul
         **_FEATURE_ENV,
     )
     assert json.loads(result.stdout) is True
-    runtime = tomllib.loads((_ROOT / "packages/runtime/pyproject.toml").read_text())
+    runtime = tomllib.loads(
+        (_ROOT / "packages/runtime/pyproject.toml").read_text(encoding="utf-8")
+    )
     assert any(
         dependency.startswith("azure-identity>=")
         for dependency in runtime["project"]["optional-dependencies"]["database"]
@@ -1089,15 +1432,13 @@ _AZURE_MONITOR_VARIABLES = {
     ],
 )
 def test_only_selected_telemetry_installs_azure_export(
-    source: Path, tmp_path: Path, iac: str, telemetry: str
+    renders: Renders, iac: str, telemetry: str
 ) -> None:
-    project = _render(
-        source=source, destination=tmp_path / "app", iac=iac, telemetry=telemetry
-    )
+    project = renders.shared(_answers(iac=iac, telemetry=telemetry))
     azure = telemetry == "application-insights"
-    dependencies = tomllib.loads((project / "pyproject.toml").read_text())["project"][
-        "dependencies"
-    ]
+    dependencies = tomllib.loads(
+        (project / "pyproject.toml").read_text(encoding="utf-8")
+    )["project"]["dependencies"]
     assert dependencies[0].startswith(
         f"platform-kit-runtime{'[telemetry]' if azure else ''}>="
     )
@@ -1105,21 +1446,17 @@ def test_only_selected_telemetry_installs_azure_export(
     assert ("azure-identity" in names) is azure
     assert any(name.startswith("azure-monitor-") for name in names) is azure
     for document in (".env.example", ".env.dev.example", ".env.prod.example"):
-        text = (project / document).read_text()
+        text = (project / document).read_text(encoding="utf-8")
         assert ("APPLICATIONINSIGHTS_CONNECTION_STRING" in text) is azure
 
 
 @pytest.mark.parametrize(("service", "iac"), [("none", "bicep"), ("api", "none")])
 def test_application_insights_requires_api_and_cloud(
-    source: Path, tmp_path: Path, service: str, iac: str
+    renders: Renders, service: str, iac: str
 ) -> None:
     with pytest.raises(ValueError, match="requires service=api and"):
-        _render(
-            source=source,
-            destination=tmp_path / "app",
-            service=service,
-            iac=iac,
-            telemetry="application-insights",
+        renders.shared(
+            _answers(service=service, iac=iac, telemetry="application-insights")
         )
 
 
@@ -1215,14 +1552,9 @@ print(json.dumps(True))
 
 
 def test_azure_deployment_exports_through_the_runtime_identity(
-    source: Path, tmp_path: Path
+    renders: Renders,
 ) -> None:
-    project = _render(
-        source=source,
-        destination=tmp_path / "app",
-        iac="bicep",
-        telemetry="application-insights",
-    )
+    project = renders.shared(_answers(iac="bicep", telemetry="application-insights"))
     result = _run(
         project=project, code=_AZURE_MONITOR_PROBE, **_AZURE_MONITOR_VARIABLES
     )
@@ -1249,14 +1581,9 @@ print(json.dumps({
 
 @pytest.mark.parametrize("telemetry", ["none", "application-insights"])
 def test_azure_starter_runs_locally_without_azure_sdks_or_tracing(
-    source: Path, tmp_path: Path, telemetry: str
+    renders: Renders, telemetry: str
 ) -> None:
-    project = _render(
-        source=source,
-        destination=tmp_path / "app",
-        iac="terraform",
-        telemetry=telemetry,
-    )
+    project = renders.shared(_answers(iac="terraform", telemetry=telemetry))
     result = _run(project=project, code=_LOCAL_PROBE)
     assert json.loads(result.stdout) == {"azure": [], "tracing": False}
 
@@ -1302,15 +1629,8 @@ print(json.dumps(results))
 """
 
 
-def test_azure_monitor_settings_fail_with_names_only(
-    source: Path, tmp_path: Path
-) -> None:
-    project = _render(
-        source=source,
-        destination=tmp_path / "app",
-        iac="bicep",
-        telemetry="application-insights",
-    )
+def test_azure_monitor_settings_fail_with_names_only(renders: Renders) -> None:
+    project = renders.shared(_answers(iac="bicep", telemetry="application-insights"))
     result = _run(project=project, code=_AZURE_MONITOR_SETTINGS_PROBE)
     assert _SENSITIVE_MARKER not in result.stdout + result.stderr
     failures = json.loads(result.stdout)
@@ -1321,8 +1641,8 @@ def test_azure_monitor_settings_fail_with_names_only(
         assert failure["context"] is False
 
 
-def test_none_ignores_azure_telemetry_environment(source: Path, tmp_path: Path) -> None:
-    project = _render(source=source, destination=tmp_path / "app", iac="bicep")
+def test_none_ignores_azure_telemetry_environment(renders: Renders) -> None:
+    project = renders.shared(_answers(iac="bicep"))
     _run(
         project=project,
         code="""
@@ -1343,14 +1663,9 @@ with TestClient(build_app()) as client:
 
 @pytest.mark.parametrize("failure", ["missing", "invalid", "existing"])
 def test_azure_initialization_failures_have_safe_diagnostics(
-    source: Path, tmp_path: Path, failure: str
+    renders: Renders, failure: str
 ) -> None:
-    project = _render(
-        source=source,
-        destination=tmp_path / "app",
-        iac="bicep",
-        telemetry="application-insights",
-    )
+    project = renders.shared(_answers(iac="bicep", telemetry="application-insights"))
     result = _run(
         project=project,
         code="""
@@ -1405,7 +1720,7 @@ assert closed == ([True] if mode == "invalid" else [])
 
 
 def test_real_azure_trace_exporter_constructs_without_other_pipelines(
-    source: Path, tmp_path: Path
+    renders: Renders,
 ) -> None:
     try:
         installed = find_spec("azure.monitor.opentelemetry.exporter") is not None
@@ -1413,12 +1728,7 @@ def test_real_azure_trace_exporter_constructs_without_other_pipelines(
         installed = False
     if not installed:
         pytest.skip("Azure trace exporter requires a reviewed root test dependency")
-    project = _render(
-        source=source,
-        destination=tmp_path / "app",
-        iac="bicep",
-        telemetry="application-insights",
-    )
+    project = renders.shared(_answers(iac="bicep", telemetry="application-insights"))
     _run(
         project=project,
         code="""

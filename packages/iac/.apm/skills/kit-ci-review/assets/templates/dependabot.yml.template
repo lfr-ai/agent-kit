@@ -9,15 +9,14 @@ updates:
     directory: /
     schedule:
       interval: weekly
-      day: monday
     cooldown:
       default-days: 14
+    # Minor and patch bumps share one pull request; majors arrive separately.
     groups:
       actions-minor-and-patch:
         update-types: [minor, patch]
     commit-message:
       prefix: ci
-    open-pull-requests-limit: 5
 
   # uv.lock and pyproject.toml are updated together.
   - package-ecosystem: uv
@@ -27,6 +26,7 @@ updates:
     cooldown:
       default-days: 14
     groups:
+      # Security fixes for every package arrive together in one pull request.
       python-security:
         applies-to: security-updates
         patterns: ["*"]

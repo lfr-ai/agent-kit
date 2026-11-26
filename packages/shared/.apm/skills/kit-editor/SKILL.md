@@ -57,7 +57,7 @@ license: MIT
 - Every committed setting is justified by shared output, visibility or tooling;
   no absolute path, credential, machine-scoped key or personal preference.
 - The wiring checker exits 0, and each editor task is `process` (or `shell`)
-  calling `task` with one declared target and `cwd` set to the workspace folder.
+  calling `task` with one declared target.
 - Default build and test groups are each assigned to at most one task.
 - Launch configurations reference no secrets, bind attach ports to loopback,
   and mirror a Taskfile target.

@@ -7,12 +7,11 @@ from typing import TYPE_CHECKING, Final
 import pytest
 
 from delivery_tools.catalog import ROOT
-from delivery_tools.documents import mapping, read_yaml
+from delivery_tools.documents import mapping, read_catalog_yaml, read_yaml
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-pytestmark = pytest.mark.unit
 WORKFLOWS: Final[Path] = ROOT.parents[1] / ".github/workflows"
 EXTENDS: Final[Path] = ROOT / "azure-devops/extends/azure-deploy.yml"
 STEPS: Final[Path] = ROOT / "azure-devops/steps/azure-deploy.yml"
@@ -72,6 +71,111 @@ def test_preview_stage_has_the_deploy_branch_gate() -> None:
     assert preview["condition"] == _deploy_stage()["condition"]
 
 
+def _deployment_job(prefix: str) -> dict[str, object]:
+    jobs = _stage(prefix)["jobs"]
+    assert isinstance(jobs, list)
+    assert len(jobs) == 1, "No unapproved sibling job may acquire Azure tokens"
+    job = mapping(jobs[0])
+    assert "deployment" in job, "Azure-token jobs must consume environment checks"
+    assert "job" not in job
+    assert "steps" not in job, "Steps must execute inside the deployment strategy"
+    return job
+
+
+def _deployment_steps(prefix: str) -> list[object]:
+    strategy = mapping(_deployment_job(prefix)["strategy"])
+    assert set(strategy) == {"runOnce"}
+    run_once = mapping(strategy["runOnce"])
+    assert set(run_once) == {"deploy"}, "No alternate hook may acquire preview tokens"
+    steps = mapping(run_once["deploy"])["steps"]
+    assert isinstance(steps, list)
+    return steps
+
+
+def test_preview_deployment_requires_the_same_environment_approval_as_deploy() -> None:
+    preview = _deployment_job("preview_")
+    deploy = _deployment_job("deploy_")
+    assert preview["deployment"] == "preview"
+    assert preview["environment"] == deploy["environment"] == "${{ environment.name }}"
+    assert preview["timeoutInMinutes"] == "${{ parameters.timeoutMinutes }}"
+    assert preview["workspace"] == {"clean": "all"}
+    assert _deployment_steps("preview_")
+
+
+def test_preview_deployment_keeps_guarded_template_and_saved_plan_wiring() -> None:
+    steps = _deployment_steps("preview_")
+    assert len(steps) == 2, "Checkout and the trusted template belong behind approval"
+    assert mapping(steps[0]) == {"checkout": "self", "persistCredentials": False}
+    template = mapping(steps[1])
+    assert template["template"] == "../steps/azure-deploy.yml"
+    parameters = mapping(template["parameters"])
+    assert parameters["mode"] == "preview"
+    for name in (
+        "environment",
+        "serviceConnection",
+        "parametersFile",
+        "resourceGroup",
+        "tfstateStorageAccount",
+    ):
+        field = "name" if name == "environment" else name
+        assert parameters[name] == f"${{{{ environment.{field} }}}}"
+    for name in (
+        "iac",
+        "workingDirectory",
+        "image",
+        "tfstateContainer",
+        "bicepVersion",
+        "terraformVersion",
+        "terraformSha256",
+        "deployBranch",
+    ):
+        assert parameters[name] == f"${{{{ parameters.{name} }}}}"
+
+
+def test_preview_publication_and_deploy_download_share_saved_plan_artifact() -> None:
+    steps = read_yaml(STEPS)["steps"]
+    assert isinstance(steps, list)
+    branches = {
+        key: value
+        for step in steps
+        for key, value in mapping(step).items()
+        if key.startswith("${{")
+    }
+    publish = branches["${{ if eq(parameters.mode, 'preview') }}"]
+    download = branches["${{ if eq(parameters.mode, 'deploy') }}"]
+    assert isinstance(publish, list)
+    assert isinstance(download, list)
+    (publication,) = map(mapping, publish)
+    (consumption,) = map(mapping, download)
+    artifact = "delivery-azure-deploy-${{ parameters.environment }}"
+    assert publication["publish"] == f"$(Pipeline.Workspace)/{artifact}"
+    assert publication["artifact"] == consumption["artifact"] == artifact
+    assert consumption["download"] == "current"
+    # Without a download step, the preview deployment job fetches every run artifact.
+    first_keys = [next(iter(mapping(step))) for step in steps]
+    deploy = first_keys.index("${{ if eq(parameters.mode, 'deploy') }}")
+    assert steps[deploy + 1] == {"${{ else }}": [{"download": "none"}]}
+    terraform = branches["${{ if eq(parameters.iac, 'terraform') }}"]
+    assert isinstance(terraform, list)
+    (azure_cli,) = (
+        mapping(step) for step in terraform if mapping(step).get("task") == "AzureCLI@2"
+    )
+    assert mapping(azure_cli["env"])["ARTIFACT"] == f"$(Pipeline.Workspace)/{artifact}"
+    script = str(mapping(azure_cli["inputs"])["inlineScript"])
+    assert '"-out=${ARTIFACT}/tfplan"' in script
+    assert 'terraform apply -input=false "${ARTIFACT}/tfplan"' in script
+
+
+def test_github_preview_remains_bound_to_the_deploy_environment() -> None:
+    jobs = mapping(read_catalog_yaml(GITHUB_DEPLOY)["jobs"])
+    preview = mapping(jobs["plan"])
+    deploy = mapping(jobs["deploy"])
+    assert mapping(preview["environment"])["name"] == "${{ inputs.environment }}"
+    assert mapping(preview["environment"])["name"] == deploy["environment"]
+    assert mapping(preview["environment"])["deployment"] is False
+    assert mapping(preview["permissions"])["id-token"] == "write"
+
+
 @pytest.mark.parametrize("prefix", ["preview_", "deploy_"])
 def test_stages_select_hosted_or_named_pool(prefix: str) -> None:
     assert _parameters(EXTENDS)["pool"]["default"] == "hosted"
@@ -95,7 +199,7 @@ def test_both_stages_pass_branch_to_step_guard() -> None:
     assert '"${MODE:-}" == deploy' not in steps
 
 
-def test_environment_checks_stay_documented_as_defence_in_depth() -> None:
+def test_environment_checks_stay_documented_as_defense_in_depth() -> None:
     header = _text(EXTENDS).split("parameters:", 1)[0]
     for check in ("Branch control", "Approvals", "Exclusive lock", "Required template"):
         assert check in header

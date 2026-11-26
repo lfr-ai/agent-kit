@@ -15,7 +15,7 @@ namespace (for example ``catalog:product``) with one codec and policy:
     product = await products.get(
         tenant_id, str(product_id), load=lambda: repository.find(tenant_id, product_id)
     )
-    # after the write transaction commits:
+    # After the write transaction commits:
     await products.invalidate(tenant_id, str(product_id))
 
 Concurrent misses for one key in this process share one load. With a

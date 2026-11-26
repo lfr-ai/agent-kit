@@ -1,35 +1,43 @@
 // src/app/search-params.ts
 // URL state parsed with a schema: invalid or tampered values fall back to defaults
-// instead of crashing, and defaults are omitted so URLs stay canonical.
-import { useCallback, useMemo } from "react";
-import { useSearchParams } from "react-router";
+// instead of crashing, and defaults are stripped so URLs stay canonical. The
+// router validates search with orderSearchSchema before any loader runs.
+import { getRouteApi } from "@tanstack/react-router";
+import { useCallback } from "react";
 import { z } from "zod";
 
 const MAX_SEARCH_QUERY_CHARACTERS = 100;
 const MAX_SEARCH_PAGE = 10_000;
 
+// The router JSON-parses search values, so `?q=123` arrives as a number.
+const searchText = z.preprocess(
+  (value) => (typeof value === "number" ? String(value) : value),
+  z
+    .string()
+    .trim()
+    .max(MAX_SEARCH_QUERY_CHARACTERS)
+    .transform((text) => text || undefined)
+    .optional(),
+);
+
 export const orderSearchSchema = z.object({
-  status: z.enum(["draft", "submitted", "paid", "cancelled"]).optional().catch(undefined),
-  q: z.string().trim().max(MAX_SEARCH_QUERY_CHARACTERS).optional().catch(undefined),
+  status: z
+    .enum(["draft", "submitted", "paid", "cancelled"])
+    .optional()
+    .catch(undefined),
+  q: searchText.catch(undefined),
   page: z.coerce.number().int().min(1).max(MAX_SEARCH_PAGE).catch(1),
   sort: z.enum(["updated-desc", "updated-asc", "total-desc"]).catch("updated-desc"),
 });
 export type OrderSearch = z.infer<typeof orderSearchSchema>;
 
-const defaults: OrderSearch = orderSearchSchema.parse({});
+/** Values stripSearchParams omits from URLs. */
+export const ORDER_SEARCH_DEFAULTS = {
+  page: 1,
+  sort: "updated-desc",
+} as const satisfies Partial<OrderSearch>;
 
-export function parseOrderSearch(params: URLSearchParams): OrderSearch {
-  return orderSearchSchema.parse(Object.fromEntries(params));
-}
-
-export function serializeOrderSearch(search: OrderSearch): URLSearchParams {
-  const params = new URLSearchParams();
-  if (search.status) params.set("status", search.status);
-  if (search.q) params.set("q", search.q);
-  if (search.page !== defaults.page) params.set("page", String(search.page));
-  if (search.sort !== defaults.sort) params.set("sort", search.sort);
-  return params;
-}
+const ordersRoute = getRouteApi("/authenticated/orders");
 
 export type UpdateOrderSearch = (
   patch: Partial<OrderSearch>,
@@ -41,33 +49,37 @@ export type UpdateOrderSearch = (
  * pass push: true so Back returns to the previous page.
  */
 export function useOrderSearch(): readonly [OrderSearch, UpdateOrderSearch] {
-  const [searchParams, setSearchParams] = useSearchParams();
-  const search = useMemo(() => parseOrderSearch(searchParams), [searchParams]);
+  const search = ordersRoute.useSearch();
+  const navigate = ordersRoute.useNavigate();
   const update = useCallback<UpdateOrderSearch>(
     (patch, options = {}) => {
-      setSearchParams(
-        (current) => {
-          const merged = { ...parseOrderSearch(current), ...patch };
-          // Changing a filter resets pagination unless the patch sets a page.
-          const page = "page" in patch && patch.page !== undefined ? patch.page : 1;
-          return serializeOrderSearch({ ...merged, page });
-        },
-        { replace: options.push !== true },
-      );
+      void navigate({
+        to: ".",
+        // Changing a filter resets pagination unless the patch sets a page.
+        search: (previous) => ({ ...previous, ...patch, page: patch.page ?? 1 }),
+        replace: options.push !== true,
+      });
     },
-    [setSearchParams],
+    [navigate],
   );
   return [search, update] as const;
 }
 
 /** Only same-origin absolute paths are allowed as post-sign-in destinations. */
 export function safeReturnTo(value: string | null | undefined, fallback = "/"): string {
-  if (!value || !value.startsWith("/") || value.startsWith("//") || value.startsWith("/\\")) {
+  if (
+    !value ||
+    !value.startsWith("/") ||
+    value.startsWith("//") ||
+    value.startsWith("/\\")
+  ) {
     return fallback;
   }
   try {
     const url = new URL(value, "https://placeholder.invalid");
-    return url.origin === "https://placeholder.invalid" ? url.pathname + url.search + url.hash : fallback;
+    return url.origin === "https://placeholder.invalid"
+      ? url.pathname + url.search + url.hash
+      : fallback;
   } catch {
     return fallback;
   }

@@ -10,11 +10,12 @@ function isTheme(value: unknown): value is Theme {
   return value === "light" || value === "dark";
 }
 
-// Mirrors the app: the theme class on <html> switches semantic tokens.
+// Mirrors the app: data-theme on <html> sets color-scheme, which switches the
+// light-dark() semantic tokens.
 const withTheme: Decorator = (Story, context) => {
   const theme: Theme = isTheme(context.globals.theme) ? context.globals.theme : "light";
   useEffect(() => {
-    document.documentElement.classList.toggle("dark", theme === "dark");
+    document.documentElement.setAttribute("data-theme", theme);
   }, [theme]);
   return <Story />;
 };

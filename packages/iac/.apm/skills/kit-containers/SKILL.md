@@ -13,8 +13,8 @@ Start with the [review guide](references/guide.md).
 ## Procedure
 
 1. Identify the Dockerfile, `.dockerignore`, build command, target platform,
-   and the manifest that runs the image (compose, Kubernetes, or platform
-   configuration).
+   and the configuration that runs the image (Compose, Azure Container Apps,
+   or App Service).
 2. List the build context and confirm `.dockerignore` excludes VCS data,
    environment files, keys, local dependency folders, and infrastructure
    state ([build patterns](references/build-patterns.md)).
@@ -44,7 +44,8 @@ Start with the [review guide](references/guide.md).
     [Python](assets/templates/Dockerfile.python.template) or
     [Node.js](assets/templates/Dockerfile.node.template) template, the
     [.dockerignore](assets/templates/dockerignore.template),
-    [compose](assets/templates/compose.yaml.template), and
+    [compose](assets/templates/compose.yaml.template) with its
+    [development override](assets/templates/compose.override.yaml.template), and
     [Hadolint](assets/templates/hadolint.yaml.template) templates, and build
     and test the real image before adoption.
 12. Produce a remediation list ordered by severity: embedded secrets, root

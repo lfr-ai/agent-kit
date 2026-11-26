@@ -1,28 +1,23 @@
-target-version = "py313"
-line-length = 88
+# APM-deployed and attested native projections are generated, never edited.
+extend-exclude = [".agents/skills", ".claude", ".github"]
 src = ["src", "tests", "scripts", ".agents/guard", "packages/runtime/src", "packages/delivery"]
-extend-exclude = [
-  ".tox",
-  "build",
-  "dist",
-  "apm_modules",
-  # APM-deployed and attested native projections are generated, never edited.
-  ".agents/skills",
-  ".claude",
-  ".github",
-]
 
 [format]
-quote-style = "double"
-indent-style = "space"
-line-ending = "lf"
+# Format code examples in docstrings like other code.
 docstring-code-format = true
+# Match .gitattributes `eol=lf` even for files created with CRLF on Windows.
+line-ending = "lf"
 
 [lint]
-# Preview applies only to preview rules selected by exact code below.
-preview = true
+# Preview also enables preview fixes, preview behavior of stable rules and the
+# preview-only default rules listed below; explicit-preview-rules keeps every
+# other preview rule off unless selected below by exact code.
 explicit-preview-rules = true
-# Every Ruff linter is selected below or excluded here with a reason
+preview = true
+# Every Ruff linter is selected below, fully enabled by Ruff 0.17's default rules
+# (BLE, FLY, PIE, T10, YTT; FAST only through `preview = true`, which also adds
+# default AIR, COM818, DJ, NPY and PD rules) or not selected beyond those
+# defaults, for a reason
 # (`uv run ruff linter` lists them):
 #   AIR, DJ, NPY, PD — Airflow, Django, NumPy, pandas: not used.
 #   COM, Q — the formatter owns commas and quotes; selecting them conflicts.
@@ -30,56 +25,50 @@ explicit-preview-rules = true
 #   FA — targets Python 3.13; postponed annotations need no future import rule.
 #   INT — no gettext translation.
 extend-select = [
-  "F",     # Pyflakes — undefined names, unused imports and variables
-  "E",     # pycodestyle errors — full set beyond the E4/E7/E9 defaults
-  "W",     # pycodestyle warnings — style warnings and formatting issues
-  "I",     # isort — one deterministic, alphabetized import order and grouping
-  "N",     # pep8-naming — requires PEP 8 naming conventions
-  "D",     # pydocstyle — requires public docstrings
-  "UP",    # pyupgrade — modern syntax for the target Python version
-  "YTT",   # flake8-2020 — bans fragile sys.version comparisons
+  "A",     # flake8-builtins — bans shadowing builtins (e.g. 'list', 'type')
   "ANN",   # flake8-annotations — requires type annotations
+  "ARG",   # flake8-unused-arguments — flags unused function/method parameters
   "ASYNC", # flake8-async — flags blocking calls inside async functions
   "B",     # flake8-bugbear — bug-prone code patterns
-  "BLE",   # flake8-blind-except — bans hidden failures behind broad except clauses
-  "S",     # flake8-bandit — security checks
-  "FBT",   # flake8-boolean-trap — bans positional bool args
-  "A",     # flake8-builtins — bans shadowing builtins (e.g. 'list', 'type')
   "C4",    # flake8-comprehensions — flags non-idiomatic comprehensions
   "C90",   # mccabe — per-function cyclomatic-complexity
+  "D",     # pydocstyle — requires public docstrings
   "DTZ",   # flake8-datetimez — bans naive dates and times
-  "T10",   # flake8-debugger — bans committed breakpoints
+  "E",     # pycodestyle errors — stable rules; preview-only E1/E2/E3 stay off
   "EM",    # flake8-errmsg — exception messages are not raw literals
+  "ERA",   # eradicate — detects commented-out code
   "EXE",   # flake8-executable — shebangs match executable bits
-  "FAST",  # FastAPI-specific rules — e.g. redundant response_model, unused path params
-  "ISC",   # flake8-implicit-str-concat — bans accidental string concatenation
+  "F",     # Pyflakes — undefined names, unused imports and variables
+  "FBT",   # flake8-boolean-trap — bans positional bool args
+  "FIX",   # flake8-fixme — flags leftover markers, e.g. FIXME/XXX/HACK
+  "FURB",  # refurb — suggests modern, idiomatic Python replacements
+  "G",     # flake8-logging-format — logging message formatting and argument usage
+  "I",     # isort — one deterministic, alphabetized import order and grouping
   "ICN",   # flake8-import-conventions — enforces aliases
   "INP",   # flake8-no-pep420 — flags packages missing '__init__.py'
+  "ISC",   # flake8-implicit-str-concat — bans accidental string concatenation
   "LOG",   # flake8-logging — e.g. deprecated .warn(), root logger calls
-  "G",     # flake8-logging-format — logging message formatting and argument usage
-  "PIE",   # flake8-pie — unnecessary statements and duplicate class fields
-  "PYI",   # flake8-pyi — typing idioms
-  "PT",    # flake8-pytest-style — enforces consistent fixture/assert style
-  "PTH",   # flake8-use-pathlib — bans 'os.path' in favor of 'pathlib.Path'
+  "N",     # pep8-naming — requires PEP 8 naming conventions
+  "PERF",  # Perflint — performance issues, e.g. unnecessary copies, inefficient loops
   "PGH",   # pygrep-hooks — bans broad suppressions (e.g. '# type: ignore'/'# noqa')
   "PL",    # Pylint derived rules — convention/error/refactor/warning checks
-  "PERF",  # Perflint — performance issues, e.g. unnecessary copies, inefficient loops
-  "RSE",   # flake8-raise — bans redundant parentheses on 'raise'
+  "PT",    # flake8-pytest-style — enforces consistent fixture/assert style
+  "PTH",   # flake8-use-pathlib — bans 'os.path' in favor of 'pathlib.Path'
+  "PYI",   # flake8-pyi — typing idioms
   "RET",   # flake8-return — enforces consistent return statements
-  "SLF",   # flake8-self — bans accessing another class's private members
+  "RSE",   # flake8-raise — bans redundant parentheses on 'raise'
+  "RUF",   # Ruff-specific — e.g. unused noqa, mutable dataclass defaults
+  "S",     # flake8-bandit — security checks
   "SIM",   # flake8-simplify — e.g. collapsible ifs, dict.keys() iteration
+  "SLF",   # flake8-self — bans accessing another class's private members
   "SLOT",  # flake8-slots — requires '__slots__' where it would help
   "T20",   # flake8-print — bans stray 'print()' calls
   "TC",    # flake8-type-checking — moves type-only imports to TYPE_CHECKING
   "TD",    # flake8-todos — requires TODOs to cite an author/issue
-  "FIX",   # flake8-fixme — flags leftover markers, e.g. FIXME/XXX/HACK
   "TID",   # flake8-tidy-imports — e.g. bans relative imports, banned APIs
   "TRY",   # tryceratops — exception-handling best practices
-  "ARG",   # flake8-unused-arguments — flags unused function/method parameters
-  "FLY",   # flynt — f-strings instead of static joins
-  "ERA",   # eradicate — detects commented-out code
-  "FURB",  # refurb — suggests modern, idiomatic Python replacements
-  "RUF",   # Ruff-specific — e.g. unused noqa, mutable dataclass defaults
+  "UP",    # pyupgrade — modern syntax for the target Python version
+  "W",     # pycodestyle warnings — stable rules; W505 is inert without max-doc-length
   # pydoclint (preview, exact codes): validate supplied structure, not doc length.
   # DOC201/DOC402 are not selected: complete summaries may describe results and
   # yields without sections. DOC501/DOC502 are not selected: they match names
@@ -94,50 +83,42 @@ extend-select = [
 # The formatter wraps code; long URLs, literals and messages may exceed the limit.
 ignore = ["E501"]
 
-[lint.pylint]
-max-args = 8
-max-branches = 8
-max-returns = 6
-max-statements = 40
-
-[lint.mccabe]
-max-complexity = 6
-
-[lint.isort]
-known-first-party = ["agent_kit", "platform_kit_runtime", "delivery_tools"]
-force-sort-within-sections = true
-
 [lint.flake8-import-conventions]
-# modules for which to use 'import x', never 'from x import name'
+# These modules are imported whole so call sites name their origin.
 banned-from = [
-  "logging",
-  "logging.handlers",
-  "os",
-  "sys",
-  "json",
-  "re",
+  "argparse",
   "asyncio",
   "hashlib",
   "html",
-  "shutil",
   "inspect",
-  "argparse",
+  "json",
+  "logging",
+  "logging.handlers",
+  "os",
+  "re",
+  "shutil",
+  "sys",
 ]
 
 [lint.flake8-tidy-imports]
+# Absolute imports only (default bans only parent-relative ones).
 ban-relative-imports = "all"
 
 [lint.flake8-tidy-imports.banned-api]
-# project-wide banned symbols with custom messages
+# Project-wide banned symbols with custom messages.
 "typing.Any".msg = "Use concrete types or object at parsing boundaries."
 "typing.cast".msg = "Do not use cast(); refactor the type boundary instead."
 
 [lint.flake8-unused-arguments]
 ignore-variadic-names = true # skip unused *args/**kwargs
 
-[lint.pydocstyle]
-convention = "google"
-property-decorators = ["functools.cached_property"]
+[lint.isort]
+# Established repository import order; changing it would reorder imports everywhere.
+force-sort-within-sections = true
+
+[lint.mccabe]
+# C901 enforces 6 instead of Ruff's 10; keep toolkit control flow small.
+max-complexity = 6
 
 [lint.per-file-ignores]
 "tests/**" = [
@@ -149,3 +130,14 @@ property-decorators = ["functools.cached_property"]
   "INP001",  # importlib import mode needs no __init__.py
   "FBT001",  # boolean positional args are idiomatic in parametrized tests
 ]
+
+[lint.pydocstyle]
+# Google sections (Args/Returns/Raises) are what the conventions gate checks.
+convention = "google"
+
+[lint.pylint]
+# PLR0913/PLR0912/PLR0915 enforce these limits, not Ruff's defaults of 5/12/50.
+# Allow wider typed boundaries but keep branches and function bodies smaller.
+max-args = 8
+max-branches = 8
+max-statements = 40

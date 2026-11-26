@@ -11,19 +11,21 @@ flow type, request source and ingestion mode (set by `WorkspaceResourceId`).
 Retention is a property of the workspace tables, not of this resource. `kind`
 and `Application_Type` are declared because this API version requires them.
 
-`DisableLocalAuth` is declared in every stage (`false` in dev, `true` in test
-and prod), so a redeployment reverts drift if someone re-enables
-connection-string-only ingestion in test or prod.
+`DisableLocalAuth` is declared in every stage: `true` by default, and `false`
+only in dev with an explicit `allowLocalAuth = true`. A redeployment
+therefore reverts drift if someone re-enables connection-string-only ingestion.
 
-## Why dev keeps local authentication
+## Why local authentication is off by default
 
 With local authentication enabled, anyone holding the connection string can
-send telemetry to the resource. That is acceptable for a dev resource and
-removes the need to grant each developer `Monitoring Metrics Publisher` just to
-see local traces. The app identity is granted the role in every stage and the
-deployed app always sends a token, so test, staging and prod behave like dev
-for the app. If dev must be strict as well, deploy it with `stage = 'test'`: the stage
-changes only this setting and the `stage` tag.
+send telemetry to the resource. The app identity is granted
+`Monitoring Metrics Publisher` in every stage and the deployed app always sends
+a token, so disabling local authentication does not affect the app. A developer
+who needs local traces without the role can opt a dev resource in with
+`allowLocalAuth = true`; the deployed app is unaffected. The guard rejects
+`true` outside dev, so the shortcut cannot reach test, staging or prod through
+an input. Changing the default turns local authentication off on the next
+redeployment of an existing dev resource that relied on the old default.
 
 ## Operator gates and ownership
 
@@ -52,7 +54,7 @@ changes only this setting and the `stage` tag.
 ## Offline checks and pins
 
 Checked tool baseline: **Bicep 0.39.26** and **Terraform 1.11.3**. Terraform
-pins **Azure/azapi 2.13.0**. API versions: `Microsoft.Insights/components`
+allows **Azure/azapi 2.x from 2.13.0**. API versions: `Microsoft.Insights/components`
 2020-02-02 (newest GA) and `Microsoft.Authorization/roleAssignments`
 2022-04-01. No external modules, restore or provider download.
 

@@ -1,21 +1,30 @@
-"""Opt-in LiteLLM embedding adapter with strict response validation."""
+"""Opt-in Azure OpenAI v1 embedding adapter with strict response validation."""
 
 import asyncio
 from collections.abc import Sequence
-from importlib import import_module
 from itertools import batched
 from math import isfinite
-from typing import Protocol, runtime_checkable
+from typing import NoReturn
 
 from platform_kit_runtime.core.ai import AsyncTokenProvider
 from platform_kit_runtime.core.retrieval.models import (
     EmbeddingConfig,
     RetrievalAuthenticationError,
-    RetrievalDependencyError,
+    RetrievalConfigurationError,
     RetrievalError,
     RetrievalProtocolError,
 )
-from platform_kit_runtime.core.validation import is_nonblank
+from platform_kit_runtime.core.validation import split_model_selector
+from platform_kit_runtime.infrastructure.azure_openai import (
+    APIKeySource,
+    OpenAIClient,
+    OpenAIClientModule,
+    SDKResponse,
+    has_ambient_headers,
+    open_client,
+    sanitized_tokens,
+    v1_base_url,
+)
 from platform_kit_runtime.infrastructure.retrieval.failures import (
     FailureKind,
     classify_status,
@@ -24,41 +33,11 @@ from platform_kit_runtime.infrastructure.retrieval.failures import (
 
 # Conservative request size accepted by the common embedding providers.
 _BATCH_SIZE = 64
+_ENCODING_FORMAT = "float"
 
 
-@runtime_checkable
-class LiteLLMEmbeddingSDK(Protocol):
-    """Minimal released SDK surface used for embeddings."""
-
-    EmbeddingResponse: type[object]
-
-    async def aembedding(self, **kwargs: object) -> object:
-        """Return one SDK embedding response for explicit per-call arguments."""
-        ...
-
-
-@runtime_checkable
-class _Response(Protocol):
-    def model_dump(self) -> object: ...
-
-
-def load_litellm_embeddings() -> LiteLLMEmbeddingSDK:
-    """Return the optional SDK; raise ``RetrievalDependencyError`` if unusable."""
-    try:
-        sdk = import_module("litellm")
-    except Exception:  # noqa: BLE001 - optional import failures must not expose vendor diagnostics
-        sdk = None
-    if not isinstance(sdk, LiteLLMEmbeddingSDK):
-        raise RetrievalDependencyError from RetrievalError()
-    return sdk
-
-
-def _classify(error: Exception) -> FailureKind:
-    if isinstance(error, RetrievalAuthenticationError):
-        return FailureKind.AUTHENTICATION
-    if isinstance(error, TimeoutError):
-        return FailureKind.UNAVAILABLE
-    return classify_status(getattr(error, "status_code", None))
+def _token_rejected() -> NoReturn:
+    raise RetrievalAuthenticationError from RetrievalError()
 
 
 def _vector(value: object) -> tuple[float, ...]:
@@ -82,68 +61,57 @@ def _entry(value: object) -> tuple[int, tuple[float, ...]]:
     return index, _vector(value.get("embedding"))
 
 
-class LiteLLMEmbedder:
-    """``Embedder`` over LiteLLM with batching and a per-call deadline."""
+class AzureOpenAIEmbedder:
+    """``Embedder`` over the Azure OpenAI v1 API with batching and a per-call deadline."""
 
     def __init__(
         self,
         *,
         config: EmbeddingConfig,
-        sdk: LiteLLMEmbeddingSDK,
+        sdk: OpenAIClientModule,
         token_provider: AsyncTokenProvider | None = None,
     ) -> None:
-        """Bind validated settings, the injected SDK surface and the token source.
+        """Bind validated settings and open one client over the injected SDK.
 
         Args:
             config (EmbeddingConfig): Explicit validated provider settings.
-            sdk (LiteLLMEmbeddingSDK): Loaded SDK with the embedding surface.
+            sdk (OpenAIClientModule): Loaded SDK with the client and error surface.
             token_provider (AsyncTokenProvider | None): Caller-owned renewable
-                Microsoft Entra bearer token source, called once per SDK call;
-                validated against the configuration by the composition root.
+                Microsoft Entra bearer token source, awaited before each SDK
+                request attempt; validated against the configuration by the
+                composition root.
+
+        Raises:
+            RetrievalConfigurationError: No API key or token provider is
+                configured, or ``OPENAI_CUSTOM_HEADERS`` is set.
         """
+        api_key: APIKeySource | None = (
+            config.api_key
+            if token_provider is None
+            else sanitized_tokens(token_provider, rejected=_token_rejected)
+        )
+        if api_key is None or has_ambient_headers():
+            raise RetrievalConfigurationError
         self._config = config
         self._sdk = sdk
-        self._token_provider = token_provider
-
-    async def _api_key(self) -> str | None:
-        if self._token_provider is None:
-            return self._config.api_key
-        try:
-            token = await self._token_provider()
-        except TimeoutError:
-            raise
-        except Exception:  # noqa: BLE001 - token providers can expose credential-bearing vendor diagnostics
-            token = None
-        if not isinstance(token, str) or not is_nonblank(token):
-            raise RetrievalAuthenticationError from RetrievalError()
-        return token
-
-    def _arguments(
-        self, texts: Sequence[str], *, api_key: str | None
-    ) -> dict[str, object]:
-        config = self._config
-        arguments: dict[str, object] = {
-            "model": config.model,
-            "input": list(texts),
-            "api_key": api_key,
-            "timeout": config.timeout_seconds,
-            "num_retries": config.num_retries,
-            "no-log": True,
-        }
-        optional = {
-            "api_base": config.api_base,
-            "api_version": config.api_version,
-            "dimensions": config.dimensions,
-        }
-        arguments.update(
-            {key: value for key, value in optional.items() if value is not None}
+        self._client = open_client(
+            sdk=sdk,
+            base_url=v1_base_url(model=config.model, api_base=config.api_base),
+            api_key=api_key,
+            api_version=config.api_version,
+            timeout_seconds=config.timeout_seconds,
+            num_retries=config.num_retries,
         )
-        return arguments
+
+    def _classify(self, error: Exception) -> FailureKind:
+        if isinstance(error, RetrievalAuthenticationError):
+            return FailureKind.AUTHENTICATION
+        if isinstance(error, (TimeoutError, self._sdk.APIConnectionError)):
+            return FailureKind.UNAVAILABLE
+        return classify_status(getattr(error, "status_code", None))
 
     def _vectors(self, response: object, *, count: int) -> list[tuple[float, ...]]:
-        if not isinstance(response, self._sdk.EmbeddingResponse) or not isinstance(
-            response, _Response
-        ):
+        if not isinstance(response, SDKResponse):
             raise RetrievalProtocolError
         dumped = response.model_dump()
         data = dumped.get("data") if isinstance(dumped, dict) else None
@@ -154,16 +122,24 @@ class LiteLLMEmbedder:
             raise RetrievalProtocolError
         return [vector for _, vector in entries]
 
+    async def _create(self, client: OpenAIClient, texts: Sequence[str]) -> object:
+        dimensions = self._config.dimensions
+        optional = {} if dimensions is None else {"dimensions": dimensions}
+        return await client.embeddings.create(
+            model=split_model_selector(self._config.model)[1],
+            input=list(texts),
+            encoding_format=_ENCODING_FORMAT,
+            **optional,
+        )
+
     async def _batch(self, texts: Sequence[str]) -> list[tuple[float, ...]]:
+        client = self._client
         try:
             async with asyncio.timeout(self._config.timeout_seconds):
-                api_key = await self._api_key()
-                response = await self._sdk.aembedding(
-                    **self._arguments(texts, api_key=api_key)
-                )
+                response = await self._create(client, texts)
             vectors = self._vectors(response, count=len(texts))
         except Exception as error:  # noqa: BLE001 - all SDK exceptions require a content-free boundary
-            kind = _classify(error)
+            kind = self._classify(error)
         else:
             return vectors
         raise retrieval_failure(kind) from RetrievalError()
@@ -171,8 +147,8 @@ class LiteLLMEmbedder:
     async def embed(self, *, texts: Sequence[str]) -> tuple[tuple[float, ...], ...]:
         """Return one finite vector per text in order; empty input makes no call.
 
-        With Microsoft Entra, a token is requested within each SDK call's
-        deadline and sent as a bearer token, never as an API key header. Token
+        With Microsoft Entra, a token is requested before each SDK request
+        attempt within the call's deadline and sent as a bearer token. Token
         acquisition failures raise ``RetrievalAuthenticationError``; token and
         call timeouts raise ``RetrievalUnavailableError``. Provider failures
         raise typed ``RetrievalError`` subclasses without provider messages;

@@ -28,6 +28,8 @@ REFRESH_MARGIN_SECONDS: Final[int] = 60
 _DEFAULT_HTTP_PORT = 80
 _DEFAULT_HTTPS_PORT = 443
 _MAX_HOSTNAME_LENGTH = 253
+# Unpadded base64url text of 32 random bytes is 43 characters; keep in step
+# with _SECRET_BYTES in application/identity.py.
 OPAQUE_PATTERN: Final[re.Pattern[str]] = re.compile(r"[A-Za-z0-9_-]{43}")
 _NUMERIC_HOST_LABEL = re.compile(r"(?:[0-9]+|0x[0-9a-f]+)", re.IGNORECASE)
 _HOSTNAME_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
@@ -129,7 +131,7 @@ def _canonical_origin(*, origin: str, allow_insecure_loopback: bool) -> str:
     port = _origin_port(parsed)
     host = _canonical_origin_host(hostname)
     # Checked last so origins rejected by an earlier check keep their message.
-    if port == 0 or not _hostname_or_ipv6_literal(parsed):
+    if port == 0 or not _hostname_or_ipv6_literal(parsed, hostname):
         raise ValueError(_INVALID_ORIGIN_MESSAGE)
     default = _DEFAULT_HTTPS_PORT if secure else _DEFAULT_HTTP_PORT
     authority = host if port is None or port == default else f"{host}:{port}"
@@ -158,10 +160,9 @@ def _plain_origin_text(origin: str) -> bool:
     return printable_ascii and not has_whitespace and not has_ambiguous_character
 
 
-def _hostname_or_ipv6_literal(parsed: SplitResult) -> bool:
+def _hostname_or_ipv6_literal(parsed: SplitResult, host: str) -> bool:
     # RFC 1123 hostnames use letters, digits, hyphens and dot separators; brackets
     # are reserved for IPv6 literals, so IPvFuture forms are not origins here.
-    host = parsed.hostname or ""
     if not parsed.netloc.startswith("["):
         hostname_length = len(host.removesuffix("."))
         return (

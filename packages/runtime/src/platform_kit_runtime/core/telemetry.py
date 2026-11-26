@@ -27,7 +27,7 @@ class InferenceTracer(Protocol):
         """Start a span for one inference call and end it on exit.
 
         Args:
-            model (str): Provider-prefixed model selector, for example
+            model (str): Azure route-prefixed model selector, for example
                 ``azure/deployment``.
             max_output_tokens (int): Requested output token cap.
 

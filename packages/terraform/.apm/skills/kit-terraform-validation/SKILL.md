@@ -1,6 +1,6 @@
 ---
 name: kit-terraform-validation
-description: Use when writing Terraform or OpenTofu, or reviewing a plan for destructive or ownership changes.
+description: Use when writing Terraform for Azure, or reviewing a plan for destructive or ownership changes.
 license: MIT
 ---
 
@@ -23,10 +23,9 @@ state, or unlock during review. Start with the [review guide](references/guide.m
 3. Confirm state handling with [state and backends](references/state-and-backends.md):
    remote encrypted backend with locking, separate state per environment,
    identifiers only in backend files, and no secrets in variables or outputs.
-   For AWS, Google Cloud, or OpenTofu, check provider pins, federated CI
-   credentials, backend locking (`use_lockfile`, blob lease, GCS), and the
-   pinned CLI with [providers and clouds](references/providers-and-clouds.md).
-   Plan JSON from `tofu show -json` is reviewed the same way.
+   Check the `azurerm` backend (`use_azuread_auth = true`, blob lease
+   locking), AzureRM and AzAPI pins, OIDC credentials (`ARM_USE_OIDC`), and
+   read-scoped plan identities with [Azure providers](references/azure-providers.md).
 4. Run the offline [static pipeline](references/static-analysis.md) or verify
    CI ran it for the same commit: `terraform fmt -check -recursive`,
    `terraform init -backend=false`, `terraform validate`, `terraform test`,
@@ -44,9 +43,8 @@ state, or unlock during review. Start with the [review guide](references/guide.m
 8. Inspect `resource_drift`, `moved`/`import`/`removed` results, identity and
    role changes, network rules, and `output_changes`; flag anything that widens
    access or changes ownership even when not destructive.
-9. When a consumer asks for a starting point, adapt the
-   [blueprint](references/blueprint.md) (Azure, AWS, or Google Cloud root
-   module, Terraform or OpenTofu plan workflow) and run its adoption check.
+9. When a consumer asks for a starting point, adapt the Azure
+   [blueprint](references/blueprint.md) and run its adoption check.
 10. Produce the evidence bundle: commit, plan checksum, reviewer summary,
     per-resource risk notes, static pipeline results, skipped checks, and the
     named operator allowed to apply in which backend and workspace.

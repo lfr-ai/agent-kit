@@ -60,6 +60,6 @@ burst before launch.
 ## Sources
 
 - [OpenTelemetry semantic conventions for messaging](https://opentelemetry.io/docs/specs/semconv/messaging/)
-- [Amazon SQS CloudWatch metrics](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-available-cloudwatch-metrics.html)
+- [Azure Service Bus monitoring data reference (metrics)](https://learn.microsoft.com/azure/service-bus-messaging/monitor-service-bus-reference)
 - [RabbitMQ monitoring](https://www.rabbitmq.com/docs/monitoring)
 - [Celery monitoring and management](https://docs.celeryq.dev/en/stable/userguide/monitoring.html)

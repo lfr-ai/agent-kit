@@ -22,7 +22,7 @@ Decision rules:
 1. Keep the runner already in the repository. Migrating runners costs more than
    the difference between them.
 2. A repository already managing Python tools with a lockfile gets the most
-   from pre-commit local hooks that call `uv run --locked`; a JavaScript
+   from pre-commit local hooks that call `uv run --locked --no-sync`; a JavaScript
    repository with a locked package manager can do the same with its runner.
 3. Never run two runners that write to `.git/hooks`. Installing one over the
    other silently replaces hooks.

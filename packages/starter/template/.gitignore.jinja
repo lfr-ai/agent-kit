@@ -1,18 +1,21 @@
-.venv/
+# uv, Ruff and pytest already ignore their own .venv and cache folders.
 apm_modules/
 __pycache__/
-.pytest_cache/
-.ruff_cache/
 {%- if service == 'api' %}
+# Real settings stay local; examples are tracked.
 .env
 .env.*
 !.env.example
 !.env.*.example
-compose.override.yaml
 {%- endif %}
 {%- if service == 'api' and iac == 'terraform' %}
 # Terraform state and plans never enter Git (the backend is remote).
 .terraform/
 *.tfstate*
 tfplan
+{%- endif %}
+{%- if web == 'react' %}
+# Bun installs and Vite builds stay local; commit web/bun.lock.
+web/node_modules/
+web/dist/
 {%- endif %}

@@ -23,7 +23,8 @@ Also review:
 - Coercion and conversion behavior may differ; write tests for representative accepted and rejected inputs.
 - Equality is between model instances, not model-to-dict comparisons.
 - `model_dump` aliases and JSON-compatible mode must match the existing wire contract.
-- Remove `pydantic.v1` compatibility imports after all consumers have migrated. Do not add a mixed-version fallback for a v2-only project.
+- Remove `pydantic.v1` compatibility imports after all consumers have migrated.
+  Do not add a mixed-version fallback for a v2-only project.
 
 Run [check_pydantic_v2.py](../assets/check_pydantic_v2.py) over the source tree to
 list remaining v1 decorators, config keys, `Field` keywords, helpers, and methods

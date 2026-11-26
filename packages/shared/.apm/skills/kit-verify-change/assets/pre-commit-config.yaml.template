@@ -36,7 +36,6 @@ repos:
       - id: check-merge-conflict
       - id: check-case-conflict
       - id: check-added-large-files
-        args: [--maxkb=500]
       - id: check-yaml
       - id: check-toml
       - id: check-json
@@ -46,6 +45,8 @@ repos:
         args: [--markdown-linebreak-ext=md]
       - id: mixed-line-ending
         args: [--fix=lf]
+      - id: no-commit-to-branch
+        args: [--branch, main]
 
   - repo: https://github.com/Yelp/detect-secrets
     rev: 01886c8a910c64595c47f186ca1ffc0b77fa5458  # frozen: v1.5.0
@@ -104,12 +105,17 @@ repos:
         entry: uv run --locked --no-sync ruff check
         language: unsupported
         types_or: [python, pyi]
+      # Message rule; the commit-msg stage must be installed or this never runs.
+      - id: conventional-commit
+        name: Conventional Commit message
+        entry: uv run --locked --no-sync cz check --allow-abort --commit-msg-file
+        language: unsupported
+        stages: [commit-msg]
       - id: type-check
         name: type check
         entry: uv run --locked --no-sync ty check
         language: unsupported
         pass_filenames: false
-        types: [file]
         files: (\.pyi?$|^(ty\.toml|pyproject\.toml|uv\.lock)$)
       - id: import-contracts
         name: import contracts
@@ -143,3 +149,9 @@ repos:
     hooks:
       - id: check-useless-excludes
       - id: check-hooks-apply
+
+# Alternative scanner for history scans (replace, do not stack, detect-secrets):
+#   - repo: https://github.com/gitleaks/gitleaks
+#     rev: <full commit SHA of the reviewed release>  # frozen: <version>
+#     hooks:
+#       - id: gitleaks

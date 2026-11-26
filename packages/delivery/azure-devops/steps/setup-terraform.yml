@@ -4,19 +4,23 @@ parameters:
     type: string
   - name: terraformSha256
     type: string
+  - name: downloadRetries
+    type: number
+    default: 3
 
 steps:
+  # Rejects floating versions and malformed digests, then checks the archive before extracting it.
   - bash: |
       set -euo pipefail
       fail() { echo "##vso[task.logissue type=error]$1"; exit 1; }
       [[ "${TERRAFORM_VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] ||
-        fail "terraformVersion must be an exact version such as 1.16.5"
+        fail "terraformVersion must be an exact version such as 1.17.1"
       [[ "${TERRAFORM_SHA256}" =~ ^[0-9a-f]{64}$ ]] ||
         fail "terraformSha256 must be a lowercase SHA-256 hex digest"
       bin_dir="${TERRAFORM_DIR}/bin"
       archive="${TERRAFORM_DIR}/terraform.zip"
       mkdir -p "${bin_dir}"
-      curl --fail --silent --show-error --location --retry 3 \
+      curl --fail --silent --show-error --location --retry "${DOWNLOAD_RETRIES}" \
         "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip" \
         --output "${archive}"
       printf '%s  %s\n' "${TERRAFORM_SHA256}" "${archive}" | sha256sum --check --status ||
@@ -26,7 +30,9 @@ steps:
       echo "##vso[task.prependpath]${bin_dir}"
       "${bin_dir}/terraform" version
     displayName: Set up Terraform ${{ parameters.terraformVersion }}
+    # Inputs reach the script only as environment variables, never as expressions in its text.
     env:
       TERRAFORM_DIR: $(Agent.TempDirectory)/terraform
       TERRAFORM_VERSION: ${{ parameters.terraformVersion }}
       TERRAFORM_SHA256: ${{ parameters.terraformSha256 }}
+      DOWNLOAD_RETRIES: ${{ parameters.downloadRetries }}

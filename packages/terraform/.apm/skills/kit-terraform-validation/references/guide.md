@@ -13,7 +13,7 @@ reviewer's results.
 | fmt, validate, TFLint, Trivy, Checkov, terraform-docs | [Static analysis](static-analysis.md) |
 | Plan JSON fields, destructive actions, drift | [Plan review](plan-review.md) |
 | Copyable starting configuration | [Blueprint index](blueprint.md) |
-| AWS, Google Cloud, provider pins, CI credentials, OpenTofu | [Providers and clouds](providers-and-clouds.md) |
+| AzureRM, AzAPI, Azure Verified Modules, provider pins, CI credentials | [Azure providers](azure-providers.md) |
 
 ## Quality gates
 

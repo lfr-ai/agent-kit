@@ -1,14 +1,21 @@
 """Keep developer entry points small without dropping repository checks."""
 
 from collections.abc import Callable
+import importlib.util
 import json
+import math
 import os
 from pathlib import Path
 import re
+import runpy
 import shlex
+import shutil
+import subprocess
 import sys
+import threading
 import time
 import tomllib
+from types import ModuleType
 
 from identify.identify import tags_from_filename
 from pre_commit.clientlib import load_config
@@ -18,6 +25,11 @@ import scripts.verify as verify_module
 import yaml
 
 _ROOT = Path(__file__).resolve().parents[3]
+_BATCH_SHIM_GUARD = (
+    'case "$(command -v uv)" in *.[bB][aA][tT]|*.[cC][mM][dD]) false;; esac'
+)
+# Task startup is slow on Windows and under parallel test load.
+_TASK_TIMEOUT_SECONDS = 180
 
 
 def test_delivery_composite_has_native_schema_validation() -> None:
@@ -32,7 +44,9 @@ def test_delivery_composite_has_native_schema_validation() -> None:
 
 
 def test_pull_request_commit_gate_uses_a_nonempty_commit_range() -> None:
-    workflow = yaml.safe_load((_ROOT / ".github/workflows/toolkit-ci.yml").read_text())
+    workflow = yaml.safe_load(
+        (_ROOT / ".github/workflows/toolkit-ci.yml").read_text(encoding="utf-8")
+    )
     step = next(
         step
         for job in workflow["jobs"].values()
@@ -45,8 +59,65 @@ def test_pull_request_commit_gate_uses_a_nonempty_commit_range() -> None:
     assert 'if [ -z "$commits" ]' in step["run"]
 
 
+def test_pull_request_title_gate_checks_the_squash_commit_message() -> None:
+    """Squash-only merges commit the title, so it must pass the same schema."""
+    workflow = yaml.safe_load(
+        (_ROOT / ".github/workflows/toolkit-pr-title.yml").read_text(encoding="utf-8")
+    )
+    # Retitling a pull request after CI passed must re-run the check.
+    assert "edited" in workflow[True]["pull_request"]["types"]
+    (step,) = (
+        step
+        for step in workflow["jobs"]["title"]["steps"]
+        if step.get("name") == "Conventional Commit pull request title"
+    )
+
+    # The untrusted title reaches the shell only through an environment variable.
+    assert step["env"] == {"PR_TITLE": "${{ github.event.pull_request.title }}"}
+    assert step["run"] == _TITLE_COMMAND
+
+
+_TITLE_COMMAND = 'uv run --locked cz check --message "$PR_TITLE" --allowed-prefixes'
+
+
+@pytest.mark.parametrize(
+    ("title", "accepted"),
+    [
+        ("fix(catalog): reject unknown fields", True),
+        ("feat!: drop the legacy profile", True),
+        # Commitizen exempts these prefixes unless --allowed-prefixes is empty.
+        ("Merge branch 'main' into feature", False),
+        ("fixup! feat: add a profile", False),
+        ("squash! fix: typo", False),
+        ("Update the README", False),
+    ],
+)
+def test_pull_request_title_command_rejects_non_conventional_titles(
+    title: str, accepted: bool
+) -> None:
+    """Run the workflow's exact Commitizen arguments against the repository config."""
+    command = shlex.split(_TITLE_COMMAND)
+    start = command.index("cz")
+    arguments = [title if item == "$PR_TITLE" else item for item in command[start:]]
+    cz = shutil.which(arguments[0], path=str(Path(sys.executable).parent))
+    assert cz is not None
+
+    result = subprocess.run(  # noqa: S603 - venv Commitizen with test-owned argv
+        [cz, *arguments[1:]],
+        cwd=_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=_TASK_TIMEOUT_SECONDS,
+    )
+
+    assert (result.returncode == 0) is accepted, result.stdout + result.stderr
+
+
 def test_ci_runs_every_hook_stage_on_all_files() -> None:
-    workflow = yaml.safe_load((_ROOT / ".github/workflows/toolkit-ci.yml").read_text())
+    workflow = yaml.safe_load(
+        (_ROOT / ".github/workflows/toolkit-ci.yml").read_text(encoding="utf-8")
+    )
     commands = {
         shlex.join(shlex.split(step["run"]))
         for job in workflow["jobs"].values()
@@ -81,7 +152,9 @@ def test_ci_runs_every_hook_stage_on_all_files() -> None:
 
 def test_ci_verifies_each_branch_once_through_its_pull_request() -> None:
     """A pushed branch with an open pull request must not run the matrix twice."""
-    workflow = yaml.safe_load((_ROOT / ".github/workflows/toolkit-ci.yml").read_text())
+    workflow = yaml.safe_load(
+        (_ROOT / ".github/workflows/toolkit-ci.yml").read_text(encoding="utf-8")
+    )
     triggers = workflow[True]
 
     assert triggers["push"] == {"branches": ["main"]}
@@ -182,7 +255,7 @@ def test_owned_output_filter_does_not_hide_authored_files(path: str) -> None:
 
 
 def test_exception_contract_rules_are_selected_without_exemptions() -> None:
-    lint = tomllib.loads((_ROOT / "ruff.toml").read_text())["lint"]
+    lint = tomllib.loads((_ROOT / "ruff.toml").read_text(encoding="utf-8"))["lint"]
     assert "TRY" in lint["extend-select"]
     ignored = [
         *lint.get("ignore", []),
@@ -327,13 +400,13 @@ def test_actionlint_keeps_only_reviewed_source_reference_exceptions() -> None:
 
 
 def test_zizmor_policy_only_overrides_the_dependabot_cooldown() -> None:
-    policy = yaml.safe_load((_ROOT / ".github/zizmor.yml").read_text())
+    policy = yaml.safe_load((_ROOT / ".github/zizmor.yml").read_text(encoding="utf-8"))
     assert policy == {"rules": {"dependabot-cooldown": {"config": {"days": 14}}}}
     template = (
         _ROOT
         / "packages/iac/.apm/skills/kit-ci-review/assets/templates/zizmor.yml.template"
     )
-    assert yaml.safe_load(template.read_text()) == policy
+    assert yaml.safe_load(template.read_text(encoding="utf-8")) == policy
 
 
 @pytest.mark.parametrize(
@@ -355,12 +428,11 @@ def test_dependabot_version_updates_use_fourteen_day_cooldown(relative: str) -> 
 
 
 def test_ruff_complexity_limits_are_enforced_without_file_exemptions() -> None:
-    lint = tomllib.loads((_ROOT / "ruff.toml").read_text())["lint"]
+    lint = tomllib.loads((_ROOT / "ruff.toml").read_text(encoding="utf-8"))["lint"]
     assert lint["mccabe"]["max-complexity"] == 6
     assert lint["pylint"] == {
         "max-args": 8,
         "max-branches": 8,
-        "max-returns": 6,
         "max-statements": 40,
     }
     ignored = [
@@ -375,7 +447,7 @@ def test_ruff_complexity_limits_are_enforced_without_file_exemptions() -> None:
 
 
 def test_output_and_namespace_rules_have_no_source_exemptions() -> None:
-    lint = tomllib.loads((_ROOT / "ruff.toml").read_text())["lint"]
+    lint = tomllib.loads((_ROOT / "ruff.toml").read_text(encoding="utf-8"))["lint"]
     assert {"T20", "INP"} <= set(lint["extend-select"])
     source_exemptions = [
         *lint.get("ignore", []),
@@ -409,7 +481,7 @@ def test_ty_uses_the_same_configuration_in_hook_and_verifier() -> None:
     assert "toolkit-static" in hooks
     assert "ty" not in hooks
     assert verify_module._CHECKS["types"][-2:] == ("ty", "check")
-    ty = tomllib.loads((_ROOT / "ty.toml").read_text())
+    ty = tomllib.loads((_ROOT / "ty.toml").read_text(encoding="utf-8"))
     assert ty["terminal"]["error-on-warning"] is True
     assert set(ty["src"]["include"]) == {
         "src",
@@ -421,7 +493,9 @@ def test_ty_uses_the_same_configuration_in_hook_and_verifier() -> None:
 
 
 def test_task_and_editor_interfaces_only_expose_recurring_workflows() -> None:
-    tasks = yaml.safe_load((_ROOT / "Taskfile.yml").read_text())["tasks"]
+    tasks = yaml.safe_load((_ROOT / "Taskfile.yml").read_text(encoding="utf-8"))[
+        "tasks"
+    ]
     assert set(tasks) == {
         "default",
         "bootstrap",
@@ -453,9 +527,10 @@ def test_task_and_editor_interfaces_only_expose_recurring_workflows() -> None:
     assert "pytest tests/unit tests/property " in check[-1]
     assert '-m "not slow"' in check[-1]
     assert "{{.CLI_ARGS}}" in tasks["verify"]["cmds"][0]
-    assert tasks["default"]["cmds"] == ["{{.TASK_EXE}} --list"]
+    assert tasks["default"]["cmds"] == ['"{{.TASK_EXE}}" --list']
     assert all(task.get("desc") for task in tasks.values())
     assert [check["sh"] for check in tasks["bootstrap"]["preconditions"]] == [
+        _BATCH_SHIM_GUARD,
         "uv --version",
         "bun --version",
     ]
@@ -475,18 +550,67 @@ def test_task_and_editor_interfaces_only_expose_recurring_workflows() -> None:
     ]
     assert not ({"deps", "preconditions"} & azure.keys())
     assert "--apply" not in str(azure["cmds"])
-    editor = json.loads((_ROOT / ".vscode/tasks.json").read_text())["tasks"]
+    editor = json.loads((_ROOT / ".vscode/tasks.json").read_text(encoding="utf-8"))[
+        "tasks"
+    ]
     assert all(task["args"][0] in tasks for task in editor)
     assert len(editor) == len({task["args"][0] for task in editor})
 
 
+@pytest.mark.parametrize("name", [".coveragerc", "pytest.ini", "tox.ini"])
+def test_ini_values_carry_no_inline_comments(name: str) -> None:
+    """INI readers keep inline comment text in values; coverage then fails to load."""
+    for line in (_ROOT / name).read_text(encoding="utf-8").splitlines():
+        if line.lstrip().startswith(("#", ";")):
+            continue
+        assert not re.search(r"\s[#;]", line), f"{name}: {line.strip()}"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="batch shims are Windows-only")
+@pytest.mark.parametrize(
+    ("first_uv", "message"),
+    [
+        ("uv.bat", "version-manager shim"),
+        ("uv.CMD", "version-manager shim"),
+        ("uv.exe", "Install uv"),
+    ],
+)
+def test_bootstrap_refuses_a_batch_uv_shim_before_running_it(
+    tmp_path: Path, first_uv: str, message: str
+) -> None:
+    """A pyenv-style uv.bat stalls agent hooks; a native uv.exe passes the guard."""
+    executable = shutil.which("task")
+    if executable is None:
+        pytest.skip("Task is unavailable")
+    shims = tmp_path / "shims"
+    shims.mkdir()
+    (shims / first_uv).write_text("@exit /b 1\r\n", encoding="ascii")
+    taskfile = tmp_path / "Taskfile.yml"
+    taskfile.write_bytes((_ROOT / "Taskfile.yml").read_bytes())
+    result = subprocess.run(  # noqa: S603 - resolved Task with fixed dry-run argv
+        [executable, "--taskfile", str(taskfile), "--dry", "bootstrap"],
+        capture_output=True,
+        check=False,
+        env={**os.environ, "PATH": f"{shims}{os.pathsep}{os.environ['PATH']}"},
+        text=True,
+        timeout=_TASK_TIMEOUT_SECONDS,
+    )
+
+    assert result.returncode != 0
+    assert message in result.stderr
+
+
 def test_task_verification_never_syncs_before_dependency_audit() -> None:
-    tasks = yaml.safe_load((_ROOT / "Taskfile.yml").read_text())["tasks"]
+    tasks = yaml.safe_load((_ROOT / "Taskfile.yml").read_text(encoding="utf-8"))[
+        "tasks"
+    ]
     command = shlex.split(tasks["verify"]["cmds"][0])
 
     assert command[:5] == ["uv", "run", "--locked", "--no-sync", "python"]
     assert command[5:] == ["scripts/verify.py", "{{.CLI_ARGS}}"]
-    workflow = yaml.safe_load((_ROOT / ".github/workflows/toolkit-ci.yml").read_text())
+    workflow = yaml.safe_load(
+        (_ROOT / ".github/workflows/toolkit-ci.yml").read_text(encoding="utf-8")
+    )
     steps = workflow["jobs"]["verify"]["steps"]
     gate = next(
         step
@@ -496,7 +620,9 @@ def test_task_verification_never_syncs_before_dependency_audit() -> None:
     assert gate["uses"] == "$/packages/delivery/actions/python-check"
     assert gate.get("with", {}).get("task") in (None, "verify")
     action = yaml.safe_load(
-        (_ROOT / "packages/delivery/actions/python-check/action.yml").read_text()
+        (_ROOT / "packages/delivery/actions/python-check/action.yml").read_text(
+            encoding="utf-8"
+        )
     )
     assert action["inputs"]["task"]["default"] == "verify"
     steps = action["runs"]["steps"]
@@ -573,6 +699,8 @@ def test_full_verification_reports_every_static_gate_and_skips_tests_on_failure(
     summary = capsys.readouterr().out.split("Summary:", 1)[1]
     assert "lint" in summary
     assert "FAIL (3)" in summary
+    row = r"^  lint {10}FAIL \(3\) {4}[ \d]{4}\d\.\d s$"
+    assert re.search(row, summary, re.MULTILINE)
     assert "docs" in summary
 
 
@@ -594,6 +722,96 @@ def test_static_pseudo_gate_runs_neither_lock_nor_tests(
     assert len(calls) == len(verify_module._CHECKS) - 2
 
 
+def _observe_static_concurrency(
+    verifier: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> tuple[int, list[str], int]:
+    first_started = threading.Event()
+    third_started = threading.Event()
+    release = threading.Event()
+    lock = threading.Lock()
+    seen: list[str] = []
+    active = 0
+    peak = 0
+
+    def gate(
+        name: str, _command: list[str], _env: dict[str, str], *, capture: bool
+    ) -> _GateResult:
+        nonlocal active, peak
+        del capture
+        with lock:
+            seen.append(name)
+            active += 1
+            peak = max(peak, active)
+            first_started.set()
+            if active > 2:
+                third_started.set()
+        try:
+            if not release.wait(timeout=30):
+                return 1, f"{name}: synthetic gate was not released\n"
+            return 0, ""
+        finally:
+            with lock:
+                active -= 1
+
+    monkeypatch.setattr(verifier, "_run_gate", gate)
+
+    def release_gates() -> None:
+        if first_started.wait(timeout=20):
+            third_started.wait(timeout=5)
+        release.set()
+
+    releaser = threading.Thread(target=release_gates, daemon=True)
+    releaser.start()
+    try:
+        result = verifier.main()
+    finally:
+        release.set()
+        first_started.set()
+        third_started.set()
+        releaser.join(timeout=5)
+
+    assert not releaser.is_alive(), "synthetic gate releaser did not finish"
+    return result, seen, peak
+
+
+def test_local_static_verification_limits_concurrency_without_skipping_gates(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("CI", raising=False)
+    for variable in ("OneDrive", "OneDriveCommercial", "OneDriveConsumer"):
+        monkeypatch.delenv(variable, raising=False)
+    monkeypatch.setattr(os, "cpu_count", lambda: 8)
+    spec = importlib.util.spec_from_file_location(
+        "_verify_static_test", verify_module.__file__
+    )
+    assert spec is not None
+    assert spec.loader is not None
+    verifier = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(verifier)
+
+    names = tuple(f"gate-{index}" for index in range(8))
+    checks = {
+        "lock": ("lock",),
+        **{name: (name,) for name in names},
+        "tests": ("tests",),
+    }
+    monkeypatch.setattr(verifier, "_CHECKS", checks)
+    monkeypatch.setattr(sys, "argv", ["verify.py", "static"])
+    monkeypatch.setattr(shutil, "which", lambda name: name)
+    result, seen, peak = _observe_static_concurrency(verifier, monkeypatch)
+
+    output = capsys.readouterr()
+    assert result == 0, output.out + output.err
+    assert sorted(seen) == sorted(names), f"static gates executed: {seen}"
+    reported = [
+        line.removeprefix("Gate: ")
+        for line in output.out.splitlines()
+        if line.startswith("Gate: ")
+    ]
+    assert sorted(reported) == sorted(names), f"static gates reported: {reported}"
+    assert peak <= 2, f"local static verification ran {peak} gates concurrently"
+
+
 @pytest.mark.parametrize("capture", [False, True])
 def test_gate_timeout_kills_grandchildren_instead_of_hanging(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capture: bool
@@ -613,9 +831,12 @@ def test_gate_timeout_kills_grandchildren_instead_of_hanging(
         "import subprocess, sys, time; "
         f"subprocess.Popen([sys.executable, '-c', {beater!r}]); time.sleep(120)"
     )
-    # Leaves room for two interpreter start-ups on a loaded Windows runner while a
-    # surviving grandchild would still overrun timeout + drain.
-    timeout = 6
+    # Two interpreter start-ups must fit inside the gate timeout, so scale it with a
+    # measured start-up on this runner; a surviving grandchild still overruns it.
+    probe_started = time.monotonic()
+    subprocess.run([sys.executable, "-c", "pass"], check=True)
+    startup = time.monotonic() - probe_started
+    timeout = max(6, math.ceil(4 * startup))
     monkeypatch.setattr(verify_module, "_timeout", lambda _name: timeout)
     started = time.monotonic()
 
@@ -629,9 +850,11 @@ def test_gate_timeout_kills_grandchildren_instead_of_hanging(
     assert f"docs: timed out after {timeout} s" in output
     assert heartbeat.exists(), "the grandchild never started; raise the timeout"
     time.sleep(0.5)
-    before = heartbeat.read_text()
+    before = heartbeat.read_text(encoding="utf-8")
     time.sleep(1)
-    assert heartbeat.read_text() == before, "the grandchild outlived its gate"
+    assert heartbeat.read_text(encoding="utf-8") == before, (
+        "the grandchild outlived its gate"
+    )
 
 
 def test_captured_gate_output_is_utf8_from_python_children() -> None:
@@ -683,10 +906,12 @@ def test_network_audit_does_not_run_installation_or_other_gates(
 
 def test_workspace_settings_stay_discoverable_and_strict_json() -> None:
     settings = _ROOT / ".vscode/settings.json"
-    assert isinstance(json.loads(settings.read_text()), dict)
+    assert isinstance(json.loads(settings.read_text(encoding="utf-8")), dict)
     assert "json" in tags_from_filename(str(settings))
     assert "json" not in tags_from_filename("settings.jsonc")
-    config = yaml.safe_load((_ROOT / ".pre-commit-config.yaml").read_text())
+    config = yaml.safe_load(
+        (_ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
+    )
     hook = next(
         hook
         for repo in config["repos"]
@@ -812,3 +1037,91 @@ def test_conventions_gate_keeps_literal_test_expectations(tmp_path: Path) -> Non
     )
 
     assert conventions_module.run(root) == 0
+
+
+def test_sync_root_warning_names_only_clones_inside_a_synced_root(
+    tmp_path: Path,
+) -> None:
+    synced = tmp_path / "OneDrive - Org"
+    clone = synced / "Documents" / "agent-kit"
+    warning = verify_module._sync_root_warning
+    env = {"OneDriveCommercial": str(synced)}
+
+    assert "inside OneDrive" in (warning(clone, env) or "")
+    assert warning(tmp_path / "dev" / "agent-kit", env) is None
+    assert warning(clone, {}) is None
+
+
+def test_verification_warns_about_a_synced_clone_without_failing(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _fake_gates(monkeypatch, ["lock"], lambda _command, _env: (0, ""))
+    monkeypatch.setattr(verify_module, "_ROOT", tmp_path / "agent-kit")
+    monkeypatch.setenv("OneDrive", str(tmp_path))
+
+    assert verify_module.main() == 0
+    assert "Move the clone" in capsys.readouterr().err
+
+
+def test_test_gate_stops_itself_before_the_hard_kill_and_reports_slow_tests() -> None:
+    """A hard kill prints no pytest summary, so failures would stay unknown."""
+    command = verify_module._CHECKS["tests"]
+    options = {
+        name: value
+        for name, _, value in (argument.partition("=") for argument in command)
+        if value
+    }
+
+    session = int(options["--session-timeout"])
+    assert 0 < session < verify_module._TESTS_TIMEOUT_SECONDS
+    assert int(options["--durations"]) > 0
+    assert float(options["--durations-min"]) > 0
+    assert options["--dist"] == "worksteal"
+
+
+@pytest.mark.parametrize(
+    ("ci", "cpus", "workers"),
+    [
+        ("true", 8, 8),
+        ("true", None, 1),
+        (None, 8, 2),
+        ("false", 8, 2),
+        (None, 3, 2),
+        (None, 1, 1),
+        (None, None, 1),
+    ],
+)
+def test_test_gate_sizes_workers_by_machine_kind(
+    monkeypatch: pytest.MonkeyPatch, ci: str | None, cpus: int | None, workers: int
+) -> None:
+    """Local runs use at most two workers; CI uses all available CPUs."""
+    if ci is None:
+        monkeypatch.delenv("CI", raising=False)
+    else:
+        monkeypatch.setenv("CI", ci)
+    monkeypatch.setattr(os, "cpu_count", lambda: cpus)
+
+    namespace = runpy.run_path(str(Path(verify_module.__file__)))
+    commands: list[list[str]] = []
+
+    class FakeProcess:
+        returncode = 0
+
+        def __init__(self, command: list[str], **_kwargs: object) -> None:
+            commands.append(command)
+
+        def communicate(self, *, timeout: float) -> tuple[str, None]:
+            del timeout
+            return "", None
+
+    monkeypatch.setattr(sys, "argv", ["verify.py", "tests"])
+    monkeypatch.setattr(subprocess, "Popen", FakeProcess)
+
+    assert namespace["main"]() == 0
+    assert len(commands) == 1, f"expected one test gate, got {commands}"
+    command = commands[0]
+    assert command[1:3] == ["-m", "pytest"], f"expected pytest, got {command}"
+    assert f"--numprocesses={workers}" in command
+    assert f"--maxprocesses={workers}" in command

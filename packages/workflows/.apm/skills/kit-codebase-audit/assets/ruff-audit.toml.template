@@ -6,63 +6,51 @@
 # this file enables are "not enforced today" in the report. Do not commit this
 # file as the project gate; adopt rules one family at a time from a baseline.
 # Set target-version to the project's minimum supported Python.
+# --exit-zero still reports every diagnostic; omit it for an enforcing gate.
 
-target-version = "py313"
-line-length = 88
 extend-exclude = [
-  "audit",          # Reports from this audit, not application source.
-  "build",          # Build intermediates duplicate authored source.
-  "dist",           # Distribution artifacts are checked at their source.
-  "migrations",     # Historical schema revisions are reviewed as migrations.
-  "vendor",         # Third-party code is not maintained by this project.
-  "**/generated/**", # Fix the generator rather than its output.
+  "audit",          # reports from this audit, not application source
+  "build",          # build intermediates duplicate authored source
+  "migrations",     # historical schema revisions are reviewed as migrations
+  "vendor",         # third-party code is not maintained by this project
+  "**/generated/**", # fix the generator rather than its output
 ]
+target-version = "py313"
 
 [lint]
+# C901/PLR0912/PLR0915 use Ruff's native limits of 10/12/50.
+# PLR0913 uses the audit's explicit signature allowance below.
 select = [
-  "F",     # pyflakes: undefined names, unused imports and variables
-  "E",     # pycodestyle errors
-  "W",     # pycodestyle warnings
-  "I",     # import order
-  "N",     # naming conventions
-  "D",     # docstrings (convention below)
-  "UP",    # pyupgrade: legacy syntax for the target version
-  "FA",    # future annotations consistency
   "ANN",   # missing annotations
-  "B",     # bugbear: likely bugs
-  "S",     # bandit-derived security checks
-  "BLE",   # blind except
-  "TRY",   # exception handling practices
-  "EM",    # exception message construction
-  "LOG",   # logging misuse
-  "G",     # logging message formatting
-  "T20",   # print statements
-  "PTH",   # os.path instead of pathlib
-  "DTZ",   # naive datetimes
-  "ERA",   # commented-out code
   "ARG",   # unused arguments
-  "RET",   # return consistency
-  "SIM",   # simplifiable code
+  "B",     # bugbear: likely bugs
+  "BLE",   # blind except
   "C4",    # comprehensions
   "C90",   # mccabe cyclomatic complexity
-  "PL",    # pylint-derived checks, including PLR complexity limits
-  "PERF",  # performance anti-patterns
+  "D",     # docstrings (convention below)
+  "DTZ",   # naive datetimes
+  "E",     # pycodestyle errors
+  "EM",    # exception message construction
+  "ERA",   # commented-out code
+  "F",     # pyflakes: undefined names, unused imports and variables
+  "FA",    # future annotations consistency
   "FURB",  # modern idioms
+  "G",     # logging message formatting
+  "I",     # import order
+  "LOG",   # logging misuse
+  "N",     # naming conventions
+  "PERF",  # performance anti-patterns
+  "PL",    # pylint-derived checks, including PLR complexity limits
+  "PTH",   # os.path instead of pathlib
+  "RET",   # return consistency
   "RUF",   # Ruff-specific checks
+  "S",     # bandit-derived security checks
+  "SIM",   # simplifiable code
+  "T20",   # print statements
+  "TRY",   # exception handling practices
+  "UP",    # pyupgrade: legacy syntax for the target version
+  "W",     # pycodestyle warnings
 ]
-
-[lint.mccabe]
-# Review trigger, not a target; the project gate may be stricter.
-max-complexity = 10
-
-[lint.pylint]
-max-args = 6
-max-branches = 12
-max-returns = 6
-max-statements = 50
-
-[lint.pydocstyle]
-convention = "google"
 
 [lint.per-file-ignores]
 "tests/**" = [
@@ -71,3 +59,11 @@ convention = "google"
   "PLR2004", # literal expected values are not magic numbers
   "ANN",     # fixtures and fakes need not be annotated for the audit
 ]
+
+[lint.pydocstyle]
+# Turns off the D rules that conflict with Google-style docstrings.
+convention = "google"
+
+[lint.pylint]
+# One more than Ruff's default of 5 before a signature is flagged.
+max-args = 6

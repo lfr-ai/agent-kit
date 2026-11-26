@@ -372,6 +372,19 @@ def test_every_expected_template_kind_is_present() -> None:
     } <= names
 
 
+def test_pytest_template_is_serial_and_keeps_only_failed_test_directories() -> None:
+    template = next(
+        path for path in _templates(".ini") if path.name == "pytest.ini.template"
+    )
+    parser = configparser.ConfigParser(interpolation=None)
+    parser.read_string(template.read_text(encoding="utf-8"))
+    assert parser["pytest"]["tmp_path_retention_policy"] == "failed"
+    options = parser["pytest"]["addopts"]
+    assert "--numprocesses" not in options
+    assert "--maxprocesses" not in options
+    assert "-n" not in options.split()
+
+
 def test_gate_template_selection_keeps_order_and_rejects_unknown_steps() -> None:
     namespace = _load(_VERIFY / "run_gate.py.template")
     select = _function(namespace, "select")

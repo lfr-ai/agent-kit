@@ -5,24 +5,23 @@ version_provider = "pep621"
 tag_format = "v$version"
 # Before 1.0, breaking changes bump the minor version.
 major_version_zero = true
-# Keep CHANGELOG.md curated by hand; check_release.py verifies version metadata
-# against pyproject.toml.
+# Each bump rewrites these version references to match [project].version.
 version_files = [
-  "catalog.json:\"version\"",
   "apm.yml:^version",
+  "catalog.json:\"version\"",
   "packages/ai/apm.yml:^version",
   "packages/backend/apm.yml:^version",
+  "packages/bicep/apm.yml:^version",
   "packages/coordination/apm.yml:^version",
   "packages/frontend/apm.yml:^version",
   "packages/iac/apm.yml:^version",
-  "packages/shared/apm.yml:^version",
-  "packages/workflows/apm.yml:^version",
-  "packages/terraform/apm.yml:^version",
-  "packages/bicep/apm.yml:^version",
-  "packages/remote-access/apm.yml:^version",
-  "packages/temporal/apm.yml:^version",
   "packages/identity/apm.yml:^version",
+  "packages/remote-access/apm.yml:^version",
   "packages/runtime/pyproject.toml:^version",
-  "pyproject.toml:platform-kit-runtime.*==",
+  "packages/shared/apm.yml:^version",
   "packages/starter/template/apm.yml.jinja:#v",
+  "packages/temporal/apm.yml:^version",
+  "packages/terraform/apm.yml:^version",
+  "packages/workflows/apm.yml:^version",
+  "pyproject.toml:platform-kit-runtime.*==",
 ]

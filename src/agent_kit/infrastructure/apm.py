@@ -163,6 +163,7 @@ class APMCLIAdapter:
                 arguments,
                 cwd=root,
                 env=environment,
+                stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 timeout=self._timeout_seconds,

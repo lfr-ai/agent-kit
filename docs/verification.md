@@ -19,8 +19,14 @@ Then `verify` (gate plus packaging), `precommit` (all hooks on Ubuntu) and
 the coverage-upload job follows verify. The audit also runs daily.
 
 `Required toolkit checks` always runs and requires success from every other job,
-including audit and coverage upload. The committed ruleset requires only this
-status; that is not hosted-enforcement evidence, and admin PR bypass skips it.
+including audit and coverage upload. Because squash merges commit the pull
+request title, [PR title](../.github/workflows/toolkit-pr-title.yml) re-checks it
+with Commitizen whenever the title is edited. An empty `--allowed-prefixes` also
+rejects Commitizen's default `Merge`, `fixup!` and `squash!` exemptions. Its
+summary job always runs on pull requests, so an audit failure fails the status
+instead of skipping it. The committed ruleset requires
+these two statuses; that is not hosted-enforcement evidence, and admin PR bypass
+skips them.
 See [GitHub setup](github-setup.md#agent-access-for-the-improvement-loop).
 The [governance gate](../scripts/checks/governance/__init__.py) enforces job dependencies
 and explicit timeouts. CI owns the uv pin; [pyproject.toml](../pyproject.toml)
@@ -103,10 +109,12 @@ resources, after compilation and frozen installation. Skill trees are
 excluded only from application-placement analysis, not native installation,
 discovery or audit.
 
-For simultaneous validation in a shared checkout, give coverage its own output
-path, for example `$env:COVERAGE_FILE = Join-Path $env:TEMP "agent-kit-$PID.coverage"`
-before `task verify`. Keep that environment for later coverage-report commands.
-This isolates output files; it does not change the 90% branch-coverage gate.
+For simultaneous validation in a shared checkout, give coverage its own data
+file, for example `$env:COVERAGE_FILE = Join-Path $env:TEMP "agent-kit-$PID.coverage"`
+before `task verify`; it overrides the `build/coverage/.coverage` path set in
+[.coveragerc](../.coveragerc). Keep that environment for later coverage-report
+commands. The XML report path (`build/coverage/coverage.xml`) stays shared.
+This does not change the 90% branch-coverage gate.
 
 Generated profile and native-role ledgers check source-to-output bytes.
 Copilot prompts/Claude commands also need an authored `.apm/prompts` facade;

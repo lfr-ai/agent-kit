@@ -1,19 +1,25 @@
 name: agent-kit-terraform
 version: "0.1.0"
 license: MIT
-description: Optional Terraform and OpenTofu authoring and plan review for any cloud.
+description: Terraform on Azure guidance (azurerm, azapi) for authoring and plan review.
+# Deploys native output for GitHub Copilot and Claude Code.
 targets: [copilot, claude]
+# Shipped folders, listed explicitly as apm-policy.yml requires.
 includes: [.apm/instructions/, .apm/prompts/, .apm/skills/]
 dependencies:
+  # Declared inline (registry: false) instead of resolved from the MCP registry, whose entries can move.
   mcp:
     - name: terraform
       registry: false
       transport: stdio
       command: docker
+      # Runs a digest-pinned image with only the registry toolset; operations tools stay disabled.
       args:
         - run
         - -i
         - --rm
         - hashicorp/terraform-mcp-server:1.3.0@sha256:423a6b8e2ee06affcf090892f40c86469caba45fd2448ffa8ca5d717a174f7d5
         - --toolsets=registry
+# Applies only when this package is the install root, as in apm:smoke: the empty
+# block turns on APM's approval gate, so dependency hooks and MCP servers need apm approve.
 executables: {}

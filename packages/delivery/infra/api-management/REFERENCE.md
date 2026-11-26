@@ -76,7 +76,7 @@ invalid tokens.
 ## Offline checks and pins
 
 Checked tool baseline: **Bicep 0.39.26** and **Terraform 1.11.3**. Terraform
-pins **Azure/azapi 2.13.0**. The repository's other Terraform compositions also
+allows **Azure/azapi 2.x from 2.13.0**. The repository's other Terraform compositions also
 use azapi rather than azurerm, so one provider and one mirror cover all of
 them. API versions: `Microsoft.ApiManagement` 2024-05-01 (the newest GA in the
 Bicep type index; later versions are preview), `Microsoft.Insights/components`

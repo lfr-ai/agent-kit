@@ -24,7 +24,6 @@ from delivery_tools.check_ado_scripts import discover, shell_source
 from delivery_tools.documents import DocumentError, mapping, read_yaml
 from delivery_tools.validate import validate
 
-pytestmark = pytest.mark.unit
 WORKFLOW_ROOT: Final[Path] = ROOT.parents[1] / ".github/workflows"
 # Reviewed independently of ``COMPOSITIONS`` so an unregistered module fails here.
 AZURE_COMPOSITIONS: Final[tuple[str, ...]] = (
@@ -144,8 +143,9 @@ def test_deploy_workflow_contract_is_minimal_and_least_privilege() -> None:
         "environment"
     ]
     assert mapping(inputs["iac"])["default"] == "bicep"
-    assert mapping(inputs["protected"])["default"] is False
-    assert mapping(inputs["health-url"])["default"] == ""
+    # Optional inputs rely on GitHub's implicit defaults: "" and false.
+    assert "default" not in mapping(inputs["protected"])
+    assert "default" not in mapping(inputs["health-url"])
     for name, workflow in workflows.items():
         if name != "delivery-azure-deploy":
             assert mapping(workflow)["permissions"] == {"contents": "read"}
@@ -164,7 +164,12 @@ def test_deploy_health_check_is_optional_https_and_injection_safe() -> None:
     health = mapping(steps[-1])
     assert health["name"] == "Check health"
     assert health["if"] == "inputs.health-url != ''"
-    assert mapping(health["env"]) == {"HEALTH_URL": "${{ inputs.health-url }}"}
+    assert mapping(health["env"]) == {
+        "HEALTH_URL": "${{ inputs.health-url }}",
+        "HEALTH_RETRIES": "10",
+        "HEALTH_RETRY_DELAY_SECONDS": "15",
+        "HEALTH_MAX_TIME_SECONDS": "10",
+    }
     script = health["run"]
     assert isinstance(script, str)
     assert "${{" not in script
@@ -199,16 +204,18 @@ def test_azure_devops_deploy_templates_are_cataloged() -> None:
     }
     assert mapping(contract["mode"])["values"] == ["preview", "deploy"]
     document = read_yaml(ROOT / "azure-devops/extends/azure-deploy.yml")
-    deployments = [node for node in nodes(document) if "deployment" in node]
-    assert len(deployments) == 1
-    assert deployments[0]["environment"] == "${{ environment.name }}"
-    # Approvals are per stage: preview must not share a stage with the environment.
     stages = [node for node in nodes(document) if "stage" in node]
     assert [str(node["stage"]).split("_")[0] for node in stages] == [
         "preview",
         "deploy",
     ]
-    assert not any("deployment" in node for node in nodes(stages[0]))
+    # Checks run before each stage, so binding preview to the environment gates the
+    # first use of the deploy identity as well as the apply (docs/deploy.md).
+    for stage, name in zip(stages, ["preview", "deploy"], strict=True):
+        deployments = [node for node in nodes(stage) if "deployment" in node]
+        assert [node["deployment"] for node in deployments] == [name]
+        assert deployments[0]["environment"] == "${{ environment.name }}"
+    assert not any("job" in node for node in nodes(document))
 
 
 @pytest.mark.parametrize("name", ["delivery-python-ci", "delivery-bun-ci"])
@@ -255,6 +262,24 @@ def test_github_ci_has_no_upload_support(name: str) -> None:
             "persist credentials",
         ),
         (
+            "workflows/delivery-bun-ci.yml",
+            "run: bun install --frozen-lockfile --ignore-scripts",
+            "run: cd . && bun install --frozen-lockfile",
+            "bun install must run as",
+        ),
+        (
+            "azure-devops/extends/bun-ci.yml",
+            "- bash: bun install --frozen-lockfile --ignore-scripts",
+            "- bash: |\n              set -euo pipefail\n              bun install",
+            "bun install must run as",
+        ),
+        (
+            "azure-devops/jobs/python-task.yml",
+            "bun install --frozen-lockfile --ignore-scripts",
+            "CI=1 bun i --frozen-lockfile",
+            "bun install must run as",
+        ),
+        (
             "azure-devops/extends/python-ci.yml",
             "../jobs/python-task.yml",
             "../../../outside.yml",
@@ -285,7 +310,12 @@ def test_github_ci_has_no_upload_support(name: str) -> None:
             "dashboard approval",
         ),
         ("renovate/default.json", '"7 days"', '"0 days"', "Release-age"),
-        ("renovate/default.json", '"strict"', '"flexible"', "not strict"),
+        (
+            "renovate/default.json",
+            '"osvVulnerabilityAlerts": true',
+            '"internalChecksFilter": "flexible", "osvVulnerabilityAlerts": true',
+            "not strict",
+        ),
         ("catalog.json", '"schemaVersion": 4', '"schemaVersion": 5', "stale"),
         (
             "actions/python-check/action.yml",
@@ -325,7 +355,7 @@ def test_github_ci_has_no_upload_support(name: str) -> None:
         ),
         (
             "actions/python-check/action.yml",
-            "1c37ad07a6a961277cf70c0d37d6f313000f5884",
+            "68559e99cc807c1eb7e9238fd43a15bba460eec2",
             "main",
             "Unpinned",
         ),
@@ -337,7 +367,7 @@ def test_github_ci_has_no_upload_support(name: str) -> None:
         ),
         (
             "actions/python-check/action.yml",
-            "actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97",
+            "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
             "$/packages/delivery/actions/python-check",
             "Unpinned",
         ),
@@ -435,10 +465,11 @@ def test_github_ci_has_no_upload_support(name: str) -> None:
             "azure-devops/extends/azure-deploy.yml",
             (
                 "mode: preview\n"
-                "                  environment: ${{ environment.name }}\n"
-                "                  serviceConnection: ${{ environment.serviceConnection }}\n"
+                "                        environment: ${{ environment.name }}\n"
+                "                        serviceConnection: "
+                "${{ environment.serviceConnection }}\n"
             ),
-            "mode: preview\n                  environment: ${{ environment.name }}\n",
+            "mode: preview\n                        environment: ${{ environment.name }}\n",
             "Missing required",
         ),
         (
@@ -481,6 +512,26 @@ def test_removing_required_template_fails(
     (package_copy / "azure-devops/steps/setup-bun.yml").unlink()
     with pytest.raises(DocumentError, match="inventory"):
         validate(package_copy, workflow_root=workflow_copy)
+
+
+def test_locked_bun_install_may_share_a_script(
+    package_copy: Path, workflow_copy: Path
+) -> None:
+    path = package_copy / "azure-devops/extends/bun-ci.yml"
+    step = "- bash: bun install --frozen-lockfile --ignore-scripts"
+    source = path.read_text(encoding="utf-8")
+    assert step in source
+    path.write_text(
+        source.replace(
+            step,
+            "- bash: |\n              set -euo pipefail\n"
+            "              bun install --frozen-lockfile --ignore-scripts\n"
+            "              bun run build",
+        ),
+        encoding="utf-8",
+    )
+
+    validate(package_copy, workflow_root=workflow_copy)
 
 
 @pytest.mark.parametrize(

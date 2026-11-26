@@ -9,7 +9,8 @@ deliberately **do not restate** these 2025-07-01 defaults: Entra ID
 authentication, minimum TLS 1.2, encrypted client protocol, port 10000, high
 availability, eviction policy, no persistence and zone placement. The one
 security exception is `accessKeysAuthentication: Disabled`, declared on the
-database so the Entra-only claim is part of the source and its tests. `publicNetworkAccess` is declared because this API version
+database so the Entra-only claim is part of the source and its tests.
+`publicNetworkAccess` is declared because this API version
 requires it: `Disabled` unless `allowPublicNetworkAccess` is set. The same goes
 for `enabled: true` on each diagnostic-setting log or metric
 entry.
@@ -57,7 +58,7 @@ Policy or a post-deployment check on `accessKeysAuthentication`.
 ## Offline checks and pins
 
 Checked tool baseline: **Bicep 0.39.26** and **Terraform 1.11.3**. Terraform
-pins **Azure/azapi 2.13.0**. API versions: `Microsoft.Cache` 2025-07-01,
+allows **Azure/azapi 2.x from 2.13.0**. API versions: `Microsoft.Cache` 2025-07-01,
 `Microsoft.Network` 2025-01-01 (newest in the local Bicep type index), locks
 2020-05-01 and `Microsoft.Insights/diagnosticSettings` 2021-05-01-preview (the
 version AVM and the Container Apps composition use). No external modules,

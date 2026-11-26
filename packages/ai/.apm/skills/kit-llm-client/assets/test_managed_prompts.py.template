@@ -1,23 +1,22 @@
-"""Offline contract tests. Copy to ``tests/llm/test_managed_prompts.py``."""
+"""Offline contract tests. Copy to ``tests/chat/test_managed_prompts.py``."""
 
 from dataclasses import replace
 import inspect
 import traceback
 from typing import Literal, final
 
-import pytest
-
-from llm.adapters.langfuse_prompts import (
-    LangfusePromptSource,
-    SDKChatPrompt,
-)
-from llm.managed_prompts import (
+from chat.application.managed_prompts import (
     ManagedPromptError,
     ManagedPromptUnavailable,
     PromptSelection,
     prepare_prompt,
 )
-from llm.port import CompletionRequest, Role
+from chat.core import CompletionRequest, Role
+from chat.infrastructure.langfuse_prompts import (
+    LangfusePromptSource,
+    SDKChatPrompt,
+)
+import pytest
 
 _INITIAL_VERSION = 4
 _PROMOTED_VERSION = 5

@@ -1,15 +1,16 @@
 """Original SDK acceptance tests; copy as test_temporal_behavior.py in a consumer.
 
-Run: python -m unittest -v test_temporal_behavior
-Requires the consumer's reviewed temporalio SDK and approved local test-server
-binary. start_time_skipping may download a binary; do not run against live
-resources. These tests are not executed by the toolkit's stdlib policy guards.
+Run: pytest -v test_temporal_behavior.py
+Requires the consumer's reviewed temporalio SDK, pytest-asyncio and an approved
+local test-server binary. start_time_skipping may download a binary; do not run
+against live resources. These tests are not executed by the toolkit's stdlib
+policy guards.
 """
 
 from datetime import timedelta
-import unittest
 import uuid
 
+import pytest
 from temporalio import activity, workflow
 from temporalio.client import WorkflowFailureError
 from temporalio.common import RetryPolicy
@@ -70,36 +71,36 @@ class TimerProbe:
         await workflow.sleep(_LONG_TIMER)
 
 
-class TemporalBehaviorTests(unittest.IsolatedAsyncioTestCase):
-    """Test actual SDK retry, history replay and cancellation, not Python syntax."""
+@pytest.mark.asyncio
+async def test_retry_and_replay() -> None:
+    """Retry once, assert the result, then replay its recorded history."""
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        queue = f"retry-{uuid.uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[RetryProbe],
+            activities=[retry_probe],
+        ):
+            handle = await env.client.start_workflow(
+                RetryProbe.run, id=f"probe-{uuid.uuid4()}", task_queue=queue
+            )
+            assert await handle.result() == _SUCCESS_ATTEMPT
+            history = await handle.fetch_history()
+        await Replayer(workflows=[RetryProbe]).replay_workflow(history)
 
-    async def test_retry_and_replay(self) -> None:
-        """Retry once, assert the result, then replay its recorded history."""
-        async with await WorkflowEnvironment.start_time_skipping() as env:
-            queue = f"retry-{uuid.uuid4()}"
-            async with Worker(
-                env.client,
-                task_queue=queue,
-                workflows=[RetryProbe],
-                activities=[retry_probe],
-            ):
-                handle = await env.client.start_workflow(
-                    RetryProbe.run, id=f"probe-{uuid.uuid4()}", task_queue=queue
-                )
-                self.assertEqual(await handle.result(), _SUCCESS_ATTEMPT)  # noqa: PT009 - stdlib unittest consumer
-                history = await handle.fetch_history()
-            await Replayer(workflows=[RetryProbe]).replay_workflow(history)
 
-    async def test_cancel_timer(self) -> None:
-        """Cancellation completes as cancellation, not as a successful result."""
-        async with await WorkflowEnvironment.start_time_skipping() as env:
-            queue = f"cancel-{uuid.uuid4()}"
-            async with Worker(env.client, task_queue=queue, workflows=[TimerProbe]):
-                handle = await env.client.start_workflow(
-                    TimerProbe.run, id=f"probe-{uuid.uuid4()}", task_queue=queue
-                )
-                await env.sleep(_RETRY_DELAY)
-                await handle.cancel()
-                with self.assertRaises(WorkflowFailureError) as raised:  # noqa: PT027 - stdlib unittest consumer
-                    await handle.result()
-                self.assertIsInstance(raised.exception.cause, CancelledError)  # noqa: PT009 - stdlib unittest consumer
+@pytest.mark.asyncio
+async def test_cancel_timer() -> None:
+    """Cancellation completes as cancellation, not as a successful result."""
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        queue = f"cancel-{uuid.uuid4()}"
+        async with Worker(env.client, task_queue=queue, workflows=[TimerProbe]):
+            handle = await env.client.start_workflow(
+                TimerProbe.run, id=f"probe-{uuid.uuid4()}", task_queue=queue
+            )
+            await env.sleep(_RETRY_DELAY)
+            await handle.cancel()
+            with pytest.raises(WorkflowFailureError) as raised:
+                await handle.result()
+            assert isinstance(raised.value.cause, CancelledError)

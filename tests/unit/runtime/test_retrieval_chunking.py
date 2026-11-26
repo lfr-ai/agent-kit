@@ -13,8 +13,6 @@ from platform_kit_runtime.retrieval import (
     chunk_markdown,
 )
 
-pytestmark = pytest.mark.unit
-
 LINES: Final[st.SearchStrategy[str]] = st.one_of(
     st.text(alphabet="ab .!?\t", max_size=40),
     st.sampled_from(
@@ -57,7 +55,6 @@ def assert_invariants(text: str, config: ChunkingConfig) -> tuple[TextChunk, ...
     return chunks
 
 
-@pytest.mark.property
 @given(text=MARKDOWN, config=CONFIGS)
 def test_markdown_chunks_are_bounded_ordered_and_complete(
     text: str, config: ChunkingConfig
@@ -65,7 +62,6 @@ def test_markdown_chunks_are_bounded_ordered_and_complete(
     assert_invariants(text, config)
 
 
-@pytest.mark.property
 @given(text=st.text(max_size=300), config=CONFIGS)
 def test_arbitrary_unicode_chunks_keep_invariants(
     text: str, config: ChunkingConfig
@@ -113,8 +109,9 @@ def test_only_the_opening_fence_marker_closes_and_resumes_headings() -> None:
     ]
 
 
-def test_comment_lines_are_separators_not_content() -> None:
-    text = "Page one.\n<!-- PageBreak -->\nPage two."
+@pytest.mark.parametrize("closer", ["-->", "--!>"])
+def test_comment_lines_are_separators_not_content(closer: str) -> None:
+    text = f"Page one.\n<!-- PageBreak {closer}\nPage two."
     chunks = chunk_markdown(text=text, config=ChunkingConfig())
     assert spans(chunks) == [("Page one.\n\nPage two.", 0, len(text), None)]
 

@@ -1,17 +1,19 @@
 // src/app/router.test.tsx
-// Router behavior through a memory router: redirects, loaders, boundaries, retry,
-// and URL-state parsing. Assumes the shared test setup has loaded runtime config.
+// Router behavior through the real route tree on memory history: redirects,
+// loaders, boundaries, retry, and URL-state parsing. Assumes the shared test
+// setup has loaded runtime config.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { setupServer } from "msw/node";
-import { createMemoryRouter, RouterProvider, type RouteObject } from "react-router";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { OrderDetailPage, orderDetailLoader } from "@/features/orders/routes/order-detail.route";
-import { RouteErrorBoundary } from "./route-error-boundary";
-import { requireSession, type Session } from "./router";
-import { parseOrderSearch, safeReturnTo, serializeOrderSearch } from "./search-params";
+import { createAppRouter, type Session } from "./router";
+import { orderSearchSchema, safeReturnTo } from "./search-params";
+
+// The account menu needs AuthProvider; its behavior has its own tests.
+vi.mock("./auth/user-menu", () => ({ UserMenu: () => null }));
 
 const order = {
   id: "ord_42",
@@ -24,34 +26,18 @@ const order = {
 const signedIn: Session = { userId: "u_1", displayName: "Test User" };
 
 const server = setupServer();
-beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
+beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 
 function renderAt(path: string, session: Session | null = signedIn) {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const routes: RouteObject[] = [
-    {
-      path: "/",
-      ErrorBoundary: RouteErrorBoundary,
-      children: [
-        { path: "sign-in", element: <h1>Sign in</h1> },
-        { path: "orders", element: <h1>Orders</h1> },
-        {
-          loader: requireSession(() => Promise.resolve(session)),
-          children: [
-            {
-              path: "orders/:orderId",
-              loader: orderDetailLoader(queryClient),
-              Component: OrderDetailPage,
-              ErrorBoundary: RouteErrorBoundary,
-            },
-          ],
-        },
-      ],
-    },
-  ];
-  const router = createMemoryRouter(routes, { initialEntries: [path] });
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const router = createAppRouter(
+    { queryClient, getSession: () => Promise.resolve(session) },
+    createMemoryHistory({ initialEntries: [path] }),
+  );
   render(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
@@ -64,9 +50,10 @@ describe("order detail route", () => {
   it("redirects anonymous users to sign-in and keeps a safe return path", async () => {
     const router = renderAt("/orders/ord_42?tab=items", null);
 
-    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeVisible();
-    expect(router.state.location.pathname).toBe("/sign-in");
-    expect(new URLSearchParams(router.state.location.search).get("returnTo")).toBe("/orders/ord_42?tab=items");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/sign-in"));
+    expect(router.state.location.search).toMatchObject({
+      returnTo: "/orders/ord_42?tab=items",
+    });
   });
 
   it("loads the order before rendering", async () => {
@@ -74,7 +61,9 @@ describe("order detail route", () => {
 
     renderAt("/orders/ord_42");
 
-    expect(await screen.findByRole("heading", { name: "Order ORD-1042" })).toBeVisible();
+    expect(
+      await screen.findByRole("heading", { name: "Order ORD-1042" }),
+    ).toBeVisible();
     expect(screen.getByText("Paid")).toBeVisible();
   });
 
@@ -89,11 +78,20 @@ describe("order detail route", () => {
     expect(handler).not.toHaveBeenCalled();
   });
 
+  it("renders unknown URLs as not-found inside the layout", async () => {
+    renderAt("/no-such-page");
+
+    expect(await screen.findByRole("heading", { name: "Page not found" })).toBeVisible();
+    expect(screen.getByRole("navigation", { name: "Primary" })).toBeVisible();
+  });
+
   it.each([
     [403, "You do not have access to this page"],
     [404, "Page not found"],
   ])("maps API status %i to a route error", async (status, title) => {
-    server.use(http.get("*/api/orders/:id", () => HttpResponse.json({ title: "x" }, { status })));
+    server.use(
+      http.get("*/api/orders/:id", () => HttpResponse.json({ title: "x" }, { status })),
+    );
 
     renderAt("/orders/ord_42");
 
@@ -105,26 +103,44 @@ describe("order detail route", () => {
     const user = userEvent.setup();
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
     server.use(
-      http.get("*/api/orders/:id", () => new HttpResponse(null, { status: 503 }), { once: true }),
+      http.get("*/api/orders/:id", () => new HttpResponse(null, { status: 503 }), {
+        once: true,
+      }),
       http.get("*/api/orders/:id", () => HttpResponse.json(order)),
     );
 
     renderAt("/orders/ord_42");
     await user.click(await screen.findByRole("button", { name: "Try again" }));
 
-    expect(await screen.findByRole("heading", { name: "Order ORD-1042" })).toBeVisible();
-    // Unexpected errors are reported once by the boundary.
+    expect(
+      await screen.findByRole("heading", { name: "Order ORD-1042" }),
+    ).toBeVisible();
+    // Server failures are reported to monitoring by the boundary.
     expect(consoleError).toHaveBeenCalled();
   });
 });
 
 describe("search params", () => {
-  it("falls back to defaults for invalid values and omits defaults when serializing", () => {
-    const parsed = parseOrderSearch(new URLSearchParams("status=bogus&page=-3&sort=evil&q=%20shoes%20"));
+  it("falls back to defaults for invalid values", () => {
+    expect(
+      orderSearchSchema.parse({ status: "bogus", page: -3, sort: "evil", q: " shoes " }),
+    ).toEqual({ status: undefined, q: "shoes", page: 1, sort: "updated-desc" });
+    // Search values are JSON-parsed, so numeric text must stay searchable.
+    expect(orderSearchSchema.parse({ q: 123 }).q).toBe("123");
+  });
 
-    expect(parsed).toEqual({ status: undefined, q: "shoes", page: 1, sort: "updated-desc" });
-    expect(serializeOrderSearch(parsed).toString()).toBe("q=shoes");
-    expect(serializeOrderSearch({ ...parsed, page: 3, status: "paid" }).toString()).toBe("status=paid&q=shoes&page=3");
+  it("omits defaults from built URLs", () => {
+    const router = createAppRouter(
+      { queryClient: new QueryClient(), getSession: () => Promise.resolve(signedIn) },
+      createMemoryHistory({ initialEntries: ["/"] }),
+    );
+
+    const location = router.buildLocation({
+      to: "/orders",
+      search: { q: "shoes", page: 1, sort: "updated-desc" },
+    });
+
+    expect(location.href).toBe("/orders?q=shoes");
   });
 
   it.each([

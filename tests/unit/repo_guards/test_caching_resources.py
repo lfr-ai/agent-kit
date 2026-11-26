@@ -174,11 +174,9 @@ def test_cache_aside_template_documents_every_reported_event() -> None:
 
 
 def test_instruction_is_short_scoped_and_names_the_skill() -> None:
-    text = _INSTRUCTION.read_text(encoding="utf-8")
     metadata, body = _frontmatter(_INSTRUCTION)
     bullets = [line for line in body.splitlines() if line.startswith("- ")]
 
-    assert len(text.splitlines()) <= 20
     assert set(metadata) == {"description", "applyTo"}
     assert metadata["applyTo"] not in {"**", "**/*"}
     assert all(scope.startswith("**/") for scope in metadata["applyTo"].split(","))

@@ -1,6 +1,8 @@
 # Backend settings for the prod state. Copy to infra/environments/prod/backend.hcl.
 # Prod state lives in its own storage account and subscription so a dev
-# identity can never read or lock it.
+# identity can never read or lock it. Grant 'Storage Blob Data Contributor'
+# on this container to the prod apply identity and 'Storage Blob Data Reader'
+# to the read-only prod plan identity only.
 resource_group_name  = "rg-tfstate-prod"
 storage_account_name = "sttfstateprod001"
 container_name       = "tfstate"

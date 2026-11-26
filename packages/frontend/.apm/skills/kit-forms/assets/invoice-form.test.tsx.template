@@ -7,7 +7,9 @@ import { ApiError } from "@/shared/api/http-client";
 import { blankInvoice } from "../model/invoice-form.schema";
 import { InvoiceForm, type SubmitInvoice } from "./invoice-form";
 
-function setup(onSubmit: SubmitInvoice = vi.fn<SubmitInvoice>().mockResolvedValue(undefined)) {
+function setup(
+  onSubmit: SubmitInvoice = vi.fn<SubmitInvoice>().mockResolvedValue(undefined),
+) {
   const user = userEvent.setup();
   let counter = 0;
   const newKey = vi.fn(() => `key-${++counter}`);
@@ -22,7 +24,9 @@ function setup(onSubmit: SubmitInvoice = vi.fn<SubmitInvoice>().mockResolvedValu
   return { user, onSubmit, newKey };
 }
 
-async function fillValidInvoice(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+async function fillValidInvoice(
+  user: ReturnType<typeof userEvent.setup>,
+): Promise<void> {
   await user.type(screen.getByLabelText("Customer email"), "billing@example.com");
   await user.type(screen.getByLabelText(/line 1 description/i), "Consulting");
   const quantity = screen.getByLabelText(/line 1 quantity/i);
@@ -43,7 +47,9 @@ describe("InvoiceForm", () => {
     expect(email).toHaveFocus();
     expect(email).toHaveAttribute("aria-invalid", "true");
     expect(email).toHaveAccessibleDescription(/enter an email address/i);
-    expect(screen.getByLabelText(/line 1 description/i)).toHaveAccessibleDescription(/describe the item/i);
+    expect(screen.getByLabelText(/line 1 description/i)).toHaveAccessibleDescription(
+      /describe the item/i,
+    );
     expect(onSubmit).not.toHaveBeenCalled();
   });
 
@@ -62,9 +68,10 @@ describe("InvoiceForm", () => {
   it("submits a converted request once, even on a double click", async () => {
     let resolveSubmit: () => void = () => undefined;
     const onSubmit = vi.fn<SubmitInvoice>(
-      () => new Promise<void>((resolve) => {
-        resolveSubmit = resolve;
-      }),
+      () =>
+        new Promise<void>((resolve) => {
+          resolveSubmit = resolve;
+        }),
     );
     const { user } = setup(onSubmit);
     await fillValidInvoice(user);
@@ -105,7 +112,9 @@ describe("InvoiceForm", () => {
     const onSubmit = vi
       .fn<SubmitInvoice>()
       .mockRejectedValue(
-        new ApiError(422, "validation_failed", "Invalid invoice", { customerEmail: ["This customer is archived."] }),
+        new ApiError(422, "validation_failed", "Invalid invoice", {
+          customerEmail: ["This customer is archived."],
+        }),
       );
     const { user } = setup(onSubmit);
     await fillValidInvoice(user);
@@ -127,7 +136,9 @@ describe("InvoiceForm", () => {
     await fillValidInvoice(user);
 
     await user.click(screen.getByRole("button", { name: "Save invoice" }));
-    const summary = await screen.findByRole("region", { name: "The invoice was not saved" });
+    const summary = await screen.findByRole("region", {
+      name: "The invoice was not saved",
+    });
     expect(summary).toHaveTextContent(/could not confirm/i);
     await vi.waitFor(() => expect(summary).toHaveFocus());
     expect(screen.getByLabelText(/line 1 description/i)).toHaveValue("Consulting");
@@ -135,6 +146,9 @@ describe("InvoiceForm", () => {
     await user.click(screen.getByRole("button", { name: "Save invoice" }));
 
     expect(await screen.findByText("Invoice saved.")).toBeVisible();
-    expect(onSubmit.mock.calls.map(([, options]) => options.idempotencyKey)).toEqual(["key-1", "key-1"]);
+    expect(onSubmit.mock.calls.map(([, options]) => options.idempotencyKey)).toEqual([
+      "key-1",
+      "key-1",
+    ]);
   });
 });

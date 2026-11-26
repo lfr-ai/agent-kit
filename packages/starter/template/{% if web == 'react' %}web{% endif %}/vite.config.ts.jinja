@@ -1,0 +1,68 @@
+// Vite 8 development server and production build for the single-page app.
+import { fileURLToPath, URL } from "node:url";
+import react from "@vitejs/plugin-react";
+import { defineConfig } from "vite";
+
+// Warn only. msal-browser alone is about 285 kB minified and cannot be split
+// further; measure again before raising this.
+const CHUNK_WARNING_KB = 300;
+{%- if service == 'api' %}
+// The local API from `task start`; keep in step with its port.
+const API_ORIGIN = "http://127.0.0.1:8080";
+{%- endif %}
+
+export default defineConfig({
+  plugins: [react()],
+  resolve: {
+    // Mirrors the "@/*" paths entry in tsconfig.app.json.
+    alias: {
+      "@": fileURLToPath(new URL("./src", import.meta.url)),
+    },
+  },
+  server: {
+    // Fails on a busy port instead of moving on; preview inherits this.
+    strictPort: true,
+{%- if service == 'api' %}
+    // Development only: the browser stays on one origin, so the API needs no CORS
+    // and no backend URL enters the bundle.
+    proxy: {
+      "/api": API_ORIGIN,
+      "/health": API_ORIGIN,
+    },
+{%- endif %}
+  },
+{%- if service == 'api' %}
+  // preview.proxy defaults to server.proxy; an empty map keeps preview
+  // production-like, so a missing same-origin route fails here first.
+  preview: { proxy: {} },
+{%- endif %}
+  build: {
+    chunkSizeWarningLimit: CHUNK_WARNING_KB,
+    rolldownOptions: {
+{%- if identity %}
+      // The sign-in redirect lands on its own page, which hands the response back
+      // to the app.
+      input: {
+        main: fileURLToPath(new URL("./index.html", import.meta.url)),
+        redirect: fileURLToPath(new URL("./redirect.html", import.meta.url)),
+      },
+{%- endif %}
+      // Vendor chunks change less often than app code, so browsers keep them
+      // cached across deploys.
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: "react",
+              test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/u,
+            },
+{%- if identity %}
+            { name: "msal", test: /node_modules[\\/]@azure[\\/]/u },
+{%- endif %}
+            { name: "router", test: /node_modules[\\/]@tanstack[\\/]/u },
+          ],
+        },
+      },
+    },
+  },
+});

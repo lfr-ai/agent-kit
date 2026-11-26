@@ -1,6 +1,6 @@
-# Local model gateway: LiteLLM proxy, Postgres for virtual keys, Redis for
-# shared limits and cache, and an optional Ollama server. Development and
-# integration environments only. Copy to 'compose.gateway.yaml' beside
+# Azure model gateway: LiteLLM proxy in front of Azure OpenAI and Foundry
+# deployments, Postgres for virtual keys and Redis for shared limits and cache.
+# Development and integration environments only. Copy to 'compose.gateway.yaml' beside
 # 'litellm_config.yaml'. Every image reference is a required variable that
 # must hold a reviewed tag and digest, for example
 #   LITELLM_IMAGE=ghcr.io/berriai/litellm:<release-tag>@sha256:<digest>
@@ -8,40 +8,68 @@
 #   docker compose -f compose.gateway.yaml config --format json \
 #     | python check_gateway_config.py -
 # Ports bind to loopback only. Start: docker compose -f compose.gateway.yaml up -d --wait
+# GATEWAY_PORT (default 4000) sets the gateway's listen and loopback port.
 name: model-gateway
+
+# Shorter than the 30 s / 3-retry defaults so 'up --wait' reports readiness quickly.
+x-service-healthcheck: &service-healthcheck
+  interval: 10s
+  timeout: 5s
+  retries: 12
+
+x-store-healthcheck: &store-healthcheck
+  interval: 5s
+  timeout: 3s
+  retries: 20
 
 services:
   gateway:
     image: ${LITELLM_IMAGE:?set a tag-and-digest pinned LiteLLM image}
-    command: ["--config", "/app/config.yaml", "--port", "4000"]
+    command: ["--config", "/app/config.yaml", "--port", "${GATEWAY_PORT:-4000}"]
     environment:
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?set LITELLM_MASTER_KEY}
       DATABASE_URL: postgresql://gateway:${GATEWAY_DB_PASSWORD:?set GATEWAY_DB_PASSWORD}@gateway-db:5432/gateway
       REDIS_HOST: gateway-cache
       REDIS_PORT: "6379"
       REDIS_PASSWORD: ${GATEWAY_REDIS_PASSWORD:?set GATEWAY_REDIS_PASSWORD}
-      OLLAMA_API_BASE: http://ollama:11434
-      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      AZURE_API_BASE: ${AZURE_API_BASE:-}
+      AZURE_FALLBACK_API_BASE: ${AZURE_FALLBACK_API_BASE:-}
+      AZURE_API_VERSION: ${AZURE_API_VERSION:-}
+      # Optional partner routes: empty unless the matching route in
+      # litellm_config.yaml is enabled and qualified.
+      AZURE_AI_API_BASE: ${AZURE_AI_API_BASE:-}
+      AZURE_AI_API_KEY: ${AZURE_AI_API_KEY:-}
+      AZURE_MISTRAL_API_BASE: ${AZURE_MISTRAL_API_BASE:-}
+      AZURE_MISTRAL_API_KEY: ${AZURE_MISTRAL_API_KEY:-}
+      # Microsoft Entra service principal for local runs only; in Azure use a
+      # managed identity and leave these unset.
+      AZURE_TENANT_ID: ${AZURE_TENANT_ID:-}
+      AZURE_CLIENT_ID: ${AZURE_CLIENT_ID:-}
+      AZURE_CLIENT_SECRET: ${AZURE_CLIENT_SECRET:-}
+      # Langfuse over OpenTelemetry v2 (callbacks: langfuse_otel); llm_only
+      # exports model calls only instead of the default full span tree.
+      LITELLM_OTEL_V2: "true"
+      LITELLM_OTEL_LANGFUSE_SPAN_SCOPE: llm_only
       LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
       LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
-      LANGFUSE_HOST: ${LANGFUSE_HOST:-}
+      # Required: an unset host silently exports traces to the Langfuse US cloud.
+      LANGFUSE_HOST: ${LANGFUSE_HOST:?set LANGFUSE_HOST to the Langfuse region or server URL}
     volumes:
       - ./litellm_config.yaml:/app/config.yaml:ro
     ports:
-      - "127.0.0.1:4000:4000"
+      - "127.0.0.1:${GATEWAY_PORT:-4000}:${GATEWAY_PORT:-4000}"
     depends_on:
       gateway-db:
         condition: service_healthy
       gateway-cache:
         condition: service_healthy
     healthcheck:
+      <<: *service-healthcheck
       test:
         - CMD-SHELL
-        - python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4000/health/readiness', timeout=3)"
-      interval: 10s
-      timeout: 5s
-      retries: 12
-    restart: unless-stopped
+        - python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:${GATEWAY_PORT:-4000}/health/readiness', timeout=3)"
+    security_opt:
+      - no-new-privileges:true
 
   gateway-db:
     image: ${GATEWAY_DB_IMAGE:?set a tag-and-digest pinned postgres image}
@@ -50,46 +78,24 @@ services:
       POSTGRES_DB: gateway
       POSTGRES_PASSWORD: ${GATEWAY_DB_PASSWORD:?set GATEWAY_DB_PASSWORD}
     volumes:
-      - gateway-db-data:/var/lib/postgresql/data
+      # For postgres:18 and later; images up to 17 need /var/lib/postgresql/data.
+      - gateway-db-data:/var/lib/postgresql
     healthcheck:
+      <<: *store-healthcheck
       test: ["CMD-SHELL", "pg_isready -U gateway -d gateway"]
-      interval: 5s
-      timeout: 3s
-      retries: 20
-    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
 
   gateway-cache:
     image: ${GATEWAY_CACHE_IMAGE:?set a tag-and-digest pinned redis image}
     command: ["redis-server", "--requirepass", "${GATEWAY_REDIS_PASSWORD:?set GATEWAY_REDIS_PASSWORD}"]
     healthcheck:
+      <<: *store-healthcheck
       test: ["CMD-SHELL", "redis-cli -a \"$${REDIS_PASSWORD}\" ping"]
-      interval: 5s
-      timeout: 3s
-      retries: 20
     environment:
       REDIS_PASSWORD: ${GATEWAY_REDIS_PASSWORD:?set GATEWAY_REDIS_PASSWORD}
-    restart: unless-stopped
-
-  ollama:
-    image: ${OLLAMA_IMAGE:?set a tag-and-digest pinned ollama image}
-    profiles: ["local-models"]
-    environment:
-      OLLAMA_CONTEXT_LENGTH: "8192"
-      OLLAMA_NUM_PARALLEL: "2"
-      OLLAMA_MAX_LOADED_MODELS: "2"
-      OLLAMA_KEEP_ALIVE: 10m
-      OLLAMA_NO_CLOUD: "1"
-    volumes:
-      - ollama-models:/root/.ollama
-    ports:
-      - "127.0.0.1:11434:11434"
-    healthcheck:
-      test: ["CMD", "ollama", "list"]
-      interval: 10s
-      timeout: 5s
-      retries: 12
-    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
 
 volumes:
   gateway-db-data:
-  ollama-models:

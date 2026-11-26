@@ -25,6 +25,7 @@ import sys
 import tokenize
 
 from agent_kit.infrastructure.catalog import ROOT_DOCUMENTS
+from scripts.checks.filesystem import is_link
 
 _ROOT = Path(__file__).resolve().parent.parent.parent
 _SOURCE_ROOTS = {
@@ -446,11 +447,11 @@ def _files(root: Path) -> Iterator[Path]:
             if name not in _EXCLUDED_DIRS
             and (parent != root or name in _SOURCE_ROOTS)
             and (parent / name).relative_to(root).as_posix() not in _GENERATED
-            and not (parent / name).is_symlink()
+            and not is_link(parent / name)
         )
         for name in sorted(filenames):
             path = parent / name
-            if not path.is_symlink() and _owned_file(path, root=root):
+            if not is_link(path) and _owned_file(path, root=root):
                 yield path
 
 

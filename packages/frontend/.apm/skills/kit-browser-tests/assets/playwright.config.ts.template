@@ -1,36 +1,49 @@
 // playwright.config.ts
 // Runs end-to-end tests against a production build served by `vite preview`.
-// CI is strict (no .only, bounded retries, traces kept for retried failures).
+// CI is strict: no .only, and a test that passes only on retry fails the run.
 import { defineConfig, devices } from "@playwright/test";
 
+// Defaults to the vite preview port; E2E_BASE_URL targets a deployed app.
 const port = Number(process.env["E2E_PORT"] ?? 4173);
 const baseURL = process.env["E2E_BASE_URL"] ?? `http://localhost:${port}`;
 const isCI = Boolean(process.env["CI"]);
 
 export default defineConfig({
   testDir: "./e2e",
-  outputDir: "./test-results",
+  // Tests inside one file run in parallel too, so they must not share state.
   fullyParallel: true,
   forbidOnly: isCI,
-  retries: isCI ? 2 : 0,
+  // One CI retry records a trace; failOnFlakyTests still fails the run, so a
+  // flaky test is reported instead of hidden. Locally, failures are final.
+  retries: isCI ? 1 : 0,
+  failOnFlakyTests: isCI,
+  // Fixed CI worker count; locally the default is half the logical CPU cores.
   // Spread instead of 'undefined' so exactOptionalPropertyTypes stays satisfied.
   ...(isCI ? { workers: 2 } : {}),
-  timeout: 30_000,
   expect: {
-    timeout: 5_000,
-    toHaveScreenshot: { maxDiffPixelRatio: 0.01, animations: "disabled" },
+    // Allow up to 1% of pixels to differ, absorbing anti-aliasing noise.
+    toHaveScreenshot: { maxDiffPixelRatio: 0.01 },
   },
-  reporter: isCI ? [["list"], ["html", { open: "never" }], ["junit", { outputFile: "test-results/junit.xml" }]] : [["list"], ["html"]],
+  // In CI the HTML report never opens; JUnit XML feeds the CI test summary.
+  reporter: isCI
+    ? [
+        ["list"],
+        ["html", { open: "never" }],
+        ["junit", { outputFile: "test-results/junit.xml" }],
+      ]
+    : [["list"], ["html"]],
   use: {
     baseURL,
     trace: "on-first-retry",
+    // Keep screenshots and videos only for failed tests to save disk space.
     screenshot: "only-on-failure",
     video: "retain-on-failure",
-    locale: "en-US",
+    // Pin the browser time zone so dates render the same on every machine.
     timezoneId: "UTC",
-    testIdAttribute: "data-testid",
   },
   projects: [
+    // Signs in once; projects below reuse the saved playwright/.auth state.
+    // Keep playwright/.auth in .gitignore: it holds session cookies.
     { name: "setup", testMatch: /.*\.setup\.ts/ },
     {
       name: "chromium",
@@ -39,7 +52,10 @@ export default defineConfig({
     },
     {
       name: "firefox",
-      use: { ...devices["Desktop Firefox"], storageState: "playwright/.auth/user.json" },
+      use: {
+        ...devices["Desktop Firefox"],
+        storageState: "playwright/.auth/user.json",
+      },
       dependencies: ["setup"],
     },
     {
@@ -48,6 +64,7 @@ export default defineConfig({
       dependencies: ["setup"],
     },
     {
+      // Mobile viewport and touch input on Chromium for responsive layouts.
       name: "mobile-chromium",
       use: { ...devices["Pixel 7"], storageState: "playwright/.auth/user.json" },
       dependencies: ["setup"],
@@ -58,9 +75,11 @@ export default defineConfig({
     ? {}
     : {
         webServer: {
-          command: `npm run build && npm run preview -- --port ${port} --strictPort`,
+          command: `bun run build && bun run preview --port ${port} --strictPort`,
           url: baseURL,
+          // Reuse a running preview locally; CI throws if one is already up.
           reuseExistingServer: !isCI,
+          // The build runs first, so allow double the 60 s default.
           timeout: 120_000,
         },
       }),

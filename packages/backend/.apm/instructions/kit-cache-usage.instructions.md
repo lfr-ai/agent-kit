@@ -3,6 +3,8 @@ description: Apply to cache modules and Redis-compatible client code.
 applyTo: "**/*cache*.py,**/cache/**/*.py,**/*redis*.py,**/*valkey*.py"
 ---
 
+# Cache usage
+
 - Bound every in-process cache; use `functools.cache` only for zero-argument factories.
 - Never apply `lru_cache` or `cache` to instance methods or `async def` functions.
 - Set a TTL on every shared cache entry and include prefix, namespace, schema version, and tenant in keys.

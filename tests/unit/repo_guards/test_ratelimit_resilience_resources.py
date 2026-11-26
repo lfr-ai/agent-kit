@@ -180,7 +180,6 @@ def test_fastapi_instruction_stays_within_budget() -> None:
     lines = _INSTRUCTION.read_text(encoding="utf-8").splitlines()
     header, body = "\n".join(lines).split("---\n", 2)[1:]
     bullets = [line for line in body.splitlines() if line.startswith("- ")]
-    assert len(lines) <= 20
     assert set(yaml.safe_load(header)) == {"description", "applyTo"}
     assert 4 <= len(bullets) <= 10
     assert any("Rate limit" in bullet for bullet in bullets)

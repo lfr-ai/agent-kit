@@ -21,7 +21,7 @@ records the intended values so a reviewer can compare.
 | Azure role and scope | role that updates the app, on dev resources only | same on test | narrowest role that updates the app, on the production app only |
 | Rollout strategy | replace | blue-green by label | canary 10, 50, 100 with bake |
 | Rollback target kept | 1 previous revision | 1 previous revision | previous revision active at 0% |
-| Smoke check | `/healthz` | `/healthz` plus API checks | `/healthz` plus synthetic journeys |
+| Smoke check | `/health/ready` | `/health/ready` plus API checks | `/health/ready` plus synthetic journeys |
 
 ## Rules
 

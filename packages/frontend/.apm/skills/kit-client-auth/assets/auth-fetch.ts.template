@@ -1,9 +1,8 @@
 // src/shared/api/auth-fetch.ts
-// fetch wrapper that adds CSRF protection and credentials only for trusted API
-// origins, renews the session once for concurrent 401 responses, and retries
-// each request at most once. Pass the result as fetchImpl to createHttpClient
-// from kit-state-data; that client already maps 403 and other errors to typed
-// ApiError values, so 403 is returned unchanged here and never signs anyone out.
+// Adds CSRF on unsafe requests and credentials only to trusted API origins.
+// Concurrent 401s share one renewal; each request retries at most once.
+// Pass as fetchImpl to createHttpClient from kit-state-data; that client maps
+// 403 and other errors to typed ApiError values, so 403 never signs out users.
 // Use only with APIs that reject unauthorized unsafe requests before effects,
 // or require a destination idempotency key before enabling automatic replay.
 
@@ -19,18 +18,28 @@ export type AuthFetchOptions = Readonly<{
   onSessionExpired: () => void;
   /** Browser OIDC clients: token from the provider-managed cache. Omit with a BFF. */
   getAccessToken?: () => string | null;
-  /** Header the server requires on unsafe methods. */
+  /**
+   * BFF: the current session CSRF token, read per request so a renewed session
+   * applies to the retry. Pass SessionSource.csrfToken from the auth provider,
+   * which keeps the `csrf_token` of the last `GET /auth/me`.
+   */
+  getCsrfToken?: () => string | null;
+  /** Header that carries the CSRF token on unsafe methods. */
   csrfHeader?: string;
   fetchImpl?: typeof fetch;
 }>;
 
+/** Matches the toolkit runtime session guard (`require_csrf`). */
+export const CSRF_HEADER = "X-CSRF-Token";
 const HTTP_UNAUTHORIZED = 401;
-const UNSAFE_METHODS: ReadonlySet<string> = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+/** Same safe set as the runtime guard; every other method needs the CSRF token. */
+const SAFE_METHODS: ReadonlySet<string> = new Set(["GET", "HEAD", "OPTIONS"]);
 
 export function createAuthFetch(options: AuthFetchOptions): typeof fetch {
   // Resolve the global per call so MSW and test stubs installed later still apply.
-  const baseFetch: typeof fetch = options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
-  const csrfHeader = options.csrfHeader ?? "X-CSRF";
+  const baseFetch: typeof fetch =
+    options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
+  const csrfHeader = options.csrfHeader ?? CSRF_HEADER;
   let renewal: Promise<boolean> | null = null;
   let expiryReported = false;
   let credentialGeneration = 0;
@@ -67,12 +76,15 @@ export function createAuthFetch(options: AuthFetchOptions): typeof fetch {
   function send(request: Request): Promise<Response> {
     const trusted = isTrusted(request);
     const headers = new Headers(request.headers);
+    // Only this wrapper sets the CSRF header, so safe and untrusted requests stay token-free.
+    headers.delete(csrfHeader);
     if (!trusted) {
       headers.delete("Authorization");
-      headers.delete(csrfHeader);
     }
-    if (trusted && UNSAFE_METHODS.has(request.method)) {
-      headers.set(csrfHeader, "1");
+    const csrfToken =
+      trusted && !SAFE_METHODS.has(request.method) ? options.getCsrfToken?.() : null;
+    if (csrfToken) {
+      headers.set(csrfHeader, csrfToken);
     }
     const token = trusted ? options.getAccessToken?.() : null;
     if (token) {
@@ -84,6 +96,7 @@ export function createAuthFetch(options: AuthFetchOptions): typeof fetch {
     return baseFetch(request, {
       headers,
       credentials: trusted ? "include" : "omit",
+      // Fail closed on redirects; their destination would bypass this origin allowlist.
       redirect: "error",
     });
   }

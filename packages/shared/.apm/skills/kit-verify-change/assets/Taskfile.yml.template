@@ -12,7 +12,7 @@ tasks:
     desc: List the available targets
     silent: true
     cmds:
-      - "{{.TASK_EXE}} --list"
+      - '"{{.TASK_EXE}}" --list'
 
   bootstrap:
     desc: Install the locked toolchain and the Git hooks

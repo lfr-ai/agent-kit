@@ -15,7 +15,6 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
     import subprocess
 
-pytestmark = pytest.mark.integration
 SOURCE: Final[Path] = (
     Path(__file__).resolve().parents[4] / "packages/delivery/infra/ai-foundry"
 )
@@ -266,6 +265,8 @@ def _terraform_cases() -> list[tuple[Mapping[str, object], str | None]]:
         ({"name": "a" * 65}, "name"),
         ({"stage": "production"}, "stage"),
         ({"location": " "}, "location"),
+        ({"principal_id": "app"}, "principal_id"),
+        ({"principal_id": "z" * 36}, "principal_id"),
         ({"resource_group_id": "example"}, "resource_group_id"),
     ]
 
@@ -387,6 +388,8 @@ def test_bicep_format_lint_build_and_examples(relocated: Path) -> None:
     parameters = template["parameters"]
     for required in ("location", "name", "stage", "principalId"):
         assert "defaultValue" not in parameters[required]
+    assert parameters["principalId"]["minLength"] == len(PRINCIPAL)
+    assert parameters["principalId"]["maxLength"] == len(PRINCIPAL)
     assert parameters["deployments"]["defaultValue"] == []
     assert parameters["privateEndpoint"]["nullable"] is True
     assert parameters["allowPublicNetworkAccess"]["defaultValue"] is False

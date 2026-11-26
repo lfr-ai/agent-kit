@@ -61,8 +61,8 @@ ssh-keygen -L -f id_ed25519-cert.pub
 
 ## Automation with least privilege
 
-- Prefer the platform's identity (managed identity, workload identity,
-  session manager) over SSH keys for pipelines.
+- Prefer the platform's identity (managed identity, workload identity
+  federation, Microsoft Entra ID login for VMs) over SSH keys for pipelines.
 - When a key is required, restrict it in `authorized_keys`:
   `restrict,from="10.0.0.0/24",command="/usr/local/bin/deploy-hook" ssh-ed25519 ...`.
   `restrict` disables forwarding, PTY, and user rc in one option.

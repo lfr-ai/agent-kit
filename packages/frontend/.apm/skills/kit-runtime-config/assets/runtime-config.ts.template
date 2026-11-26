@@ -12,7 +12,11 @@ const httpsOrLocalUrl = z
     // Checks continue after a failed format check in Zod 4, so guard parsing here.
     if (!URL.canParse(value)) return false;
     const url = new URL(value);
-    return url.protocol === "https:" || url.hostname === "localhost" || url.hostname === "127.0.0.1";
+    return (
+      url.protocol === "https:" ||
+      url.hostname === "localhost" ||
+      url.hostname === "127.0.0.1"
+    );
   }, "must use https outside localhost")
   .transform((value) => (value.endsWith("/") ? value : `${value}/`));
 
@@ -52,10 +56,15 @@ export function parseRuntimeConfig(input: unknown): RuntimeConfig {
   if (!result.success) {
     throw new RuntimeConfigError(
       "Runtime configuration is invalid",
-      result.error.issues.map((issue) => `${issue.path.map(String).join(".") || "(root)"}: ${issue.message}`),
+      result.error.issues.map(
+        (issue) => `${issue.path.map(String).join(".") || "(root)"}: ${issue.message}`,
+      ),
     );
   }
-  return Object.freeze({ ...result.data, features: Object.freeze({ ...result.data.features }) });
+  return Object.freeze({
+    ...result.data,
+    features: Object.freeze({ ...result.data.features }),
+  });
 }
 
 export type LoadOptions = Readonly<{
@@ -65,7 +74,9 @@ export type LoadOptions = Readonly<{
 }>;
 
 /** Fetches, validates, and stores the configuration; call once before rendering. */
-export async function loadRuntimeConfig(options: LoadOptions = {}): Promise<RuntimeConfig> {
+export async function loadRuntimeConfig(
+  options: LoadOptions = {},
+): Promise<RuntimeConfig> {
   const fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
   let response: Response;
   try {
@@ -75,10 +86,14 @@ export async function loadRuntimeConfig(options: LoadOptions = {}): Promise<Runt
       signal: AbortSignal.timeout(options.timeoutMs ?? DEFAULT_CONFIG_TIMEOUT_MS),
     });
   } catch (error) {
-    throw new RuntimeConfigError(`Runtime configuration could not be fetched: ${String(error)}`);
+    throw new RuntimeConfigError(
+      `Runtime configuration could not be fetched: ${String(error)}`,
+    );
   }
   if (!response.ok) {
-    throw new RuntimeConfigError(`Runtime configuration request failed with status ${response.status}`);
+    throw new RuntimeConfigError(
+      `Runtime configuration request failed with status ${response.status}`,
+    );
   }
   let body: unknown;
   try {

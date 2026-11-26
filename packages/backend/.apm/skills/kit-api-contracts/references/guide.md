@@ -68,4 +68,5 @@ Use the [contract evidence record](../assets/contract-review.md.template).
 
 - [OpenAPI Specification 3.1.1](https://spec.openapis.org/oas/v3.1.1.html)
 - [Semantic Versioning 2.0.0](https://semver.org/)
-- [Google Cloud API design guide](https://cloud.google.com/apis/design)
+- [Microsoft Azure REST API Guidelines](https://github.com/microsoft/api-guidelines/blob/vNext/azure/Guidelines.md)
+- [Azure Architecture Center: RESTful web API design](https://learn.microsoft.com/azure/architecture/best-practices/api-design)

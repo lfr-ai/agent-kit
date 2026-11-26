@@ -271,6 +271,23 @@ def test_debt_ledger_marks_absent_or_empty_metadata_with_a_dash(
     assert "job.py:2: DEBT marker has no owner" in captured.err
 
 
+def test_debt_reason_is_none_without_a_colon_and_blank_after_an_empty_one() -> None:
+    namespace = runpy.run_path(str(_DEBT))
+    entries = namespace["scan_text"](
+        Path("job.py"), "# DEBT no colon\n# DEBT:\n", ("DEBT",)
+    )
+    found = namespace["problems"](entries, namespace["Options"]())
+    ledger = namespace["render_ledger"](entries, title="Debt ledger")
+
+    assert [entry.reason for entry in entries] == [None, ""]
+    assert found == [
+        "job.py:1: DEBT marker has no ': reason'",
+        "job.py:2: DEBT marker has no ': reason'",
+    ]
+    assert "| `job.py:1` | DEBT | - | - | - |" in ledger
+    assert "| `job.py:2` | DEBT | - | - | - |" in ledger
+
+
 # Import graph
 
 
@@ -445,6 +462,7 @@ def test_config_templates_parse() -> None:
     )
     assert jscpd["reporters"] == ["console", "json"]
     assert jscpd["minTokens"] > 0
+    assert "gitignore" not in jscpd  # jscpd 5 respects ignore files by default
     openapi = yaml.safe_load(
         (_FULLSTACK / "assets/openapi.yaml.template").read_text(encoding="utf-8")
     )

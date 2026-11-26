@@ -14,10 +14,12 @@ read-only credentials (for example ``prod-plan``) can be excluded with
 - ``deploy-cancel``: a deploy job, or the workflow that contains one, sets
   ``cancel-in-progress: true``; a cancelled deploy can stop half applied.
 - ``deploy-timeout``: a deploy job that runs steps has no ``timeout-minutes``.
-- ``oidc-permission``: a deploy job runs a cloud login action
-  (``azure/login``, ``aws-actions/configure-aws-credentials``, or
-  ``google-github-actions/auth`` by default) without an effective
-  ``id-token: write`` permission.
+- ``oidc-permission``: a deploy job runs an Azure login action
+  (``azure/login`` by default) without an effective ``id-token: write``
+  permission.
+- ``long-lived-credential``: a deploy job passes a stored ``creds`` secret
+  (for example ``AZURE_CREDENTIALS``) to a login action instead of using
+  Microsoft Entra workload identity federation.
 - ``mutable-image``: a deploy job references an image by tag (``:latest`` or
   ``registry/name:tag``) instead of an ``@sha256:`` digest.
 - ``rebuild-in-deploy``: a deploy job builds (``docker build``, ``uv build``,
@@ -60,12 +62,18 @@ _TIMEOUT = "deploy-timeout"
 _OIDC = "oidc-permission"
 _IMAGE = "mutable-image"
 _REBUILD = "rebuild-in-deploy"
-RULES: Final[tuple[str, ...]] = (_NEEDS, _CANCEL, _TIMEOUT, _OIDC, _IMAGE, _REBUILD)
-_DEFAULT_LOGIN_ACTIONS = (
-    "azure/login",
-    "aws-actions/configure-aws-credentials",
-    "google-github-actions/auth",
+_CREDENTIAL = "long-lived-credential"
+RULES: Final[tuple[str, ...]] = (
+    _NEEDS,
+    _CANCEL,
+    _TIMEOUT,
+    _OIDC,
+    _CREDENTIAL,
+    _IMAGE,
+    _REBUILD,
 )
+_DEFAULT_LOGIN_ACTIONS = ("azure/login",)
+_CREDENTIAL_INPUT = "creds"
 _BUILD_ACTIONS = ("docker/build-push-action", "docker/bake-action")
 _DEFAULT_BUILD_PATTERNS = (
     r"\bdocker\s+(?:buildx\s+)?build\b",
@@ -168,7 +176,7 @@ class Options:
     Attributes:
         ignored: Rule identifiers to skip.
         login_actions: Lower-case action names, without a ref, that exchange
-            an OIDC token for cloud credentials.
+            an OIDC token for Azure credentials.
         build_patterns: Patterns that identify build commands in ``run``.
         skip_environments: Patterns for environment names that only scope
             read-only credentials (for example ``-plan$``); such jobs are not
@@ -389,26 +397,50 @@ def _grants_id_token(permissions: Node | None) -> bool:
     return value is not None and value.text.strip() == "write"
 
 
-def _oidc_findings(
-    path: Path, root: Node, job: DeployJob, options: Options
-) -> list[Finding]:
-    """Report a cloud login in a job that cannot request an OIDC token."""
-    logins = [
-        uses
-        for step in _steps(job.node)
+def _login_steps(job: Node, options: Options) -> list[tuple[Node, Node]]:
+    """Return each login step of a job with its ``uses`` node."""
+    return [
+        (step, uses)
+        for step in _steps(job)
         if (uses := _action(step)) is not None
         and _action_name(uses) in options.login_actions
     ]
+
+
+def _oidc_findings(
+    path: Path, root: Node, job: DeployJob, options: Options
+) -> list[Finding]:
+    """Report an Azure login in a job that cannot request an OIDC token."""
+    logins = [uses for _, uses in _login_steps(job.node, options)]
     own = job.node.get("permissions")
     effective = own if own is not None else root.get("permissions")
     if not logins or _grants_id_token(effective):
         return []
     message = (
         f"deploy job '{job.name}' runs {_action_name(logins[0])} without "
-        "'id-token: write'; grant it on the job and keep long-lived cloud "
+        "'id-token: write'; grant it on the job and keep long-lived Azure "
         "secrets out of the workflow"
     )
     return [Finding(path=path, line=logins[0].line, rule=_OIDC, message=message)]
+
+
+def _credential_findings(path: Path, job: DeployJob, options: Options) -> list[Finding]:
+    """Report a login step that authenticates with a stored ``creds`` secret."""
+    findings: list[Finding] = []
+    for step, uses in _login_steps(job.node, options):
+        inputs = step.get("with")
+        creds = None if inputs is None else inputs.get(_CREDENTIAL_INPUT)
+        if creds is None:
+            continue
+        message = (
+            f"deploy job '{job.name}' passes long-lived 'creds' to "
+            f"{_action_name(uses)}; use OIDC with client-id, tenant-id, and "
+            "subscription-id and delete the stored secret"
+        )
+        findings.append(
+            Finding(path=path, line=creds.line, rule=_CREDENTIAL, message=message)
+        )
+    return findings
 
 
 def _line_at(node: Node, offset: int) -> int:
@@ -539,6 +571,7 @@ def _job_findings(
     if not job.calls_workflow:
         findings.extend(_timeout_findings(path, job))
         findings.extend(_oidc_findings(path, root, job, options))
+        findings.extend(_credential_findings(path, job, options))
         findings.extend(_rebuild_findings(path, job, options))
     return findings
 
@@ -619,7 +652,6 @@ jobs:
     environment: production
     concurrency:
       group: deploy-production
-      cancel-in-progress: false
     permissions:
       id-token: write
     steps:
@@ -639,6 +671,8 @@ jobs:
     environment: production
     steps:
       - uses: azure/login@0000000000000000000000000000000000000000
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
       - run: |
           docker build -t ghcr.io/shop/orders:1.4.2 .
           az containerapp update --image ghcr.io/shop/orders:latest
@@ -658,9 +692,10 @@ def self_test(yaml_module: ModuleType) -> list[str]:
         "missing needs": "risky.yml:6: [deploy-needs]",
         "missing timeout": "risky.yml:6: [deploy-timeout]",
         "missing id-token": "risky.yml:10: [oidc-permission]",
-        "rebuild": "risky.yml:12: [rebuild-in-deploy]",
-        "tagged image": "risky.yml:12: [mutable-image]",
-        "latest image": "risky.yml:13: [mutable-image]",
+        "stored credential": "risky.yml:12: [long-lived-credential]",
+        "rebuild": "risky.yml:14: [rebuild-in-deploy]",
+        "tagged image": "risky.yml:14: [mutable-image]",
+        "latest image": "risky.yml:15: [mutable-image]",
     }
     failures.extend(
         f"expected {label}: {needle!r}"

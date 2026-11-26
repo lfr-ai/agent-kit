@@ -1,17 +1,22 @@
 """Shared offline harness for the delivery IaC composition tests.
 
 Each test module binds its own timeout in a local ``_run`` and passes it here.
+A timed-out tool is stopped with its whole process tree, because Terraform
+starts provider plugins as child processes that would otherwise keep running.
 """
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
+import sys
 from typing import TYPE_CHECKING, Final
 
 import pytest
@@ -35,6 +40,9 @@ CACHED_MIRROR_SKIP_REASON: Final[str] = (
 RESOURCE_TYPES: Final[re.Pattern[str]] = re.compile(
     r"""(?:resource \w+ '|type\s*=\s*")([\w./]+@[\w-]+)"""
 )
+_TASKKILL = Path(os.environ.get("SYSTEMROOT", r"C:\Windows")) / "System32/taskkill.exe"
+_STOP_TIMEOUT_SECONDS = 60
+_FAILED_CASE = re.compile(r"^case(\d+)\.tftest\.hcl\.\.\. fail$", re.MULTILINE)
 
 
 def _executable(name: str) -> str:
@@ -47,18 +55,43 @@ def _executable(name: str) -> str:
     return found
 
 
+def _stop_tree(process: subprocess.Popen[str]) -> None:
+    """Stop a timed-out tool together with every process it started."""
+    if sys.platform == "win32":
+        # A hung taskkill must not skip the direct kill below.
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            subprocess.run(  # noqa: S603 - fixed system executable, integer PID only
+                [str(_TASKKILL), "/T", "/F", "/PID", str(process.pid)],
+                capture_output=True,
+                timeout=_STOP_TIMEOUT_SECONDS,
+                check=False,
+            )
+    else:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)
+    process.kill()
+
+
 def _complete(
     command: list[str], workdir: Path, environment: Mapping[str, str], timeout: int
 ) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(  # noqa: S603 - installed tools on synthetic offline inputs
+    with subprocess.Popen(  # noqa: S603 - installed tools on synthetic offline inputs
         command,
         cwd=workdir,
         env=environment,
-        capture_output=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
-        timeout=timeout,
-        check=False,
-    )
+        # A new POSIX session lets killpg reach provider plugins as well.
+        start_new_session=sys.platform != "win32",
+    ) as process:
+        try:
+            stdout, stderr = process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            _stop_tree(process)
+            process.communicate(timeout=_STOP_TIMEOUT_SECONDS)
+            raise
+    return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
 
 
 def run(
@@ -172,7 +205,7 @@ def self_contained_sources(
     assert not list(relocated.rglob("*.tfstate*"))
     assert "module " not in bicep
     assert 'module "' not in terraform
-    assert 'version = "= 2.13.0"' in terraform
+    assert 'version = ">= 2.13.0, < 3.0.0"' in terraform
     for forbidden in ("azapi_resource_action", 'response_export_values = ["*"]'):
         assert forbidden not in terraform
     variables = (relocated / "terraform/variables.tf").read_text(encoding="utf-8")
@@ -323,37 +356,64 @@ def assert_variable_contract(
     run: Run,
     baseline: Mapping[str, object],
     cases: Sequence[VariableCase],
+    *,
+    conditions: Sequence[Sequence[str]] = (),
 ) -> None:
     """Assert an unchanged variables.tf alone accepts and rejects every case.
 
     Args:
-        folder (Path): An empty folder for the provider-free Terraform test.
+        folder (Path): A fresh folder for the provider-free Terraform test.
         variables (Path): The composition's variables.tf.
         run (Run): The test module's tool runner.
         baseline (Mapping[str, object]): Valid inputs that each case overrides.
         cases (Sequence[VariableCase]): Overrides and the variable that must fail.
+        conditions (Sequence[Sequence[str]]): Assert conditions for each case, in
+            case order; empty when no case asserts anything.
     """
     # The unchanged variables.tf alone proves input validation, not AzAPI schemas.
     shutil.copyfile(variables, folder / "variables.tf")
     (folder / "inputs.auto.tfvars.json").write_text(
         json.dumps(baseline), encoding="utf-8"
     )
-    blocks = []
-    for index, (overrides, failure) in enumerate(cases):
-        # JSON scalars, lists, objects and null are valid HCL expressions.
-        assignments = "".join(
-            f"    {key} = {json.dumps(value)}\n" for key, value in overrides.items()
+    checks = conditions or [()] * len(cases)
+    for index, (case, asserted) in enumerate(zip(cases, checks, strict=True)):
+        # One file per case: a failed run skips the later runs of its own file.
+        (folder / f"case{index}.tftest.hcl").write_text(
+            _contract_run(index, case, asserted), encoding="utf-8"
         )
-        expected = f"  expect_failures = [var.{failure}]\n" if failure else ""
-        blocks.append(
-            f'run "case{index}" {{\n  command = plan\n'
-            f"  variables {{\n{assignments}  }}\n{expected}}}\n"
-        )
-    (folder / "contract.tftest.hcl").write_text("".join(blocks), encoding="utf-8")
     ok(run("terraform", folder, "validate", "-json"))
-    output = ok(run("terraform", folder, "test", "-no-color"))
-    assert f"Success! {len(cases)} passed, 0 failed." in output, output
+    result = run("terraform", folder, "test", "-no-color")
+    failed = "".join(
+        _failed_case(int(index), cases[int(index)])
+        for index in _FAILED_CASE.findall(result.stdout)
+    )
+    assert result.returncode == 0, f"{failed}{result.stdout}\n{result.stderr}"
+    assert f"Success! {len(cases)} passed, 0 failed." in result.stdout, result.stdout
     assert not list(folder.glob("*.tfstate*"))
+
+
+def _contract_run(index: int, case: VariableCase, conditions: Sequence[str]) -> str:
+    overrides, failure = case
+    # JSON scalars, lists, objects and null are valid HCL expressions.
+    assignments = "".join(
+        f"    {key} = {json.dumps(value)}\n" for key, value in overrides.items()
+    )
+    expected = f"  expect_failures = [var.{failure}]\n" if failure else ""
+    assertions = "".join(
+        f"  assert {{\n    condition = {condition}\n"
+        f'    error_message = "case{index} must satisfy this condition."\n  }}\n'
+        for condition in conditions
+    )
+    return (
+        f'run "case{index}" {{\n  command = plan\n'
+        f"  variables {{\n{assignments}  }}\n{expected}{assertions}}}\n"
+    )
+
+
+def _failed_case(index: int, case: VariableCase) -> str:
+    overrides, failure = case
+    outcome = f"var.{failure} to fail" if failure else "success"
+    return f"case{index} expected {outcome} for {json.dumps(overrides)}\n"
 
 
 def init_from_mirror(

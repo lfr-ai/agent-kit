@@ -1,0 +1,97 @@
+// Application frame: skip link, header with brand, primary navigation and
+// top-right actions, the routed page in main, and a footer. After client-side
+// navigation it sets the document title from the route's staticData and moves
+// focus to the page heading so assistive technology announces the new page.
+import { Link, Outlet, useMatches, useRouterState } from "@tanstack/react-router";
+import { type ReactElement, useEffect, useRef } from "react";
+{%- if identity %}
+import { UserMenu } from "@/auth/user-menu";
+{%- endif %}
+import { getRuntimeConfig } from "@/runtime-config";
+import { ThemeToggle } from "@/theme-toggle";
+
+export const APP_NAME = "{{ project_name }}";
+const MAIN_CONTENT_ID = "main";
+// Marks Home current only on "/", not on every path below it.
+const EXACT_MATCH = { exact: true } as const;
+
+function useRouteAnnouncement(): void {
+  // The resolved location changes only after the new page has loaded, so the
+  // heading queried below belongs to the destination, not the previous page.
+  const pathname = useRouterState({
+    select: (state) => state.resolvedLocation?.pathname,
+  });
+  const title = useMatches({
+    select: (matches) =>
+      matches
+        .map((match) => match.staticData.title)
+        .findLast((value) => value !== undefined),
+  });
+  const previousPathname = useRef(pathname);
+
+  useEffect(() => {
+    document.title = title ? `${title} | ${APP_NAME}` : APP_NAME;
+  }, [title]);
+
+  useEffect(() => {
+    // StrictMode's repeated effect and search-only changes keep the current focus.
+    if (pathname === undefined || previousPathname.current === pathname) {
+      return;
+    }
+    const isFirstLoad = previousPathname.current === undefined;
+    previousPathname.current = pathname;
+    if (isFirstLoad) {
+      // The first load keeps the browser's own focus.
+      return;
+    }
+    const target =
+      document.querySelector<HTMLElement>("main h1") ??
+      document.getElementById(MAIN_CONTENT_ID);
+    if (target === null) {
+      return;
+    }
+    if (!target.hasAttribute("tabindex")) {
+      target.setAttribute("tabindex", "-1");
+    }
+    target.focus();
+  }, [pathname]);
+}
+
+export function AppShell(): ReactElement {
+  useRouteAnnouncement();
+  const { environment } = getRuntimeConfig();
+
+  return (
+    <div className="shell">
+      <a className="skip-link" href={`#${MAIN_CONTENT_ID}`}>
+        Skip to content
+      </a>
+      <header className="shell__header">
+        <div className="shell__bar">
+          <Link to="/" className="shell__brand">
+            {APP_NAME}
+          </Link>
+          <nav aria-label="Primary" className="shell__nav">
+            <Link to="/" activeOptions={EXACT_MATCH}>
+              Home
+            </Link>
+          </nav>
+          <div className="shell__actions">
+            <ThemeToggle />
+{%- if identity %}
+            <UserMenu />
+{%- endif %}
+          </div>
+        </div>
+      </header>
+      <main id={MAIN_CONTENT_ID} tabIndex={-1} className="shell__main">
+        <Outlet />
+      </main>
+      <footer className="shell__footer">
+        <p>
+          {environment === "production" ? APP_NAME : `${APP_NAME} (${environment})`}
+        </p>
+      </footer>
+    </div>
+  );
+}

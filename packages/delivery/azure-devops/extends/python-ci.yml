@@ -20,6 +20,7 @@ parameters:
   - name: publishCoverage
     type: boolean
     default: false
+  # An exact image label, not ubuntu-latest, so the agent OS changes only through review.
   - name: vmImage
     type: string
     default: ubuntu-24.04
@@ -33,6 +34,7 @@ parameters:
 stages:
   - stage: ci
     displayName: Quality gate
+    # The job template leaves the pool to its caller, so the stage sets it.
     pool:
       vmImage: ${{ parameters.vmImage }}
     jobs:

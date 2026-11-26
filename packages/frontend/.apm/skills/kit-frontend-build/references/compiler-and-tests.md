@@ -1,8 +1,8 @@
 # Compiler options and test runner
 
 Reviewed 2026-10-23 against the TypeScript tsconfig reference and Vitest 5
-documentation. The single-file strict configuration in `kit-react-feature`
-suits small apps; the solution-style templates here separate browser code
+documentation. These solution-style templates are the single owner of compiler
+and Vitest configuration for the frontend skills; they separate browser code
 from tooling files that run in Node.
 
 ## Strict compiler options
@@ -14,7 +14,7 @@ from tooling files that run in Node.
 | `exactOptionalPropertyTypes` | `true` | Assigning `undefined` to an optional property that should be absent |
 | `verbatimModuleSyntax` | `true` | Type-only imports must say `import type`; no elided side effects |
 | `moduleResolution` | `"bundler"` with `module: "ESNext"` | Resolution that matches Vite, including `exports` maps |
-| `isolatedModules` | `true` | Constructs a per-file transpiler such as Oxc or esbuild cannot compile |
+| `isolatedModules` | implied by `verbatimModuleSyntax` | Constructs a per-file transpiler such as Oxc or esbuild cannot compile |
 | `noImplicitOverride` | `true` | Accidental overrides in classes |
 | `noFallthroughCasesInSwitch` | `true` | Missing `break` |
 | `noPropertyAccessFromIndexSignature` | `true` | Dot access hiding dynamic keys |
@@ -28,7 +28,9 @@ the upstream issue.
 ## Project layout
 
 - `tsconfig.json`: solution file with `files: []` and `references` only.
-- `tsconfig.app.json`: browser source (`src`), DOM libs, aliases, Vite types.
+- `tsconfig.app.json`: browser source (`src`), DOM lib, aliases, Vite types.
+  TypeScript 6 and later include `DOM.Iterable` in `DOM`; add it to `lib`
+  only on TypeScript 5.
 - `tsconfig.node.json`: `vite.config.ts`, `vitest.config.ts`, and other
   Node-side tooling with Node types and no DOM.
 - Run `tsc -b` (build mode) in CI so every referenced project is checked.
@@ -52,8 +54,8 @@ reaching into another feature's internals (see `kit-react-feature`).
 | Environments | `projects`: `unit` in `node`, `dom` in `jsdom` or `happy-dom` | Pure logic runs faster and cannot touch the DOM by accident |
 | DOM implementation | `jsdom` for fidelity; `happy-dom` for speed when its gaps do not matter | Verify focus, layout-free APIs, and `form` behavior you rely on |
 | Real browser | Vitest browser mode or Playwright for layout, focus, and CSS | DOM emulators do not render |
-| Coverage | `provider: "v8"`, explicit `include`, thresholds | V8 coverage is native and accurate with source maps |
-| Globals | `globals: false` | Explicit imports keep types honest |
+| Coverage | V8 provider (default), explicit `include`, thresholds | V8 coverage is native and accurate with source maps |
+| Globals | off (default) | Explicit imports keep types honest |
 | Isolation | `restoreMocks`, `unstubGlobals`, `unstubEnvs` | No leakage between tests |
 | Retries | None for unit tests | Retries hide nondeterminism |
 

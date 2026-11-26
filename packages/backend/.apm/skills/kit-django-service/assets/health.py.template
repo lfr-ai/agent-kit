@@ -1,0 +1,64 @@
+"""Liveness and readiness answered before host validation and HTTPS redirects.
+
+Copy into ``src/app/health.py`` and list ``app.health.HealthMiddleware`` right
+after ``app.middleware.RequestContextMiddleware`` in ``MIDDLEWARE``. Probes
+from the platform arrive over HTTP with the replica address as host, so they
+are answered before ``SecurityMiddleware`` redirects to HTTPS and before
+``CommonMiddleware`` validates ``ALLOWED_HOSTS``. Liveness touches no
+dependency; readiness runs one bounded ``SELECT 1`` and answers a failure with
+the same 503 problem document as every other error.
+"""
+
+import logging
+from collections.abc import Callable
+from http import HTTPStatus
+from typing import Final
+
+from django.db import DatabaseError, connections
+from django.http import HttpRequest, HttpResponse, JsonResponse
+
+from app.views import problem
+
+LIVE_PATH: Final[str] = "/health/live"
+READY_PATH: Final[str] = "/health/ready"
+
+_PROBE_METHODS = frozenset({"GET", "HEAD"})
+_logger = logging.getLogger(__name__)
+
+
+class HealthMiddleware:
+    """Short-circuit health probes; pass every other request through."""
+
+    def __init__(self, get_response: Callable[[HttpRequest], HttpResponse]) -> None:
+        """Keep ``get_response``, the next handler in the middleware chain."""
+        self._get_response = get_response
+
+    def __call__(self, request: HttpRequest) -> HttpResponse:
+        """Answer the probe paths for ``GET``/``HEAD``, else call the next handler."""
+        if request.method in _PROBE_METHODS:
+            if request.path == LIVE_PATH:
+                return _status("ok")
+            if request.path == READY_PATH:
+                return (
+                    _status("ready")
+                    if _database_ready()
+                    else problem(HTTPStatus.SERVICE_UNAVAILABLE)
+                )
+        return self._get_response(request)
+
+
+def _status(value: str) -> JsonResponse:
+    """Return a ``no-store`` probe body so no cache serves a stale result."""
+    return JsonResponse({"status": value}, headers={"Cache-Control": "no-store"})
+
+
+def _database_ready() -> bool:
+    """Run ``SELECT 1`` bounded by the connection and statement timeouts."""
+    try:
+        with connections["default"].cursor() as cursor:
+            cursor.execute("SELECT 1")
+            cursor.fetchone()
+    except DatabaseError:
+        _logger.warning("readiness probe failed: database unavailable")
+        return False
+    return True

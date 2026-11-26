@@ -1,6 +1,6 @@
 ---
 name: kit-domain-model
-description: Use when modeling domain entities, value objects and transport-independent invariants.
+description: Use when modeling domain entities, value objects and invariants.
 license: MIT
 ---
 

@@ -101,9 +101,11 @@ var blobDataContributorRoleId = 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'
 var softDeleteRetentionDays = 30
 
 // Only non-defaults are declared, plus anonymous blob access pinned off. HTTPS only and
-// no cross-tenant replication are defaults. Shared keys are allowed and an unset minimum
-// TLS version accepts TLS 1.0 by default, so both are declared. The firewall denies
-// every public client outside allowedIpRanges; a private endpoint disables public access.
+// no cross-tenant replication are defaults. Shared keys are allowed by default, so they
+// are declared off. Blob Storage has refused TLS 1.0/1.1 since 3 February 2026, but ARM
+// leaves minimumTlsVersion unset; TLS1_2 is declared so Azure Policy audits see it. The
+// firewall denies every public client outside allowedIpRanges; a private endpoint
+// disables public access.
 resource account 'Microsoft.Storage/storageAccounts@2025-06-01' = {
   name: name
   location: location

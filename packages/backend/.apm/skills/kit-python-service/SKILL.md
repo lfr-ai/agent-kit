@@ -98,6 +98,9 @@ Test docstrings and numeric expectations remain exempt; module constants follow
 the same private/public convention in tests. Neither the checker
 nor these commands rewrite source, wire values, or generated projections.
 
+The AST checker does not check comment grammar. Follow shared `kit-readability`
+for comment prose and review its exceptions in context.
+
 ## Templates
 
 | Template | Test template |

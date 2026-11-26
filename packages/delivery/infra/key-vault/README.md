@@ -12,6 +12,20 @@ resource-group-scoped module or `terraform` as a local Terraform child module.
 The caller owns the resource group, identity, network, workspace, provider
 authentication and state.
 
+## When you need Key Vault
+
+Managed identity removes stored credentials for Azure services that accept
+Entra ID, so the starter ships without a vault. Add this module only when the app
+must hold a secret that Entra ID cannot replace.
+
+| Need a vault | Do not need a vault |
+| --- | --- |
+| Third-party API keys and webhook or signing secrets | Azure Database for PostgreSQL with Entra authentication |
+| OIDC client secrets or certificates, and database passwords that cannot use Entra | Foundry or Azure OpenAI text AI through the managed identity |
+| Any other secret you would otherwise put in an environment variable | Azure Container Registry pulls, Storage, Application Insights ingestion and Azure AI Search by identity |
+
+Prefer the Entra path whenever the service offers one.
+
 ## What is included
 
 | Part | Reason |
@@ -71,7 +85,7 @@ uv run --locked pytest tests\integration\delivery\infra\test_key_vault.py -m int
 ```
 
 The tests use the Bicep 0.39.26 / Terraform 1.11.3 baseline and the
-**Azure/azapi 2.13.0** pin. Full Terraform validation reuses the
+**Azure/azapi 2.13.0** baseline. Full Terraform validation reuses the
 `CONTAINER_APPS_AZAPI_MIRROR` provider mirror. Missing tools or providers are
 skips, not live validation.
 

@@ -40,6 +40,14 @@ run "development" {
     error_message = "Password authentication must be disabled and Entra ID authentication enabled."
   }
   assert {
+    condition     = azapi_update_resource.require_secure_transport.name == "require_secure_transport" && jsonencode(azapi_update_resource.require_secure_transport.body.properties) == jsonencode({ source = "user-override", value = "on" })
+    error_message = "Every stage must refuse client connections without TLS."
+  }
+  assert {
+    condition     = azapi_update_resource.minimum_tls_version.name == "ssl_min_protocol_version" && jsonencode(azapi_update_resource.minimum_tls_version.body.properties) == jsonencode({ source = "user-override", value = "TLSv1.2" })
+    error_message = "Every stage must refuse TLS versions older than 1.2."
+  }
+  assert {
     condition     = azapi_resource.server.body.sku.tier == "Burstable" && azapi_resource.server.body.sku.name == "Standard_B1ms"
     error_message = "Development defaults to the smallest Burstable size."
   }
@@ -82,6 +90,10 @@ run "production" {
   assert {
     condition     = azapi_resource.server.body.properties.network.publicNetworkAccess == "Disabled"
     error_message = "Production must disable public network access."
+  }
+  assert {
+    condition     = azapi_update_resource.require_secure_transport.body.properties.value == "on" && azapi_update_resource.minimum_tls_version.body.properties.value == "TLSv1.2"
+    error_message = "Production must require TLS 1.2 or later."
   }
   assert {
     condition     = jsonencode(azapi_resource.endpoint[0].body.properties.privateLinkServiceConnections[0].properties.groupIds) == jsonencode(["postgresqlServer"]) && length(azapi_resource.dns_zone_group) == 1

@@ -43,6 +43,7 @@ PermitUserEnvironment no
 
 # Session hygiene and audit: VERBOSE logs the key fingerprint of each login.
 StrictModes yes
+# A silent client is probed every 300 s and dropped after 2 misses (10 minutes).
 ClientAliveInterval 300
 ClientAliveCountMax 2
 LogLevel VERBOSE

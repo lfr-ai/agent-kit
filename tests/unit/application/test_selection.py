@@ -44,7 +44,7 @@ def test_full_selection_preserves_declared_order() -> None:
         ),
         pytest.param({"schema_version": 1}, "profile is missing", id="no-profile"),
         pytest.param(
-            {"schema_version": 1, "profile": "backend", "cloud": "aws"},
+            {"schema_version": 1, "profile": "backend", "cloud": "azure"},
             "cloud is not supported",
             id="unknown-field",
         ),

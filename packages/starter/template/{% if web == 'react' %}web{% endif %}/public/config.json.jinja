@@ -1,0 +1,12 @@
+{
+  "environment": "local"
+{%- if identity %},
+  "auth": {
+    "clientId": "00000000-0000-0000-0000-000000000000",
+    "authority": "https://login.microsoftonline.com/organizations"
+{%- if service == 'api' %},
+    "apiScope": "api://00000000-0000-0000-0000-000000000000/access_as_user"
+{%- endif %}
+  }
+{%- endif %}
+}

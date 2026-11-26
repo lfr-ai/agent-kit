@@ -16,7 +16,7 @@ repos:
     hooks:
       - id: commitizen
         name: Conventional Commit message
-        entry: uv run --locked cz check --allow-abort --commit-msg-file
+        entry: uv run --locked --no-sync cz check --allow-abort --commit-msg-file
         language: unsupported
         stages: [commit-msg]
 ```
@@ -47,7 +47,9 @@ Agents follow the same rule, but each host reads it from a different place:
 
 ```jsonc
 "github.copilot.chat.commitMessageGeneration.instructions": [
-  { "text": "Write a Conventional Commits 1.0 message: '<type>(<scope>)[!]: <imperative summary>', at most 72 characters." }
+  {
+    "text": "Write a Conventional Commits 1.0 message: '<type>(<scope>)[!]: <imperative summary>', at most 72 characters."
+  }
 ]
 ```
 

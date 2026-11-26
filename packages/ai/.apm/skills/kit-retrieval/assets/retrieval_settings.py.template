@@ -107,7 +107,7 @@ class RetrievalSettings:
             raise ValueError("timeouts must be positive")
 
     @classmethod
-    def from_env(cls, environ: Mapping[str, str]) -> Self:
+    def from_environ(cls, environ: Mapping[str, str]) -> Self:
         """Build validated settings from ``environ``; raise ``ValueError`` if invalid.
 
         ``environ`` is usually ``os.environ``; tests pass a dict. A missing or

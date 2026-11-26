@@ -91,7 +91,7 @@ Policy for Cosmos DB local authentication or a post-deployment check on
 ## Offline checks and pins
 
 Checked tool baseline: **Bicep 0.39.26** and **Terraform 1.11.3**. Terraform
-pins **Azure/azapi 2.13.0** with hand-written request bodies. API versions:
+allows **Azure/azapi 2.x from 2.13.0** with hand-written request bodies. API versions:
 
 | Resources | API version |
 | --- | --- |

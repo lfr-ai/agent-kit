@@ -25,6 +25,8 @@ import tomllib
 from typing import TypeGuard
 
 _ROOT = Path(__file__).resolve().parents[1]
+# Both audits query advisory services; a stalled network must fail, not hang the gate.
+_AUDIT_TIMEOUT_SECONDS = 300
 _UV_AUDIT_ARGUMENTS = (
     "audit",
     "--locked",
@@ -169,10 +171,17 @@ def run(root: Path, *, ignore_until_fixed: tuple[str, ...] = ()) -> int:
         ignore_until_fixed (tuple[str, ...]): Explicitly approved advisory IDs to ignore while unfixed.
 
     Returns:
-        int: The failing tool's exit code, or one for invalid input or unavailable tools.
+        int: The failing tool's exit code, or one for invalid input or an
+            unavailable or stalled tool.
     """
     try:
         return _audit_locks(root, ignore_until_fixed=ignore_until_fixed)
+    except subprocess.TimeoutExpired as error:
+        sys.stderr.write(
+            f"Dependency audit failed: {Path(str(error.cmd[0])).name} did not "
+            f"finish within {_AUDIT_TIMEOUT_SECONDS} s.\n"
+        )
+        return 1
     except (OSError, UnicodeError):
         sys.stderr.write(
             "Dependency audit cannot run audit tool or decode its output.\n"
@@ -199,7 +208,7 @@ def _audit_locks(root: Path, *, ignore_until_fixed: tuple[str, ...]) -> int:
         return 1
     # Reads the lockfile, so it also runs before node_modules is installed.
     return subprocess.run(  # noqa: S603 - fixed bun arguments, no shell
-        [bun, "audit"], cwd=root, check=False
+        [bun, "audit"], cwd=root, check=False, timeout=_AUDIT_TIMEOUT_SECONDS
     ).returncode
 
 
@@ -260,6 +269,7 @@ def _run_uv_audit(uv: str, root: Path, *, ignore_until_fixed: tuple[str, ...]) -
         stdout=subprocess.PIPE,
         text=True,
         encoding="utf-8",
+        timeout=_AUDIT_TIMEOUT_SECONDS,
     )
     try:
         counts = _finding_counts(json.loads(scan.stdout))

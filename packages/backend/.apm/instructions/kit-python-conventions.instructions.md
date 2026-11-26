@@ -1,19 +1,24 @@
 ---
-description: Apply to Python language conventions covering types, dataclasses, imports, docstrings, and logging.
+description: Apply typed Python and documentation conventions.
 applyTo: "**/*.py,**/*.py.template"
 ---
 
-- Use concrete types and explicit errors; no `Any`, casts, or quoted forward references in production code. Use built-in generics and `X | None`.
-- Annotate signatures. Private `_UPPER` module constants stay unannotated; public `UPPER` constants use `Final[T]`, which prevents rebinding, not mutation.
-- Prefer `frozen=True`, `kw_only=True`, `slots=True` dataclasses for value records and `Protocol` for injected collaborators.
-- Closed wire sets are `@unique` `StrEnum`s using `auto()` when the value is the lowercase member name; keep other values explicit and test serialized values.
-- Use `TypedDict` for known dict shapes, `TypeIs` only for exact predicates (otherwise `TypeGuard`), and `Annotated` only when a framework consumes it.
-- Use `pathlib.Path`, explicit text encodings and absolute imports; no I/O, wildcard imports or side effects at import time.
-- Raise specific exceptions with actionable messages; chain causes with `raise ... from error`.
-- Make optional parameters keyword-only; name numeric literals other than `0` and `1`/`-1` by intent and unit; do not repeat a callee's defaults.
-- Public APIs get Google-style docstrings with double-backtick literals: one line when the name and signature tell the story, attribute-style properties, `Attributes:` on classes, and sections only when they clarify. A non-initializer callable with at most one input never carries sections; fold its result and raised errors into the summary ([docstrings](../skills/kit-python-service/references/docstrings.md)). `Raises:` lists what the body raises, translates or re-raises, not callee failures; Protocol and abstract contracts are exempt.
-- Use native naming with uppercase acronyms (`SMTPFactory`). Keep `None`/`isinstance` checks at untrusted boundaries.
-- Return booleans directly; guard `None` early.
-- Log via `logging.getLogger(__name__)` once, at the handling boundary, with lazy `%` arguments and redacted values. No `print` diagnostics, mutable defaults, bare `except` or runtime `assert`.
-- Add a decorator only for cross-cutting behavior with two or more consumers; wrap with `functools.wraps` and `ParamSpec`.
-- Use `kit-python-service` and its `check_python.py --docstrings` gate for callable, docstring, module and decorator detail.
+# Python conventions
+
+- Concrete types/explicit errors; no production `Any`, casts or quoted forward refs. Use built-in generics and `X | None`.
+- Annotate signatures; private `_UPPER` constants unannotated, public `UPPER` use `Final[T]` (no rebinding, not immutability).
+- Prefer frozen, keyword-only, slotted dataclass records; `Protocol` for injected collaborators.
+- Closed wire sets: `@unique` `StrEnum`, `auto()` for lowercase member-name values; otherwise explicit values.
+  Test serialized values.
+- Known dict shapes: `TypedDict`; exact predicates: `TypeIs`, otherwise `TypeGuard`; `Annotated` only when framework-consumed.
+- `pathlib.Path`, explicit encodings, absolute imports; no import-time I/O/side effects or wildcard imports.
+- Raise specific, actionable exceptions; chain causes with `raise ... from error`.
+- Optional parameters keyword-only; name numbers except 0, +/-1 by intent/unit; do not repeat callee defaults.
+- Public docstrings: Google style/double-backtick literals; load and follow the complete
+  [shape/error contract](../skills/kit-python-service/references/docstrings.md).
+- Follow `kit-readability` for comment prose and human-readable pragma reasons.
+- Uppercase acronyms; `None`/`isinstance` checks at untrusted boundaries; early `None` guards; direct boolean returns.
+- Log once at the handling boundary via `logging.getLogger(__name__)`, with lazy `%` and redacted values.
+  No `print` diagnostics, mutable defaults, bare `except` or runtime `assert`.
+- Decorators require 2+ consumers of cross-cutting behavior, `functools.wraps` and `ParamSpec`.
+- Use `kit-python-service` for callable/module/decorator detail; run `check_python.py --docstrings`.

@@ -54,16 +54,21 @@ _COPILOT_MODELS = frozenset({"GPT-5 mini", "Claude Haiku 4.5"})
 _CLAUDE_MODELS = frozenset({"haiku"})
 _MAX_ROLE_BODY_LINES = 125
 _MAX_ROLE_DESCRIPTION_CHARS = 180
+_MIN_SECRET_VALUE_CHARS = 12
+_MIN_TOKEN_CHARS = 20
 _SECRET_PATTERNS = (
     re.compile(r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----", re.IGNORECASE),
     re.compile(
         r"\b(?:api[_-]?key|access[_-]?token|client[_-]?secret|secret|token|"
         r"password|passwd|private[_-]?key)"
-        r"\b\s*[:=]\s*['\"]?[A-Za-z0-9_./+=-]{12,}",
+        rf"\b\s*[:=]\s*['\"]?[A-Za-z0-9_./+=-]{{{_MIN_SECRET_VALUE_CHARS},}}",
         re.IGNORECASE,
     ),
-    re.compile(r"\bBearer\s+[A-Za-z0-9._~+/=-]{20,}", re.IGNORECASE),
-    re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\b"),
+    re.compile(rf"\bBearer\s+[A-Za-z0-9._~+/=-]{{{_MIN_TOKEN_CHARS},}}", re.IGNORECASE),
+    re.compile(
+        rf"\b(?:gh[pousr]_[A-Za-z0-9_]{{{_MIN_TOKEN_CHARS},}}"
+        rf"|github_pat_[A-Za-z0-9_]{{{_MIN_TOKEN_CHARS},}})\b"
+    ),
     re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
 )
 

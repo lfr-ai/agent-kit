@@ -1,6 +1,7 @@
 @description('Azure region; defaults to the target resource group region.')
 param location string = resourceGroup().location
 
+// Stage selects production-like topology and alert requirements, and validates the stage-appropriate ACR SKU.
 @allowed(['dev', 'test', 'staging', 'prod'])
 param stage string
 
@@ -76,9 +77,12 @@ param alertActionGroupResourceId string = ''
 @description('Explicit dev/test-only opt-out; staging and prod require email or an existing action group.')
 param alertsUnmonitored bool = false
 
+// The alerts module rejects '' and takes null for an absent caller-owned group.
+func optionalId(value string) string? => empty(value) ? null : value
+
 @export()
 func requireAlerts(stage string, receivers string[], groupId string, unmonitored bool) bool =>
-  !empty(requireEmailReceivers(stage, receivers, requireActionGroup(groupId), unmonitored)) || !empty(groupId)
+  !empty(requireEmailReceivers(stage, receivers, requireActionGroup(optionalId(groupId)), unmonitored)) || !empty(groupId)
 
 // Evaluate the destination contract even when the app itself is not deployed.
 var tags = {
@@ -90,6 +94,12 @@ var tags = {
 // Cost toggles (SKUs, capacity) stay explicit in each parameter file.
 var prodLike = contains(['staging', 'prod'], stage)
 var needsNetwork = {% if data == 'postgresql' %}true{% elif ai_service == 'text' %}stage != 'dev'{% else %}prodLike{% endif %}
+// Operational policy, named once. Production-like stages keep the Container Apps
+// module's zone-redundant floor of two replicas; others scale to zero.
+var prodMinReplicas = 2
+var maxReplicas = 3
+var containerPort = 8080
+var logRetentionDays = 30
 {%- if registry == 'acr' %}
 var deployApp = !empty(containerImage)
 // Mirrors the Terraform guard: the app pulls only from this stack's registry.
@@ -147,7 +157,13 @@ var userEnvironment = requireUserEnvironment(
   map(secretReferences, ref => ref.environmentVariable),
   ownedNames
 )
+{%- if framework == 'django' %}
+// Container Apps ingress routes only this app's host names here, so the platform
+// suffix is a safe default. Callers override it to add custom domains.
+var appEnvironment = union({ APP_ALLOWED_HOSTS: '[".azurecontainerapps.io"]' }, userEnvironment, {
+{%- else %}
 var appEnvironment = union(userEnvironment, {
+{%- endif %}
   APP_ENVIRONMENT: stage
 {%- if data == 'postgresql' %}
   APP_POSTGRES_HOST: postgres.outputs.fqdn
@@ -235,7 +251,7 @@ resource telemetry 'Microsoft.OperationalInsights/workspaces@2025-07-01' = {
   tags: tags
   properties: {
     sku: { name: 'PerGB2018' }
-    retentionInDays: 30
+    retentionInDays: logRetentionDays
     features: {
       disableLocalAuth: true
       enableLogAccessUsingOnlyResourcePermissions: true
@@ -260,6 +276,8 @@ module insights './vendor/application-insights/main.bicep' = {
     stage: stage
     logAnalyticsWorkspaceId: telemetry.id
     principalId: runtimeIdentity.properties.principalId
+    // Entra ID ingestion only, in every stage; the app exports with its managed identity.
+    allowLocalAuth: false
   }
 }
 {%- endif %}
@@ -303,14 +321,15 @@ module foundation './vendor/container-apps/main.bicep' = {% if registry == 'acr'
     internalEnvironment: prodLike
     publicNetworkAccess: prodLike ? 'Disabled' : 'Enabled'
     availability: {
-      minReplicas: prodLike ? 2 : 0
-      maxReplicas: 3
+      minReplicas: prodLike ? prodMinReplicas : 0
+      maxReplicas: maxReplicas
       zoneRedundant: prodLike
       deletionProtection: prodLike
-      infrastructureSubnetId: needsNetwork ? network!.outputs.appsSubnetResourceId : ''
+      // Null, not '', means no custom subnet; the module rejects a malformed ID.
+      infrastructureSubnetId: needsNetwork ? network!.outputs.appsSubnetResourceId : null
     }
     containerImage: {% if registry == 'acr' %}checkedImage{% else %}containerImage{% endif %}
-    targetPort: 8080
+    targetPort: containerPort
     existingIdentityResourceId: runtimeIdentity.id
     existingLogAnalyticsWorkspaceResourceId: telemetry.id
 {%- if registry == 'acr' %}
@@ -331,7 +350,7 @@ module notifications './vendor/container-apps-alerts/main.bicep' = {% if registr
     stage: stage
     containerAppResourceId: foundation{% if registry == 'acr' %}!{% endif %}.outputs.appResourceId
     emailReceivers: alertEmailReceivers
-    existingActionGroupResourceId: alertActionGroupResourceId
+    existingActionGroupResourceId: optionalId(alertActionGroupResourceId)
     unmonitored: alertsUnmonitored
   }
 }

@@ -1,0 +1,15 @@
+# Development override template. Copy to compose.override.yaml beside compose.yaml.
+# `docker compose up` merges it over the base automatically; passing -f skips it,
+# so CI and production-shaped checks run `docker compose -f compose.yaml ...`.
+# Merge rules: maps merge by key and a scalar here replaces the base value.
+# `ports`, `expose` and `tmpfs` append; `command`, `entrypoint` and
+# `healthcheck.test` are replaced; `!override` replaces a list outright
+# (Compose 2.24.4+). Relative paths resolve against the first -f file's directory.
+services:
+  api:
+    ports:
+      - "127.0.0.1:8000:8000"
+
+  db:
+    ports:
+      - "127.0.0.1:5432:5432"

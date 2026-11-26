@@ -77,7 +77,7 @@ uv run --locked pytest tests\integration\delivery\infra\test_managed_redis.py -q
 ```
 
 The tests use the same Bicep 0.39.26 / Terraform 1.11.3 baseline and
-**Azure/azapi 2.13.0** pin as Container Apps. Full Terraform validation reuses
+**Azure/azapi 2.13.0** baseline as Container Apps. Full Terraform validation reuses
 the `CONTAINER_APPS_AZAPI_MIRROR` provider mirror. Missing tools or providers
 are skips, not live validation.
 

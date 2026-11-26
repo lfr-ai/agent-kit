@@ -141,7 +141,7 @@ def test_recorded_native_delivery_is_accepted_after_installation(
     assert any(item.code == "provenance.delivery-drift" for item in report.findings)
 
 
-def _with_hook(source_root: Path) -> None:
+def _with_hook(source_root: Path, **changes: object) -> None:
     bundle = source_root / "packages/shared"
     scripts = bundle / ".apm/hooks/scripts"
     scripts.mkdir(parents=True)
@@ -156,6 +156,7 @@ def _with_hook(source_root: Path) -> None:
                             "bash": "python3 ./scripts/guard.py",
                             "powershell": "python ./scripts/guard.py",
                             "timeoutSec": 10,
+                            **changes,
                         }
                     ]
                 },
@@ -247,6 +248,33 @@ def test_delivered_hooks_and_merged_configuration_are_accepted(
     )
     report = _verify(output)
     assert any(item.code == "provenance.delivery-drift" for item in report.findings)
+
+
+def test_hook_failure_policy_is_projected_to_both_runtimes(
+    source_root: Path, tmp_path: Path
+) -> None:
+    """APM 0.35 copies unknown handler fields, so ``onFailure`` reaches Claude."""
+    _with_hook(source_root, onFailure="block")
+    output = _compose(source_root, tmp_path / "backend")
+    registration = ".github/hooks/agent-kit-backend-guard.json"
+    copilot = json.loads(_HOOK_DELIVERY[registration])
+    copilot["hooks"]["preToolUse"][0]["onFailure"] = "block"
+    _install_hook(
+        output, {**_HOOK_DELIVERY, registration: json.dumps(copilot).encode()}
+    )
+    claude = json.loads(json.dumps(_CLAUDE_HOOKS))
+    settings = output / ".claude/settings.json"
+    settings.write_text(json.dumps({"hooks": claude}), encoding="utf-8")
+
+    assert any(
+        item.code == "provenance.hooks" and item.path == ".claude/settings.json"
+        for item in _verify(output).findings
+    )
+
+    claude["PreToolUse"][0]["hooks"][0]["onFailure"] = "block"
+    settings.write_text(json.dumps({"hooks": claude}), encoding="utf-8")
+
+    assert _verify(output).valid
 
 
 @pytest.mark.parametrize(
@@ -363,7 +391,7 @@ def _mcp_workspace(
     source_root: Path, tmp_path: Path, *, runtime: str, transport: str
 ) -> tuple[Path, dict[str, object], Path]:
     path = source_root / "packages/backend/apm.yml"
-    manifest = json.loads(path.read_text())
+    manifest = json.loads(path.read_text(encoding="utf-8"))
     connection = (
         {"url": "https://example.com/mcp"}
         if transport == "http"

@@ -1,20 +1,24 @@
 """Exercise the operator CLI with scripted Azure replies, never Azure or Git."""
 
-from collections.abc import Callable
+from __future__ import annotations
+
 from dataclasses import dataclass, field
 import importlib.util
 import json
+import os
 import subprocess
 import sys
-from types import ModuleType
-from typing import Final
-from uuid import UUID
+from typing import TYPE_CHECKING, Final
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 import pytest
 
 from delivery_tools.catalog import ROOT
 
-pytestmark = pytest.mark.integration
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+    from types import ModuleType
 
 
 def _load_bootstrap() -> ModuleType:
@@ -158,7 +162,7 @@ def assignments(options: bootstrap.Options) -> list[dict[str, object]]:
     ]
 
 
-def mutations(runner: FakeAzure) -> list[tuple[str, ...]]:
+def mutations(runner: FakeAzure | ScopedAzure) -> list[tuple[str, ...]]:
     return [call for call in runner.calls if "create" in call]
 
 
@@ -382,6 +386,10 @@ def test_failure_is_explicit_and_does_not_continue_or_undo(
     assert "exit 17" in captured.err
     assert "Partial resources may remain" in captured.err
     assert len(mutations(runner)) == 3
+    options = bootstrap.parse_options(arguments())
+    assert options.scope in captured.err
+    assert options.identity_id in captured.err
+    assert options.credential_id("ci") not in captured.err
 
 
 @pytest.mark.parametrize("response", [None, {"unexpected": True}, "secret-token"])
@@ -432,6 +440,70 @@ def test_native_adapter_redacts_failure_and_never_uses_shell(
     assert "17" in error
     assert "SECRET" not in error
     assert calls[0][0] == "fake-az"
+
+
+def test_native_adapter_ignores_current_directory_and_relative_path_entries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[tuple[str, ...]] = []
+
+    def fake_run(
+        command: tuple[str, ...], **kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        calls.append(command)
+        return subprocess.CompletedProcess(command, 17, "", "")
+
+    planted, trusted = tmp_path / "work", tmp_path / "trusted"
+    name = "az.exe" if sys.platform == "win32" else "az"
+    for folder in (planted, planted / "bin", trusted):
+        folder.mkdir(parents=True, exist_ok=True)
+        binary = folder / name
+        binary.write_bytes(b"")
+        binary.chmod(0o755)
+    monkeypatch.chdir(planted)
+    monkeypatch.setenv("PATH", os.pathsep.join(("bin", str(trusted))))
+    monkeypatch.delenv("NoDefaultCurrentDirectoryInExePath", raising=False)
+    monkeypatch.setattr(bootstrap.subprocess, "run", fake_run)
+    assert bootstrap.main(arguments("--apply")) == 1
+    assert os.path.normcase(calls[0][0]) == os.path.normcase(str(trusted / name))
+
+
+def test_batch_wrapper_runs_bundled_interpreter_without_cmd(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[tuple[str, ...]] = []
+
+    def fake_run(
+        command: tuple[str, ...], **kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        calls.append(command)
+        return subprocess.CompletedProcess(command, 17, "", "")
+
+    wrapper = tmp_path / "CLI2" / "wbin" / "az.CMD"
+    wrapper.parent.mkdir(parents=True)
+    wrapper.write_text("", encoding="utf-8")
+    interpreter = tmp_path / "CLI2" / "python.exe"
+    interpreter.write_bytes(b"")
+    monkeypatch.setattr(bootstrap.shutil, "which", lambda _: str(wrapper))
+    monkeypatch.setattr(bootstrap.subprocess, "run", fake_run)
+    assert bootstrap.main(arguments("--apply")) == 1
+    assert calls[0][:3] == (str(interpreter), "-IBm", "azure.cli")
+    assert str(wrapper) not in calls[0]
+
+
+def test_batch_wrapper_without_bundled_interpreter_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def forbidden(*args: object, **kwargs: object) -> None:
+        pytest.fail("A batch wrapper must never be executed through cmd.exe")
+
+    wrapper = tmp_path / "Scripts" / "az.bat"
+    wrapper.parent.mkdir()
+    wrapper.write_text("", encoding="utf-8")
+    monkeypatch.setattr(bootstrap.shutil, "which", lambda _: str(wrapper))
+    monkeypatch.setattr(bootstrap.subprocess, "run", forbidden)
+    assert bootstrap.main(arguments("--apply")) == 1
+    assert "cmd.exe" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("kind", ["missing", "os-error", "timeout", "decode"])
@@ -648,14 +720,116 @@ ROLE_PREFIX: Final[str] = (
 CONTRIBUTOR: Final[str] = ROLE_PREFIX + "b24988ac-6180-42a0-ab88-20f7382dd24c"
 RBAC_ADMIN: Final[str] = ROLE_PREFIX + "f58310d9-a9f6-439a-9e8d-f62e7b41a168"
 READER: Final[str] = ROLE_PREFIX + "acdd72a7-3385-48ef-bd42-f606fba81ae7"
+IDENTITY_GROUP: Final[str] = "billing-identities"
+WORKLOAD_SCOPE: Final[str] = f"/subscriptions/{SUBSCRIPTION}/resourceGroups/billing-dev"
+IDENTITY_SCOPE: Final[str] = (
+    f"/subscriptions/{SUBSCRIPTION}/resourceGroups/{IDENTITY_GROUP}"
+)
+IDENTITY_RESOURCE: Final[str] = (
+    f"{IDENTITY_SCOPE}/providers/Microsoft.ManagedIdentity/"
+    "userAssignedIdentities/billing-ci"
+)
+# Pin the pre-isolation public assignment UUID, not the current Options.grants.
+LEGACY_READER_ASSIGNMENT: Final[str] = str(
+    uuid5(
+        NAMESPACE_URL,
+        f"{WORKLOAD_SCOPE}/providers/Microsoft.ManagedIdentity/"
+        f"userAssignedIdentities/billing-ci|{READER}",
+    )
+)
+
+
+def deploy_arguments(*extra: str) -> list[str]:
+    return arguments(
+        "--access", "deploy", "--identity-resource-group", IDENTITY_GROUP, *extra
+    )
 
 
 def deploy_state() -> tuple[dict[str, object], ...]:
     group, identity, credential, _ = resources()
-    contributor, admin = assignments(
-        bootstrap.parse_options(arguments("--access", "deploy"))
-    )
+    options = bootstrap.parse_options(deploy_arguments())
+    group["tags"] = options.tags
+    identity.update(id=options.identity_id, tags=options.tags)
+    credential["id"] = options.credential_id("ci")
+    contributor, admin = assignments(options)
     return group, identity, credential, contributor, admin
+
+
+def scoped_command_key(command: tuple[str, ...]) -> tuple[str, ...]:
+    """Route fake Azure replies by operation and target, not inspection order."""
+    end = next(index for index, word in enumerate(command) if word.startswith("--"))
+    operation = command[1:end]
+    flags = (
+        ("--name",)
+        if operation[0] == "group"
+        else ("--resource-group", "--scope", "--role")
+    )
+    return (
+        *operation,
+        *(command[command.index(flag) + 1] for flag in flags if flag in command),
+    )
+
+
+@dataclass(kw_only=True, slots=True)
+class ScopedAzure:
+    """Fake the CLI port with scope-specific inventory and bounded create replies."""
+
+    reads: dict[tuple[str, ...], object]
+    replies: dict[tuple[str, ...], object]
+    calls: list[tuple[str, ...]] = field(default_factory=list)
+
+    def __call__(self, command: tuple[str, ...]) -> str:
+        self.calls.append(command)
+        assert command[0] == "az"
+        if command[1:3] != ("cloud", "show"):
+            assert command[command.index("--subscription") + 1] == SUBSCRIPTION
+        assert "--output" in command
+        assert "--only-show-errors" in command
+        if command[1:4] == ("role", "assignment", "list"):
+            assert "--include-inherited" in command, "Inherited authority must be read"
+            assert command[command.index("--fill-principal-name") + 1] == "false"
+        key = scoped_command_key(command)
+        if key in self.reads:
+            response = self.reads[key]
+        else:
+            assert key in self.replies, f"Unexpected Azure mutation or target: {key}"
+            response = self.replies.pop(key)
+        if isinstance(response, bootstrap.BootstrapError):
+            raise response
+        return json.dumps(response)
+
+
+def deploy_azure(*, existing: bool = True) -> ScopedAzure:
+    """Build fresh two-RG inventory; writes may consume only the planned resources."""
+    group, identity, credential, contributor, admin = deploy_state()
+    identity_group = {**group, "id": IDENTITY_SCOPE, "name": IDENTITY_GROUP}
+    account, cloud = preflight()
+    creates: dict[tuple[str, ...], object] = {
+        ("group", "create", "billing-dev"): group,
+        ("group", "create", IDENTITY_GROUP): identity_group,
+        ("identity", "create", IDENTITY_GROUP): identity,
+        ("identity", "federated-credential", "create", IDENTITY_GROUP): credential,
+        ("role", "assignment", "create", WORKLOAD_SCOPE, CONTRIBUTOR): contributor,
+        ("role", "assignment", "create", WORKLOAD_SCOPE, RBAC_ADMIN): admin,
+    }
+    return ScopedAzure(
+        reads={
+            ("account", "show"): account,
+            ("cloud", "show"): cloud,
+            ("group", "list"): [group, identity_group] if existing else [],
+            ("identity", "list", "billing-dev"): [],
+            ("identity", "list", IDENTITY_GROUP): [identity] if existing else [],
+            ("identity", "federated-credential", "list", IDENTITY_GROUP): (
+                [credential] if existing else []
+            ),
+            ("role", "assignment", "list", WORKLOAD_SCOPE): (
+                [contributor, admin] if existing else []
+            ),
+            ("role", "assignment", "list", IDENTITY_SCOPE): [],
+            ("role", "assignment", "list", IDENTITY_RESOURCE): [],
+        },
+        replies={} if existing else creates,
+    )
 
 
 def test_delegable_roles_are_unique_canonical_guids() -> None:
@@ -685,7 +859,7 @@ def test_access_defaults_to_read_with_unchanged_plan(
 def test_deploy_plan_shows_both_grants_with_exact_condition(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    assert bootstrap.main(arguments("--access", "deploy")) == 0
+    assert bootstrap.main(deploy_arguments()) == 0
     plan = json.loads(capsys.readouterr().out)
     scope = f"/subscriptions/{SUBSCRIPTION}/resourceGroups/billing-dev"
     assert plan["access"] == "deploy"
@@ -703,21 +877,17 @@ def test_deploy_plan_shows_both_grants_with_exact_condition(
     assert {contributor["scope"], admin["scope"]} == {scope}
     assert contributor["assignment_name"] != admin["assignment_name"]
     commands = plan["create_commands"]
-    assert len(commands) == 5
+    assert len(commands) == 6
     assert READER not in [word for command in commands for word in command]
     assert commands[-1][commands[-1].index("--condition") + 1] == CONDITION
 
 
 def test_deploy_apply_issues_exact_role_creates() -> None:
-    group, identity, credential, contributor, admin = deploy_state()
-    runner = FakeAzure(
-        replies=[*preflight(), [], group, identity, credential, contributor, admin]
-    )
-    assert (
-        bootstrap.main(arguments("--apply", "--access", "deploy"), execute=runner) == 0
-    )
+    group, _, _, contributor, admin = deploy_state()
+    runner = deploy_azure(existing=False)
+    assert bootstrap.main(deploy_arguments("--apply"), execute=runner) == 0
     assert not runner.replies
-    assert len(mutations(runner)) == 5
+    assert len(mutations(runner)) == 6
     scope = str(group["id"])
     tail = ("--subscription", SUBSCRIPTION, "--only-show-errors", "--output", "json")
     base = ("--assignee-object-id", PRINCIPAL, "--assignee-principal-type")
@@ -767,7 +937,7 @@ def test_deploy_instructions_require_operator_owned_lock_writer_role(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Prod-like locks need a custom write-only lock role the script never creates."""
-    assert bootstrap.main(arguments("--access", "deploy")) == 0
+    assert bootstrap.main(deploy_arguments()) == 0
     plan = json.loads(capsys.readouterr().out)
     (step,) = _lock_steps(plan["instructions"])
     for text in (
@@ -781,13 +951,8 @@ def test_deploy_instructions_require_operator_owned_lock_writer_role(
         assert text in step
     assert "locks/delete" not in step
     assert "locks" not in json.dumps(plan["create_commands"])
-    group, identity, credential, contributor, admin = deploy_state()
-    runner = FakeAzure(
-        replies=[*preflight(), [], group, identity, credential, contributor, admin]
-    )
-    assert (
-        bootstrap.main(arguments("--apply", "--access", "deploy"), execute=runner) == 0
-    )
+    runner = deploy_azure(existing=False)
+    assert bootstrap.main(deploy_arguments("--apply"), execute=runner) == 0
     applied = json.loads(capsys.readouterr().out)
     assert _lock_steps(applied["instructions"]) == [step]
     assert not any("locks" in word for call in runner.calls for word in call)
@@ -807,27 +972,22 @@ def test_read_instructions_do_not_mention_lock_role(
 def test_deploy_rerun_with_matching_assignments_writes_nothing(
     condition: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    group, identity, credential, contributor, admin = deploy_state()
+    _, _, _, contributor, admin = deploy_state()
     admin["condition"] = condition
-    runner = FakeAzure(
-        replies=[*preflight(), [group], [identity], [credential], [admin, contributor]]
-    )
-    assert (
-        bootstrap.main(arguments("--apply", "--access", "deploy"), execute=runner) == 0
-    )
+    runner = deploy_azure()
+    runner.reads["role", "assignment", "list", WORKLOAD_SCOPE] = [admin, contributor]
+    assert bootstrap.main(deploy_arguments("--apply"), execute=runner) == 0
     assert not runner.replies
     assert not mutations(runner)
     assert len(json.loads(capsys.readouterr().out)["role_assignments"]) == 2
 
 
 def test_deploy_resume_creates_only_missing_assignment() -> None:
-    group, identity, credential, contributor, admin = deploy_state()
-    runner = FakeAzure(
-        replies=[*preflight(), [group], [identity], [credential], [contributor], admin]
-    )
-    assert (
-        bootstrap.main(arguments("--apply", "--access", "deploy"), execute=runner) == 0
-    )
+    _, _, _, contributor, admin = deploy_state()
+    runner = deploy_azure()
+    runner.reads["role", "assignment", "list", WORKLOAD_SCOPE] = [contributor]
+    runner.replies["role", "assignment", "create", WORKLOAD_SCOPE, RBAC_ADMIN] = admin
+    assert bootstrap.main(deploy_arguments("--apply"), execute=runner) == 0
     assert not runner.replies
     (create,) = mutations(runner)
     assert create[create.index("--role") + 1] == RBAC_ADMIN
@@ -875,18 +1035,19 @@ def _condition(
 def test_deploy_conflicts_refused_before_mutation(
     mutate: Callable[[list[dict[str, object]]], None],
 ) -> None:
-    group, identity, _, contributor, admin = deploy_state()
+    _, _, _, contributor, admin = deploy_state()
     roles = [contributor, admin]
     mutate(roles)
-    runner = FakeAzure(replies=[*preflight(), [group], [identity], [], roles])
-    assert (
-        bootstrap.main(arguments("--apply", "--access", "deploy"), execute=runner) == 1
-    )
+    runner = deploy_azure()
+    runner.reads["identity", "federated-credential", "list", IDENTITY_GROUP] = []
+    runner.reads["role", "assignment", "list", WORKLOAD_SCOPE] = roles
+    assert bootstrap.main(deploy_arguments("--apply"), execute=runner) == 1
     assert not mutations(runner)
 
 
 def test_read_refuses_deploy_leftovers_before_mutation() -> None:
-    group, identity, _, contributor, _ = deploy_state()
+    group, identity, _, _ = resources()
+    _, _, _, contributor, _ = deploy_state()
     runner = FakeAzure(replies=[*preflight(), [group], [identity], [], [contributor]])
     assert bootstrap.main(arguments("--apply"), execute=runner) == 1
     assert not mutations(runner)
@@ -1146,6 +1307,12 @@ def test_ado_emit_prints_workload_identity_connection_and_checks(
     inputs = emit["files"]["branch-control.json"]["settings"]["inputs"]
     assert inputs["allowedBranches"] == "refs/heads/main"
     assert inputs["ensureProtectionOfBranch"] == "true"
+    policy = next(
+        cmd
+        for cmd in commands
+        if cmd[1:5] == ["repos", "policy", "approver-count", "create"]
+    )
+    assert policy[policy.index("--minimum-approver-count") + 1] == "1"
     text = json.dumps(emit)
     assert "secret" not in text.lower()
 
@@ -1196,7 +1363,14 @@ def test_deploy_access_trusts_exactly_one_github_environment(
 ) -> None:
     """Branch, tag, PR or multi-environment trust would bypass the protected environment."""
     runner = FakeAzure(replies=[])
-    argv = with_subjects(subjects, *mode, "--access", "deploy")
+    argv = with_subjects(
+        subjects,
+        *mode,
+        "--access",
+        "deploy",
+        "--identity-resource-group",
+        IDENTITY_GROUP,
+    )
     with pytest.raises(SystemExit) as error:
         bootstrap.main(argv, execute=runner)
     assert error.value.code == 2
@@ -1209,7 +1383,13 @@ def test_deploy_access_accepts_case_variants_of_one_environment(
 ) -> None:
     """GitHub treats owner, repository and environment names case-insensitively."""
     variant = "repo:Billing-Team/Billing:environment:Prod"
-    argv = with_subjects((PROD, variant), "--access", "deploy")
+    argv = with_subjects(
+        (PROD, variant),
+        "--access",
+        "deploy",
+        "--identity-resource-group",
+        IDENTITY_GROUP,
+    )
     assert bootstrap.main(argv) == 0
     plan = json.loads(capsys.readouterr().out)
     assert plan["oidc"]["subjects"] == [PROD, variant]
@@ -1233,7 +1413,10 @@ def test_read_access_keeps_branch_and_multi_environment_subjects(
 def test_ado_deploy_subjects_are_service_connections_not_environments(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    assert bootstrap.main(ado_arguments("--access", "deploy")) == 0
+    argv = ado_arguments(
+        "--access", "deploy", "--identity-resource-group", IDENTITY_GROUP
+    )
+    assert bootstrap.main(argv) == 0
     assert json.loads(capsys.readouterr().out)["access"] == "deploy"
 
 
@@ -1242,7 +1425,326 @@ def test_github_emit_notes_admin_bypass_and_self_review(
 ) -> None:
     """The printed PUT cannot clear admin bypass; the deploy gate fails without it."""
     no_processes(monkeypatch)
-    assert bootstrap.main(arguments("--access", "deploy", "--emit", "github")) == 0
+    assert bootstrap.main(deploy_arguments("--emit", "github")) == 0
     notes = " ".join(json.loads(capsys.readouterr().out)["emit"]["notes"])
     assert "prevent_self_review=true" in notes
     assert "Allow administrators to bypass configured protection rules" in notes
+
+
+@pytest.mark.parametrize(
+    "identity_group",
+    [None, "billing-dev", "BILLING-DEV"],
+    ids=["omitted", "same-group", "case-variant"],
+)
+@pytest.mark.parametrize("mode", [(), ("--apply",)], ids=["plan", "apply"])
+def test_deploy_requires_explicit_distinct_identity_resource_group(
+    identity_group: str | None,
+    mode: tuple[str, ...],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    argv = arguments("--access", "deploy", *mode)
+    if identity_group is not None:
+        argv.extend(("--identity-resource-group", identity_group))
+    runner = FakeAzure(replies=[])
+    with pytest.raises(SystemExit) as error:
+        bootstrap.main(argv, execute=runner)
+    assert error.value.code == 2
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert "--identity-resource-group" in captured.err
+    assert "unrecognized arguments" not in captured.err
+    assert not runner.calls, "Unsafe deploy targets must fail before Azure discovery"
+
+
+@pytest.mark.parametrize("group", ["../billing", "rg;whoami", "example-identities"])
+def test_identity_resource_group_rejects_invalid_apply_targets_without_azure(
+    group: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    runner = FakeAzure(replies=[])
+    argv = arguments(
+        "--access", "deploy", "--identity-resource-group", group, "--apply"
+    )
+    with pytest.raises(SystemExit) as error:
+        bootstrap.main(argv, execute=runner)
+    assert error.value.code == 2
+    assert "unrecognized arguments" not in capsys.readouterr().err
+    assert not runner.calls
+
+
+def test_deploy_plan_is_offline_and_separates_identity_from_workload_grants(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    no_processes(monkeypatch)
+    runner = FakeAzure(replies=[])
+    assert bootstrap.main(deploy_arguments(), execute=runner) == 0
+    first = capsys.readouterr().out
+    assert bootstrap.main(deploy_arguments(), execute=runner) == 0
+    assert capsys.readouterr().out == first
+    assert not runner.calls, "Planning must never query Azure"
+    plan = json.loads(first)
+    identity_id = (
+        f"{IDENTITY_SCOPE}/providers/Microsoft.ManagedIdentity/"
+        "userAssignedIdentities/billing-ci"
+    )
+    assert plan["resource_group_id"] == WORKLOAD_SCOPE
+    assert plan["identity_id"] == identity_id
+    assert plan["credential_id"] == f"{identity_id}/federatedIdentityCredentials/ci"
+    assert [item["id"] for item in plan["federated_credentials"]] == [
+        plan["credential_id"]
+    ]
+    commands = plan["create_commands"]
+    identities = [cmd for cmd in commands if cmd[1] == "identity"]
+    assert len(identities) == 2
+    assert {cmd[cmd.index("--resource-group") + 1] for cmd in identities} == {
+        IDENTITY_GROUP
+    }
+    roles = [cmd for cmd in commands if cmd[1:4] == ["role", "assignment", "create"]]
+    assert {cmd[cmd.index("--scope") + 1] for cmd in roles} == {WORKLOAD_SCOPE}
+    assert {cmd[cmd.index("--role") + 1] for cmd in roles} == {
+        CONTRIBUTOR,
+        RBAC_ADMIN,
+    }
+
+
+def test_deploy_assignment_names_distinguish_workload_scopes(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    plans = []
+    for group in ("billing-dev", "billing-test", "billing-dev"):
+        argv = deploy_arguments()
+        argv[argv.index("--resource-group") + 1] = group
+        assert bootstrap.main(argv, execute=FakeAzure(replies=[])) == 0
+        plans.append(json.loads(capsys.readouterr().out))
+    first, second, repeated = plans
+    assert first == repeated, "The same reviewed target must have stable grant names"
+    assert first["identity_id"] == second["identity_id"]
+    assert first["resource_group_id"] != second["resource_group_id"]
+    names = [
+        {UUID(grant["assignment_name"]) for grant in plan["role_assignments"]}
+        for plan in (first, second)
+    ]
+    assert len(names[0]) == len(names[1]) == 2
+    assert names[0].isdisjoint(names[1]), "Assignment UUIDs must include workload scope"
+
+
+@pytest.mark.parametrize("mode", [(), ("--apply",)], ids=["plan", "apply"])
+def test_read_access_preserves_implicit_and_explicit_same_group_compatibility(
+    mode: tuple[str, ...], capsys: pytest.CaptureFixture[str]
+) -> None:
+    outputs = []
+    for extra in ((), ("--identity-resource-group", "billing-dev")):
+        entries = resources()
+        entries[-1]["name"] = LEGACY_READER_ASSIGNMENT
+        replies = [*preflight(), *[[entry] for entry in entries]] if mode else []
+        runner = FakeAzure(replies=replies)
+        assert bootstrap.main(arguments(*mode, *extra), execute=runner) == 0
+        outputs.append(capsys.readouterr().out)
+        assert not runner.replies
+        assert not mutations(runner)
+        if not mode:
+            assert not runner.calls
+    assert outputs[0] == outputs[1]
+    result = json.loads(outputs[0])
+    assert result["role"] == "Reader"
+    assert result["assignment_name"] == LEGACY_READER_ASSIGNMENT
+    assert result["identity_id"].startswith(f"{WORKLOAD_SCOPE}/providers/")
+
+
+@pytest.mark.parametrize("index", [0, 1], ids=["workload-rg", "identity-rg"])
+@pytest.mark.parametrize(
+    ("field_name", "value"),
+    [
+        ("tags", {}),
+        ("location", "eastus"),
+        ("id", f"/subscriptions/{OTHER}/resourceGroups/billing-dev"),
+        ("properties", {"provisioningState": "Failed"}),
+    ],
+    ids=["unowned", "wrong-location", "wrong-subscription", "failed-provisioning"],
+)
+def test_deploy_apply_validates_both_groups_before_any_write(
+    index: int, field_name: str, value: object, capsys: pytest.CaptureFixture[str]
+) -> None:
+    runner = deploy_azure()
+    groups = runner.reads["group", "list"]
+    assert isinstance(groups, list)
+    groups[index][field_name] = value
+    runner.reads["identity", "federated-credential", "list", IDENTITY_GROUP] = []
+    assert bootstrap.main(deploy_arguments("--apply"), execute=runner) == 1
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert "Bootstrap refused/failed" in captured.err
+    assert not mutations(runner), "Both RGs must be validated before any create"
+
+
+@pytest.mark.parametrize("remaining", [0, 1], ids=["workload-rg", "identity-rg"])
+def test_deploy_missing_group_does_not_skip_validation_of_existing_peer(
+    remaining: int,
+) -> None:
+    runner = deploy_azure()
+    groups = runner.reads["group", "list"]
+    assert isinstance(groups, list)
+    group = groups[remaining]
+    group["tags"] = {}
+    runner.reads["group", "list"] = [group]
+    assert bootstrap.main(deploy_arguments("--apply"), execute=runner) == 1
+    assert not mutations(runner), "A missing RG must not bypass ownership checks"
+
+
+def test_deploy_missing_workload_group_does_not_skip_identity_authority() -> None:
+    runner = deploy_azure()
+    groups = runner.reads["group", "list"]
+    assert isinstance(groups, list)
+    runner.reads["group", "list"] = [groups[1]]
+    _, _, _, contributor, _ = deploy_state()
+    runner.reads["role", "assignment", "list", IDENTITY_SCOPE] = [
+        {**contributor, "name": OTHER, "scope": IDENTITY_SCOPE}
+    ]
+    assert bootstrap.main(deploy_arguments("--apply"), execute=runner) == 1
+    assert not mutations(runner), "Missing workload RG must not hide identity control"
+
+
+@pytest.mark.parametrize(
+    ("scope", "role"),
+    [
+        (WORKLOAD_SCOPE, RBAC_ADMIN),
+        (IDENTITY_SCOPE, CONTRIBUTOR),
+        (IDENTITY_SCOPE, RBAC_ADMIN),
+        (f"/subscriptions/{SUBSCRIPTION}", CONTRIBUTOR),
+        (
+            f"/subscriptions/{SUBSCRIPTION}",
+            ROLE_PREFIX + "8e3af657-a8ff-443c-a75c-2fe8c4bcb635",
+        ),
+    ],
+    ids=[
+        "unconstrained-workload-admin",
+        "identity-contributor",
+        "identity-admin",
+        "inherited-contributor",
+        "inherited-owner",
+    ],
+)
+def test_deploy_apply_refuses_unsafe_or_inherited_authority_before_trust_writes(
+    scope: str,
+    role: str,
+) -> None:
+    runner = deploy_azure()
+    unsafe = {
+        "name": OTHER,
+        "scope": scope,
+        "principalId": PRINCIPAL.upper(),
+        "principalType": "ServicePrincipal",
+        "roleDefinitionId": role,
+        "condition": None,
+        "conditionVersion": None,
+    }
+    for target in (WORKLOAD_SCOPE, IDENTITY_SCOPE):
+        if target == scope or target.startswith(f"{scope}/"):
+            grants = runner.reads["role", "assignment", "list", target]
+            assert isinstance(grants, list)
+            grants.append(unsafe)
+    runner.reads["identity", "federated-credential", "list", IDENTITY_GROUP] = []
+    assert bootstrap.main(deploy_arguments("--apply"), execute=runner) == 1
+    assert not mutations(runner), "Unsafe authority must block even missing trust"
+
+
+@pytest.mark.parametrize("workload_exists", [False, True])
+@pytest.mark.parametrize("role", [CONTRIBUTOR, RBAC_ADMIN])
+def test_deploy_refuses_direct_identity_authority_before_any_write(
+    workload_exists: bool,
+    role: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    runner = deploy_azure()
+    if not workload_exists:
+        groups = runner.reads["group", "list"]
+        assert isinstance(groups, list)
+        runner.reads["group", "list"] = [groups[1]]
+        runner.replies["group", "create", "billing-dev"] = groups[0]
+    runner.reads["role", "assignment", "list", IDENTITY_RESOURCE] = [
+        {
+            "name": OTHER,
+            "scope": IDENTITY_RESOURCE,
+            "principalId": PRINCIPAL,
+            "principalType": "ServicePrincipal",
+            "roleDefinitionId": role,
+            "condition": None,
+            "conditionVersion": None,
+        }
+    ]
+    _, _, credential, contributor, admin = deploy_state()
+    if not workload_exists:
+        runner.replies["role", "assignment", "create", WORKLOAD_SCOPE, CONTRIBUTOR] = (
+            contributor
+        )
+        runner.replies["role", "assignment", "create", WORKLOAD_SCOPE, RBAC_ADMIN] = (
+            admin
+        )
+    runner.reads["identity", "federated-credential", "list", IDENTITY_GROUP] = []
+    runner.replies["identity", "federated-credential", "create", IDENTITY_GROUP] = (
+        credential
+    )
+
+    assert bootstrap.main(deploy_arguments("--apply"), execute=runner) == 1
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert "Additional identity role assignments need review" in captured.err
+    assert not mutations(runner)
+
+
+@pytest.mark.parametrize("replacement_exists", [False, True], ids=["old-only", "both"])
+def test_deploy_apply_never_silently_migrates_a_workload_group_identity(
+    replacement_exists: bool,
+) -> None:
+    runner = deploy_azure()
+    _, legacy_identity, _, _ = resources()
+    runner.reads["identity", "list", "billing-dev"] = [legacy_identity]
+    if not replacement_exists:
+        runner.reads["identity", "list", IDENTITY_GROUP] = []
+    assert bootstrap.main(deploy_arguments("--apply"), execute=runner) == 1
+    assert not mutations(runner), "Old co-located identities require operator review"
+
+
+@pytest.mark.parametrize("scope", [IDENTITY_SCOPE, IDENTITY_RESOURCE])
+def test_deploy_identity_scope_inspection_failure_is_not_treated_as_absence(
+    scope: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    runner = deploy_azure()
+    runner.reads["role", "assignment", "list", scope] = bootstrap.BootstrapError(
+        "Identity scope inspection timed out"
+    )
+    runner.reads["identity", "federated-credential", "list", IDENTITY_GROUP] = []
+    assert bootstrap.main(deploy_arguments("--apply"), execute=runner) == 1
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert "Identity scope inspection timed out" in captured.err
+    assert not mutations(runner)
+
+
+@pytest.mark.parametrize("group", ["billing-dev", IDENTITY_GROUP])
+def test_deploy_group_creation_failure_stops_before_identity_or_grant_writes(
+    group: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    runner = deploy_azure(existing=False)
+    runner.replies["group", "create", group] = bootstrap.BootstrapError(
+        "Group creation failed; exit 17"
+    )
+    assert bootstrap.main(deploy_arguments("--apply"), execute=runner) == 1
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert "exit 17" in captured.err
+    assert "Partial resources may remain" in captured.err
+    assert all(call[1:3] == ("group", "create") for call in mutations(runner))
+    assert scoped_command_key(runner.calls[-1]) == ("group", "create", group)
+
+
+def test_deploy_retry_retains_valid_group_and_creates_missing_resources() -> None:
+    runner = deploy_azure(existing=False)
+    existing_group = runner.replies.pop(("group", "create", "billing-dev"))
+    runner.reads["group", "list"] = [existing_group]
+    assert bootstrap.main(deploy_arguments("--apply"), execute=runner) == 0
+    assert not runner.replies
+    assert len(mutations(runner)) == 5
+    assert not any(
+        scoped_command_key(call) == ("group", "create", "billing-dev")
+        for call in mutations(runner)
+    ), "Retry must retain the already-validated workload RG"

@@ -1,23 +1,51 @@
 name: Consumer explicit APM policy
 version: "1.0.0"
+# Fail closed: violations and an unreadable policy both stop the install (APM defaults to warn).
 enforcement: block
 fetch_failure: block
 dependencies:
+  # Only agent-kit profiles and packages may be installed.
   allow:
     - lfr-ai/agent-kit/profiles/*
+    - lfr-ai/agent-kit/profiles/starters/*
+    - lfr-ai/agent-kit/profiles/native/*
     - lfr-ai/agent-kit/packages/*
 mcp:
-  allow: [azure, chrome-devtools, context7, github, langfuse-docs, microsoft-learn, playwright, postman, shadcn, storybook, temporal-docs, terraform]
+  # The servers agent-kit packages ship; any other server is a violation.
+  allow:
+    - azure
+    - chrome-devtools
+    - context7
+    - github
+    - langfuse-docs
+    - microsoft-learn
+    - playwright
+    - postman
+    - shadcn
+    - storybook
+    - temporal-docs
+    - terraform
+  # The packages define their MCP servers inline in apm.yml (registry: false).
   self_defined: allow
-  trust_transitive: false
+  # Local servers run over stdio; remote servers use streamable HTTP.
   transport:
-    allow: [http, stdio]
+    allow:
+      - http
+      - stdio
 manifest:
-  required_fields: [name, version, license]
+  # Every package states its identity and license.
+  required_fields:
+    - name
+    - version
+    - license
+  # Every package declares an includes: list; a missing list or includes: auto fails.
   require_explicit_includes: true
+  # Manifests may not declare `scripts:` blocks.
   scripts: deny
 security:
+  # Every locked dependency carries a content hash.
   integrity:
     require_hashes: true
+  # Deployed files that differ from the lockfile fail the audit.
   audit:
     fail_on_drift: true

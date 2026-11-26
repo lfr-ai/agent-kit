@@ -148,12 +148,13 @@ flowchart TD
 ## Session context hook
 
 1. The host fires `SessionStart` and invokes
-   `uv run --locked --no-sync python scripts/session_context.py` with a
-   10-second timeout.
+   `uv run --locked --no-sync python scripts/session_context.py <host>` with a
+   10-second timeout; `<host>` is `claude` or `copilot`.
 2. The adapter reads at most one million characters of JSON from standard input.
 3. It resolves the workspace and lists missing `AGENTS.md`, `PROJECT.md` or `llms.txt`.
-4. It prints `hookSpecificOutput.additionalContext`; malformed input exits 1.
-   Nothing is authorized or denied.
+4. It prints `hookSpecificOutput.additionalContext`; for `copilot` it also prints
+   the flat `additionalContext` field that Copilot CLI reads. Malformed input
+   exits 1. Nothing is authorized or denied.
 
 ## Edit feedback hook
 
@@ -167,6 +168,19 @@ flowchart TD
 4. Findings return as `additionalContext` (truncated at 4,000 characters) so the
    agent fixes them in the same turn. A clean file prints nothing.
    The hook never blocks the edit; `task verify` remains the gate.
+
+## Answer guard hook
+
+1. Copilot runs `uv run --locked --no-sync python -m scripts.answer_guard copilot`
+   before a `task_complete` call; Claude runs the `claude` form on `Stop`. Both
+   have a 10-second timeout.
+2. The adapter reads at most one million characters of JSON from standard input.
+3. A completion summary or last assistant message without the `tldr;` handoff,
+   or one that points to an answer "above" or "below", gets a Copilot deny (flat
+   and `hookSpecificOutput`) or a Claude `{"decision": "block"}` with the
+   rewrite instruction.
+4. Other tools, a summary it cannot read, `stop_hook_active`, or unreadable input
+   print nothing and exit 0, so a host payload change never traps the turn.
 
 ## APM smoke
 

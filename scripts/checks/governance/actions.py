@@ -14,7 +14,9 @@ from scripts.checks.governance.inputs import child_list, child_value, load_workf
 if TYPE_CHECKING:
     from pathlib import Path
 
-_ACTION = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}\Z")
+_FULL_COMMIT_SHA_LENGTH = 40
+_FULL_COMMIT_SHA = rf"[0-9a-f]{{{_FULL_COMMIT_SHA_LENGTH}}}"
+_ACTION = re.compile(rf"[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@{_FULL_COMMIT_SHA}\Z")
 _PYTHON_CHECK_ACTION = "packages/delivery/actions/python-check/action.yml"
 PYTHON_CHECK_REFERENCE: Final[str] = "$/packages/delivery/actions/python-check"
 _PYTHON_CHECK_CALLERS = {"toolkit-ci.yml", "delivery-python-ci.yml"}

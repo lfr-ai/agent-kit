@@ -1,6 +1,8 @@
 import asyncio
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
+from http import HTTPStatus
 import logging
+import sys
 from typing import Final
 
 from fastapi import FastAPI
@@ -22,6 +24,8 @@ from starlette.authentication import (
 )
 from starlette.middleware.authentication import AuthenticationMiddleware
 from starlette.requests import HTTPConnection
+from starlette.responses import PlainTextResponse
+from starlette.types import Message, Receive, Scope, Send
 
 from platform_kit_runtime import RuntimeConfig, create_app
 from platform_kit_runtime.middleware import (
@@ -31,11 +35,15 @@ from platform_kit_runtime.middleware import (
     RequestContextFilter,
     WindowCount,
 )
-
-pytestmark = pytest.mark.integration
+from platform_kit_runtime.presentation.body_limit import (
+    RequestBodyLimitMiddleware,
+    RequestBodyTooLargeError,
+)
+from platform_kit_runtime.presentation.middleware import SECURITY_HEADERS
 
 PRIVATE_VALUE: Final[str] = "synthetic-secret-token"
 TRACE_ID: Final[str] = "4bf92f3577b34da6a3ce929d0e0e4736"
+_INT_STRING_CONVERSION_LIMIT = 4300
 
 
 class HeaderBackend(AuthenticationBackend):
@@ -287,3 +295,168 @@ def test_tracing_off_records_no_spans_even_with_a_global_provider(
     send(app=application(), requests=[("/items/7", {})])
 
     assert not exporter.get_finished_spans()
+
+
+def post(*, app: FastAPI, content: bytes | AsyncIterator[bytes]) -> Response:
+    async def run() -> Response:
+        async with AsyncClient(
+            transport=ASGITransport(app=app, raise_app_exceptions=False),
+            base_url="http://runtime.test",
+        ) as client:
+            return await client.post(
+                "/echo", content=content, headers={"Content-Type": "application/json"}
+            )
+
+    return asyncio.run(run())
+
+
+def echo_application(*, max_body_bytes: int) -> FastAPI:
+    app = create_app(
+        config=RuntimeConfig(max_request_body_bytes=max_body_bytes), probes=()
+    )
+
+    @app.post("/echo")
+    async def echo(payload: dict[str, str]) -> dict[str, int]:
+        return {"fields": len(payload)}
+
+    return app
+
+
+async def chunks(*parts: bytes) -> AsyncIterator[bytes]:
+    for part in parts:
+        yield part
+
+
+def test_bodies_within_the_limit_reach_the_route() -> None:
+    response = post(app=echo_application(max_body_bytes=64), content=b'{"a": "b"}')
+
+    assert response.status_code == 200
+    assert response.json() == {"fields": 1}
+
+
+@pytest.mark.parametrize("streamed", [False, True], ids=["declared", "streamed"])
+@pytest.mark.parametrize(("slack", "status"), [(0, 200), (-1, 413)], ids=["at", "over"])
+def test_the_limit_is_inclusive(*, streamed: bool, slack: int, status: int) -> None:
+    body = b'{"a": "b"}'
+    content = chunks(body[:4], body[4:]) if streamed else body
+
+    app = echo_application(max_body_bytes=len(body) + slack)
+
+    assert post(app=app, content=content).status_code == status
+
+
+@pytest.mark.parametrize("streamed", [False, True], ids=["declared", "streamed"])
+def test_oversized_bodies_get_a_413_problem(*, streamed: bool) -> None:
+    parts = (b'{"a": "', b"x" * 64, b'"}')
+    content = chunks(*parts) if streamed else b"".join(parts)
+
+    response = post(app=echo_application(max_body_bytes=32), content=content)
+
+    assert response.status_code == 413
+    assert response.headers["content-type"] == "application/problem+json"
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.headers[REQUEST_ID_HEADER]
+    assert response.json()["code"] == "content_too_large"
+    assert "x" * 8 not in response.text
+
+
+async def read_body(scope: Scope, receive: Receive, send: Send) -> None:
+    """Read one body message and answer 200 with its size."""
+    message = await receive()
+    await PlainTextResponse(str(len(message["body"])))(scope, receive, send)
+
+
+def body_limit_status(*, content_lengths: tuple[bytes, ...], body_size: int) -> int:
+    """Return the status of one direct middleware call around ``read_body``."""
+    sent: list[Message] = []
+
+    async def receive() -> Message:
+        return {"type": "http.request", "body": b"x" * body_size, "more_body": False}
+
+    async def send(message: Message) -> None:
+        sent.append(message)
+
+    scope: Scope = {
+        "type": "http",
+        "headers": [(b"content-length", value) for value in content_lengths],
+    }
+    middleware = RequestBodyLimitMiddleware(read_body, max_body_bytes=8)
+    asyncio.run(middleware(scope, receive, send))
+    return sent[0]["status"]
+
+
+@pytest.mark.parametrize(
+    ("content_lengths", "body_size", "status"),
+    [
+        ((b" 9 ",), 1, 413),
+        ((b"8",), 8, 200),
+        ((b"abc",), 8, 200),
+        ((b"9", b"1"), 1, 200),
+    ],
+    ids=["declared-over", "declared-at", "malformed-within", "duplicated-ignored"],
+)
+def test_a_declared_length_over_the_limit_is_rejected_before_the_app(
+    *, content_lengths: tuple[bytes, ...], body_size: int, status: int
+) -> None:
+    assert (
+        body_limit_status(content_lengths=content_lengths, body_size=body_size)
+        == status
+    )
+
+
+@pytest.mark.parametrize(
+    ("content_length", "status"),
+    [
+        (
+            b"9" * (_INT_STRING_CONVERSION_LIMIT + 1),
+            HTTPStatus.CONTENT_TOO_LARGE,
+        ),
+        (
+            b"0" * (_INT_STRING_CONVERSION_LIMIT + 1) + b"1",
+            HTTPStatus.OK,
+        ),
+    ],
+    ids=["oversized-decimal", "leading-zeroes-small-body"],
+)
+def test_decimal_content_length_beyond_the_conversion_limit_returns_a_status(
+    *, content_length: bytes, status: HTTPStatus
+) -> None:
+    previous_limit = sys.get_int_max_str_digits()
+    try:
+        sys.set_int_max_str_digits(_INT_STRING_CONVERSION_LIMIT)
+        assert (
+            body_limit_status(content_lengths=(content_length,), body_size=1) == status
+        ), "Long decimal Content-Length must return the size-appropriate HTTP status."
+    finally:
+        sys.set_int_max_str_digits(previous_limit)
+
+
+@pytest.mark.parametrize(
+    "content_lengths",
+    [(b"abc",), (b"1", b"1"), (b"\xb2",), (), (b"1",)],
+    ids=["malformed", "duplicated", "non-ascii", "absent", "understated"],
+)
+def test_bodies_are_counted_whatever_content_length_declares(
+    content_lengths: tuple[bytes, ...],
+) -> None:
+    with pytest.raises(RequestBodyTooLargeError):
+        body_limit_status(content_lengths=content_lengths, body_size=9)
+
+
+def test_security_headers_cover_success_errors_and_keep_route_values() -> None:
+    app = application()
+
+    @app.get("/cached")
+    async def cached() -> PlainTextResponse:
+        return PlainTextResponse("ok", headers={"Cache-Control": "max-age=60"})
+
+    responses = send(
+        app=app, requests=[("/items/1", {}), ("/missing", {}), ("/boom", {})]
+    )
+    [cached_response] = send(app=app, requests=[("/cached", {})])
+
+    for response in responses:
+        for name, value in SECURITY_HEADERS:
+            assert response.headers[name] == value
+    assert cached_response.headers["Cache-Control"] == "max-age=60"
+    assert cached_response.headers["X-Frame-Options"] == "DENY"

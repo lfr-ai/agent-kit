@@ -12,7 +12,7 @@ controls in this skill. Review date: 2026-10-23.
 | A01 Broken Access Control | V8 Authorization | deny by default; check ownership on every object access server-side; contained file paths | tests per role and per foreign object id |
 | A02 Security Misconfiguration | V13 Configuration | debug off, no default credentials, explicit CORS and headers, settings validated at startup | configuration tests, Ruff `S104`, `S201` |
 | A03 Software Supply Chain Failures | V15 Secure Coding and Architecture | locked, audited dependencies; no install-time code without review | lockfile audit (`kit-supply-chain` skill) |
-| A04 Cryptographic Failures | V11 Cryptography, V12 Secure Communication | `secrets` for tokens, Argon2id or bcrypt for passwords, TLS verification on | Ruff `S311`, `S324`, `S501` |
+| A04 Cryptographic Failures | V11 Cryptography, V12 Secure Communication | `secrets` for tokens, Argon2id (then scrypt, bcrypt, PBKDF2) for passwords, TLS verification on | Ruff `S311`, `S324`, `S501` |
 | A05 Injection | V1 Encoding and Sanitization, V2 Validation | parameterized SQL, argument-list subprocess, autoescaped templates, escaped LDAP filters | Ruff `S602`-`S611`, `S701`; secure pattern checker |
 | A06 Insecure Design | V15, V2 Business Logic | threat model, rate limits, abuse cases as tests | threat model review |
 | A07 Authentication Failures | V6 Authentication, V7 Session Management, V9 Self-contained Tokens, V10 OAuth and OIDC | proven libraries, constant-time comparison, token expiry and audience checks | integration tests against the identity provider |

@@ -1,10 +1,10 @@
 # Environment-gated Azure deployment: per environment, in list order (for example dev, test, prod),
 # a preview stage (what-if or saved Terraform plan) then a deploy stage that applies that artifact.
 # Approvals and checks live on each Azure DevOps environment and service connection, are evaluated
-# before the deploy stage starts and cannot be changed from YAML; see docs/deploy.md.
+# before each stage starts and cannot be changed from YAML; see docs/deploy.md.
 # Preview and deploy stages both run only for non-pull-request builds of deployBranch, because a
 # what-if or plan runs consumer code with the deploy identity. Pull requests are validated by the
-# backend-less bicep-check.yml or terraform-check.yml pipelines instead. That is defence in depth:
+# backend-less bicep-check.yml or terraform-check.yml pipelines instead. That is defense in depth:
 # keep the Branch control, Approvals, Exclusive lock and Required template checks on every environment
 # and the Branch control and Required template checks on every azure-<env> service connection.
 parameters:
@@ -31,13 +31,13 @@ parameters:
     default: tfstate
   - name: bicepVersion
     type: string
-    default: 0.48.1
+    default: 0.49.2
   - name: terraformVersion
     type: string
-    default: 1.16.7
+    default: 1.17.1
   - name: terraformSha256
     type: string
-    default: 5454efcf7fc87f0c2113111b9a5c7182f0ca1c6f0f23a1e110a50770a8fe473b
+    default: 4638628058e71a55212b1c563712eac03b902128f40740f3dc8174df12135061
   # hosted uses a Microsoft-hosted vmImage agent; any other value names a self-hosted or Managed
   # DevOps Pool, for example one with private network access to staging and prod.
   - name: pool
@@ -69,31 +69,37 @@ stages:
           ${{ else }}:
             name: ${{ parameters.pool }}
         jobs:
-          - job: preview
+          - deployment: preview
             displayName: Preview ${{ environment.name }}
+            environment: ${{ environment.name }}
             timeoutInMinutes: ${{ parameters.timeoutMinutes }}
+            # Self-hosted agents reuse workspaces (default: no clean), so each run starts clean.
             workspace:
               clean: all
-            steps:
-              - checkout: self
-                persistCredentials: false
+            strategy:
+              runOnce:
+                deploy:
+                  steps:
+                    - checkout: self
+                      # Explicit for the template validator; keeps the job token out of git config.
+                      persistCredentials: false
 
-              - template: ../steps/azure-deploy.yml
-                parameters:
-                  mode: preview
-                  environment: ${{ environment.name }}
-                  serviceConnection: ${{ environment.serviceConnection }}
-                  iac: ${{ parameters.iac }}
-                  workingDirectory: ${{ parameters.workingDirectory }}
-                  parametersFile: ${{ environment.parametersFile }}
-                  resourceGroup: ${{ environment.resourceGroup }}
-                  image: ${{ parameters.image }}
-                  tfstateStorageAccount: ${{ environment.tfstateStorageAccount }}
-                  tfstateContainer: ${{ parameters.tfstateContainer }}
-                  bicepVersion: ${{ parameters.bicepVersion }}
-                  terraformVersion: ${{ parameters.terraformVersion }}
-                  terraformSha256: ${{ parameters.terraformSha256 }}
-                  deployBranch: ${{ parameters.deployBranch }}
+                    - template: ../steps/azure-deploy.yml
+                      parameters:
+                        mode: preview
+                        environment: ${{ environment.name }}
+                        serviceConnection: ${{ environment.serviceConnection }}
+                        iac: ${{ parameters.iac }}
+                        workingDirectory: ${{ parameters.workingDirectory }}
+                        parametersFile: ${{ environment.parametersFile }}
+                        resourceGroup: ${{ environment.resourceGroup }}
+                        image: ${{ parameters.image }}
+                        tfstateStorageAccount: ${{ environment.tfstateStorageAccount }}
+                        tfstateContainer: ${{ parameters.tfstateContainer }}
+                        bicepVersion: ${{ parameters.bicepVersion }}
+                        terraformVersion: ${{ parameters.terraformVersion }}
+                        terraformSha256: ${{ parameters.terraformSha256 }}
+                        deployBranch: ${{ parameters.deployBranch }}
 
       - stage: deploy_${{ replace(environment.name, '-', '_') }}
         displayName: Deploy ${{ environment.name }}
@@ -112,6 +118,7 @@ stages:
             displayName: Deploy ${{ environment.name }}
             environment: ${{ environment.name }}
             timeoutInMinutes: ${{ parameters.timeoutMinutes }}
+            # Self-hosted agents reuse workspaces (default: no clean), so each run starts clean.
             workspace:
               clean: all
             strategy:
@@ -119,6 +126,7 @@ stages:
                 deploy:
                   steps:
                     - checkout: self
+                      # Explicit for the template validator; keeps the job token out of git config.
                       persistCredentials: false
 
                     - template: ../steps/azure-deploy.yml

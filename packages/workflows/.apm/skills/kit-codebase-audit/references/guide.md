@@ -13,6 +13,14 @@ checkout, never a repository-relative path. Use `--exit-zero` or
 equivalent so one tool's findings do not stop the sequence; the summarizer
 decides the exit status at the end.
 
+The [Ruff template](../assets/ruff-audit.toml.template) enables `C901`,
+`PLR0912`, `PLR0915`, and `PLR0913`: complexity/branches/statements retain
+Ruff's defaults of 10/12/50, while arguments allow 6 instead of 5. A limit
+produces diagnostics only when its rule is selected. `--exit-zero` preserves
+those diagnostics but makes findings non-blocking; omit it when deliberately
+adopting an enforcing gate. Configuration and invocation together define
+enforcement, not the presence of a threshold alone.
+
 | Step | Command (adapt paths) | Output |
 | --- | --- | --- |
 | Lint, complexity, security smells | `ruff check --config $AUDIT_DIR/audit-ruff.toml --output-format json --exit-zero . > $AUDIT_DIR/ruff.json` | Ruff JSON |

@@ -108,7 +108,7 @@ not this Foundry resource:
 ## Offline checks and pins
 
 Checked tool baseline: **Bicep 0.39.26** and **Terraform 1.11.3**. Terraform
-pins **Azure/azapi 2.13.0**, like every other delivery composition; there is no
+allows **Azure/azapi 2.x from 2.13.0**, like every other delivery composition; there is no
 azurerm constraint to match, and azapi mirrors the ARM body so the Bicep and
 Terraform sources stay comparable property by property. azurerm 5.x has
 equivalent resources (`azurerm_cognitive_account`,

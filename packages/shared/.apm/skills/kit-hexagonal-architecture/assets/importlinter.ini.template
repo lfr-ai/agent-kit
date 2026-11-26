@@ -45,12 +45,13 @@ source_modules =
     app.domain
     app.application
 # Replace with the frameworks your adapters actually use. External packages must
-# be listed by their top-level name.
+# be listed by their top-level name: 'azure' covers the Azure SDK namespace
+# (azure.identity, azure.storage.blob, azure.servicebus, ...).
 forbidden_modules =
     sqlalchemy
     httpx
     requests
-    boto3
+    azure
     fastapi
 
 [importlinter:contract:adapters-independent]

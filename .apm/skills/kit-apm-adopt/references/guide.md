@@ -12,6 +12,28 @@ Inspect selection and provenance before running the pinned APM version.
 Use task-level skill selection for short sessions; role projections are
 intentionally absent from those deliveries.
 
+## Executable approval
+
+Before installation, put the approval boundary at the top level of the
+consumer's root `apm.yml`, not in a dependency package or `apm-policy.yml`:
+
+```yaml
+executables:
+  allow: {}
+```
+
+Inspect the selected packages and requested hooks/MCP definitions. Only after
+explicit operator approval, run `apm approve <package>` for the reviewed
+package (`--user` for a user-scope installation). Preserve the consumer's
+policy and audit checks; executable approval is not a replacement for them.
+
+Selected profile manifests deliver MCP definitions, including the shared
+defaults; an empty consumer `dependencies.mcp` adds no direct servers but
+does not remove the profile's declarations. Session compositions omit MCP.
+Delivered definitions are not evidence of approval, authentication, startup,
+or tool authorization. Review endpoints, authentication, tool permissions and
+native-host trust/startup separately before connecting a server.
+
 ## Quality gates
 
 - Existing deployment/provenance is audited before regeneration.
@@ -21,7 +43,9 @@ intentionally absent from those deliveries.
 - Native discovery, read-only denials, hooks and tool selection are tested in
   each exact host/version; file tests are not a substitute.
 - Integrations require a separate endpoint/package, authentication, toolset,
-  policy and startup review. Empty active MCP is a deliberate default.
+  policy and startup review. Record delivered, executable-approved, and
+  actually started integrations separately; never infer active MCP from a
+  manifest alone.
 
 ## Failure and rollback
 

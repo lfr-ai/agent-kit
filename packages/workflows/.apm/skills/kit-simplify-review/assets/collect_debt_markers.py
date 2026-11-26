@@ -74,7 +74,8 @@ class Entry:
         marker: Marker keyword that matched.
         owner: Declared owner, or ``None`` when the marker declares none.
         revisit: Declared revisit date or trigger, or ``None`` when absent.
-        reason: Free-text reason after the colon.
+        reason: Free-text reason after the colon, or ``None`` when the marker
+            has no colon.
     """
 
     path: Path
@@ -82,7 +83,7 @@ class Entry:
     marker: str
     owner: str | None
     revisit: str | None
-    reason: str
+    reason: str | None
 
 
 @dataclass(frozen=True, kw_only=True, slots=True)
@@ -151,7 +152,7 @@ def scan_text(path: Path, text: str, markers: tuple[str, ...]) -> list[Entry]:
         if not match:
             continue
         meta = _metadata(match.group("meta") or "")
-        reason = _clean_reason(match.group("reason")) if match.group("colon") else ""
+        reason = _clean_reason(match.group("reason")) if match.group("colon") else None
         entries.append(
             Entry(
                 path=path,

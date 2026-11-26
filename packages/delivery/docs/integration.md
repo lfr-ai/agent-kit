@@ -34,7 +34,7 @@ with `sourceRoot: repository`. `githubActions` records the package-owned Python
 check's native reference, input contract and package-relative path. Azure
 template and Renovate paths remain package-relative.
 Injected workflow directories affect reads, never the serialized canonical paths.
-Relocated validation must supply all five workflows explicitly from a reviewed
+Relocated validation must supply all six workflows explicitly from a reviewed
 source export and preserve the package's composite action. Missing, escaping,
 recursive or unpinned action dependencies fail validation. It never silently
 skips GitHub validation.

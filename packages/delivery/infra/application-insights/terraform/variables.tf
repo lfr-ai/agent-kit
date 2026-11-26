@@ -53,7 +53,18 @@ variable "principal_id" {
   description = "Object (principal) ID of the existing app identity that publishes telemetry."
   nullable    = false
   validation {
-    condition     = length(var.principal_id) == 36 && length(split("-", var.principal_id)) == 5
+    condition     = can(regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", var.principal_id))
     error_message = "principalId must be the object (principal) ID GUID of the existing app identity."
+  }
+}
+
+variable "allow_local_auth" {
+  type        = bool
+  description = "Also accept telemetry sent with the connection string alone, without an Entra ID token. Defaults to false in every stage; only dev may opt in with true."
+  default     = false
+  nullable    = false
+  validation {
+    condition     = var.allow_local_auth != true || var.stage == "dev"
+    error_message = "allowLocalAuth is only for dev; test, staging and prod accept Entra ID authenticated ingestion only."
   }
 }

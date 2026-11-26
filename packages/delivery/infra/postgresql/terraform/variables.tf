@@ -47,8 +47,8 @@ variable "administrator" {
   description = "Existing Entra principal that administers the server and creates database roles; name is its display name."
   nullable    = false
   validation {
-    condition     = length(var.administrator.object_id) == 36
-    error_message = "administrator.objectId must be a 36-character object (principal) ID."
+    condition     = can(regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", var.administrator.object_id))
+    error_message = "administrator.objectId must be a GUID object (principal) ID."
   }
   validation {
     condition     = length(var.administrator.name) > 0

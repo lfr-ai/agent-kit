@@ -9,7 +9,9 @@ RFC 9068, and the PyJWT documentation. Implemented by
 1. Parse the `Authorization: Bearer <token>` header. Reject tokens in query
    strings or cookies unless a reviewed design requires them.
 2. Read the unverified header. Reject when `alg` is not in the configured
-   allow-list, and when `typ` is not `at+jwt` for RFC 9068 tokens. Never
+   allow-list, and when `typ` differs from the configured token type: `at+jwt`
+   for RFC 9068 issuers, `JWT` for Microsoft Entra access tokens. Entra ID
+   tokens also use `JWT`, so the exact API audience must reject them. Never
    derive the allowed algorithms from the token.
 3. Resolve the key by `kid` from the issuer's JWKS (cached). Never follow
    `jku`, `x5u`, or embedded `jwk` header parameters.
@@ -69,6 +71,7 @@ sets; `sub` may be personal data under your privacy rules.
 - [RFC 7519: JSON Web Token](https://www.rfc-editor.org/rfc/rfc7519.html)
 - [RFC 8725: JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725.html)
 - [RFC 9068: JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068.html)
+- [Microsoft identity platform access tokens: header claims](https://learn.microsoft.com/en-us/entra/identity-platform/access-token-claims-reference#header-claims)
 - [PyJWT: Usage](https://pyjwt.readthedocs.io/en/stable/usage.html)
 - [PyJWT: API reference](https://pyjwt.readthedocs.io/en/stable/api.html)
 - [OWASP JSON Web Token Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/JSON_Web_Token_Cheat_Sheet.html)

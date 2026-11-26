@@ -34,7 +34,7 @@ Commit both the manifest and lock.
 | React frontend | `lfr-ai/agent-kit/profiles/frontend#<reviewed-tag>` |
 | Full-stack | `lfr-ai/agent-kit/profiles/fullstack#<reviewed-tag>` |
 | Infrastructure | `lfr-ai/agent-kit/profiles/iac#<reviewed-tag>` |
-| Terraform or OpenTofu | `lfr-ai/agent-kit/profiles/terraform#<reviewed-tag>` |
+| Terraform on Azure | `lfr-ai/agent-kit/profiles/terraform#<reviewed-tag>` |
 | Bicep | `lfr-ai/agent-kit/profiles/bicep#<reviewed-tag>` |
 | AI application | `lfr-ai/agent-kit/profiles/ai#<reviewed-tag>` |
 | Durable workflows | `lfr-ai/agent-kit/profiles/temporal#<reviewed-tag>` |
@@ -60,8 +60,26 @@ For Agent Kit profiles, allow the profile and source-package paths, including
 `lfr-ai/agent-kit/profiles/native/copilot` and
 `lfr-ai/agent-kit/profiles/native/claude`, and only the
 MCP names needed by the selected profile. Each profile manifest declares the
-selected MCP configuration directly, so the template keeps
+selected MCP configuration directly, so the template relies on APM's default
 `mcp.trust_transitive: false`.
+
+The Copier starter renders this allowlist for its selected profile closure,
+rather than permitting every toolkit package and MCP server. APM 0.35.0 matches
+canonical package identities without `#ref` here; manifests and locks retain
+the version pins. Its `*` wildcard matches one path segment, so
+`profiles/*` does not cover `profiles/starters/<slug>` or `profiles/native/<host>`.
+Use the exact selected identities, including the profile's declared native
+dependencies, and keep the policy aligned when changing profiles.
+The manual-adoption template includes separate patterns for those two nested
+families. Its toolkit-wide allowlists are a starting point: narrow both package
+identities and MCP names to the selected closure before adoption.
+
+The source and consumer policies keep the same enforcement, MCP, transport,
+integrity, and audit settings. Their dependency and manifest requirements differ
+by design: the source policy allows no package dependencies and validates source
+package manifests, while a consumer policy allows the selected Agent Kit
+profiles/packages and validates the consuming project's manifest. Both keep
+explicit-include checking enabled without requiring a nonempty `includes` list.
 
 For a source-free consumer, declare `includes: []` and retain
 `require_explicit_includes: true` in policy. This accepts a deliberate opt-out

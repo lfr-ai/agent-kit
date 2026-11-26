@@ -15,7 +15,6 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
     import subprocess
 
-pytestmark = pytest.mark.integration
 SOURCE: Final[Path] = (
     Path(__file__).resolve().parents[4] / "packages/delivery/infra/cosmos-db"
 )
@@ -250,6 +249,7 @@ def _terraform_cases() -> list[tuple[Mapping[str, object], str | None]]:
         ({"principal_id": PRINCIPAL}, None),
         ({"principal_id": None}, None),
         ({"principal_id": "app"}, "principal_id"),
+        ({"principal_id": "z" * 36}, "principal_id"),
         ({"autoscale_max_throughput": 1000}, None),
         ({"autoscale_max_throughput": 400}, "autoscale_max_throughput"),
         ({"name": "abc"}, None),

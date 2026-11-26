@@ -11,6 +11,10 @@ starter that consumes it, following
 
 ### Added
 
+- Reusable GitHub and Azure Pipelines adapters that update only the image on an
+  existing single-revision Container App from a caller-built, digest-pinned ACR
+  image. Platform-owned target, identity, registry authorization and networking
+  remain prerequisites; the adapters do not provision resources or run IaC.
 - Stage-specific API `.env.dev.example`, `.env.test.example`,
   `.env.staging.example` and `.env.prod.example` alongside the local example.
   One shared template owns their settings; select one explicitly and keep real

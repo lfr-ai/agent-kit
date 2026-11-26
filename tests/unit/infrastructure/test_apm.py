@@ -156,11 +156,13 @@ def test_apm_commands_use_fixed_version_no_scripts_and_explicit_policy(
         *,
         cwd: Path,
         env: dict[str, str],
+        stdin: int,
         stdout: int,
         stderr: int,
         timeout: float,
         check: bool,
     ) -> subprocess.CompletedProcess[bytes]:
+        assert stdin == subprocess.DEVNULL
         assert stdout == subprocess.DEVNULL
         assert stderr == subprocess.DEVNULL
         assert timeout == expected_timeout
@@ -202,7 +204,13 @@ def test_apm_commands_use_fixed_version_no_scripts_and_explicit_policy(
 def test_apm_check_copies_supplied_parent_environment(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    parent = {"HOME": "isolated-home", "APM_HOME": "isolated-apm", "PATH": ""}
+    parent = {
+        "HOME": "isolated-home",
+        "APM_HOME": "isolated-apm",
+        "PATH": "",
+        "APM_NO_SCRIPTS": "",
+        "APM_NON_INTERACTIVE": "",
+    }
     calls: list[dict[str, str]] = []
 
     def run(
@@ -228,6 +236,8 @@ def test_apm_check_copies_supplied_parent_environment(
         "HOME": "isolated-home",
         "APM_HOME": "isolated-apm",
         "PATH": "",
+        "APM_NO_SCRIPTS": "",
+        "APM_NON_INTERACTIVE": "",
     }
 
 
@@ -258,6 +268,7 @@ def test_apm_nonzero_error_does_not_echo_process_output(
         *,
         cwd: Path,
         env: dict[str, str],
+        stdin: int,
         stdout: int,
         stderr: int,
         timeout: float,

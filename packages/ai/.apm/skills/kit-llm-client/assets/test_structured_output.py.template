@@ -1,19 +1,18 @@
-"""Tests for 'llm.structured'; copy to 'tests/llm/test_structured_output.py'."""
+"""Tests for structured output; copy to ``tests/chat/test_structured_output.py``."""
 
 import asyncio
 
-import pytest
-from pydantic import BaseModel, Field
-
-from llm.fakes import ScriptedLLMClient, completion
-from llm.port import (
+from chat.core import (
     ChatMessage,
     CompletionRequest,
     LLMContentFilteredError,
     Role,
     StructuredOutputError,
 )
-from llm.structured import complete_structured, extract_json
+from chat.infrastructure.structured_output import complete_structured, extract_json
+from chat.testing import ScriptedChatClient, completion
+from pydantic import BaseModel, Field
+import pytest
 
 
 class InvoiceSummary(BaseModel):
@@ -31,7 +30,7 @@ _VALID = '{"invoice_id": "42", "total_cents": 1250, "overdue": false}'
 
 
 def test_valid_json_is_parsed_and_schema_is_sent() -> None:
-    client = ScriptedLLMClient([completion(_VALID)])
+    client = ScriptedChatClient([completion(_VALID)])
 
     summary, _ = asyncio.run(complete_structured(client, _REQUEST, InvoiceSummary))
 
@@ -41,13 +40,23 @@ def test_valid_json_is_parsed_and_schema_is_sent() -> None:
     assert sent_schema["title"] == "InvoiceSummary"
 
 
+def test_each_call_uses_only_the_supplied_messages() -> None:
+    client = ScriptedChatClient([completion(_VALID), completion(_VALID)])
+
+    asyncio.run(complete_structured(client, _REQUEST, InvoiceSummary))
+    asyncio.run(complete_structured(client, _REQUEST, InvoiceSummary))
+
+    assert client.requests[0].messages == _REQUEST.messages
+    assert client.requests[1].messages == _REQUEST.messages
+
+
 def test_code_fences_are_tolerated() -> None:
     assert extract_json(f"```json\n{_VALID}\n```") == _VALID
     assert extract_json(f"  {_VALID}  ") == _VALID
 
 
 def test_one_repair_round_shows_errors_without_values() -> None:
-    client = ScriptedLLMClient(
+    client = ScriptedChatClient(
         [
             completion('{"invoice_id": "42", "total_cents": -5, "overdue": false}'),
             completion(_VALID),
@@ -63,7 +72,7 @@ def test_one_repair_round_shows_errors_without_values() -> None:
 
 
 def test_still_invalid_after_repairs_raises_typed_error() -> None:
-    client = ScriptedLLMClient([completion("not json"), completion("{}")])
+    client = ScriptedChatClient([completion("not json"), completion("{}")])
 
     with pytest.raises(StructuredOutputError, match="failed validation"):
         asyncio.run(
@@ -72,8 +81,18 @@ def test_still_invalid_after_repairs_raises_typed_error() -> None:
     assert len(client.requests) == 2
 
 
+def test_zero_repairs_returns_typed_error_after_first_invalid_response() -> None:
+    client = ScriptedChatClient([completion("not json")])
+
+    with pytest.raises(StructuredOutputError):
+        asyncio.run(
+            complete_structured(client, _REQUEST, InvoiceSummary, max_repairs=0)
+        )
+    assert len(client.requests) == 1
+
+
 def test_truncated_output_is_not_repaired() -> None:
-    client = ScriptedLLMClient(
+    client = ScriptedChatClient(
         [completion('{"invoice_id": "4', finish_reason="length")]
     )
 
@@ -83,7 +102,20 @@ def test_truncated_output_is_not_repaired() -> None:
 
 
 def test_filtered_output_raises_content_filtered() -> None:
-    client = ScriptedLLMClient([completion("", finish_reason="content_filter")])
+    client = ScriptedChatClient([completion("", finish_reason="content_filter")])
 
     with pytest.raises(LLMContentFilteredError):
         asyncio.run(complete_structured(client, _REQUEST, InvoiceSummary))
+
+
+@pytest.mark.parametrize("max_repairs", [-1, 2])
+def test_invalid_repair_budget_is_rejected_before_dispatch(max_repairs: int) -> None:
+    client = ScriptedChatClient([])
+
+    with pytest.raises(ValueError, match="max_repairs"):
+        asyncio.run(
+            complete_structured(
+                client, _REQUEST, InvoiceSummary, max_repairs=max_repairs
+            )
+        )
+    assert client.requests == []

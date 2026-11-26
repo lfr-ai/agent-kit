@@ -1,9 +1,11 @@
-"""Copy to ``llm/gateway_settings.py``: validated client settings for a model gateway.
+"""Copy to ``chat/infrastructure/gateway.py``: validated model gateway settings.
 
 Stdlib only. Loads the gateway address, virtual key, alias and timeout once at
-startup and produces keyword arguments for the ``kit-llm-client`` LiteLLM
-adapter or an OpenAI-compatible SDK client. Retries stay disabled here because
-the gateway or the application policy layer owns them.
+startup and produces ``AsyncOpenAI`` constructor arguments for the
+``kit-llm-client`` adapter. Retries stay disabled here because the gateway or
+the application policy layer owns them. Azure API Management's AI gateway is
+the Azure-native alternative to a self-hosted proxy:
+https://learn.microsoft.com/azure/api-management/genai-gateway-capabilities
 """
 
 from collections.abc import Mapping
@@ -29,7 +31,7 @@ class GatewayClientSettings:
     """Validated settings; the key is excluded from ``repr``.
 
     Attributes:
-        base_url (str): Gateway root URL without a trailing slash.
+        base_url (str): Gateway root URL without a trailing slash or final ``/v1``.
         api_key (str): Virtual key issued by the gateway for this service.
         model_alias (str): Job-named alias defined in the gateway model list.
         timeout_seconds (float): Per-attempt request timeout.
@@ -40,22 +42,8 @@ class GatewayClientSettings:
     model_alias: str
     timeout_seconds: float
 
-    def litellm_kwargs(self) -> dict[str, object]:
-        """Return arguments for an in-process LiteLLM call through the proxy.
-
-        Keys are ``model``, ``api_base``, ``api_key``, ``timeout`` and
-        ``num_retries``, with retries disabled.
-        """
-        return {
-            "model": f"litellm_proxy/{self.model_alias}",
-            "api_base": self.base_url,
-            "api_key": self.api_key,
-            "timeout": self.timeout_seconds,
-            "num_retries": 0,
-        }
-
     def openai_client_kwargs(self) -> dict[str, object]:
-        """Return constructor arguments for an OpenAI-compatible SDK client.
+        """Return ``AsyncOpenAI`` constructor arguments for the gateway.
 
         Keys are ``base_url``, ``api_key``, ``timeout`` and ``max_retries``, with
         retries disabled.
@@ -69,16 +57,26 @@ class GatewayClientSettings:
 
 
 def _base_url(value: str) -> str:
-    parts = urlsplit(value)
+    message = "base URL must be https, or http on a loopback host, without URL extras"
+    if re.search(r"[\s\x00-\x20\x7f\\?#]", value):
+        raise GatewaySettingsError(message)
+    try:
+        parts = urlsplit(value)
+        port = parts.port
+    except ValueError as error:
+        raise GatewaySettingsError(message) from error
     secure = parts.scheme == "https"
     loopback = parts.scheme == "http" and parts.hostname in LOOPBACK_HOSTS
-    if not parts.hostname or not (secure or loopback) or parts.query or parts.fragment:
-        message = "base URL must be https, or http on a loopback host"
+    invalid_authority = not parts.hostname or port == 0 or parts.netloc.endswith(":")
+    if invalid_authority or not (secure or loopback):
         raise GatewaySettingsError(message)
-    if parts.username or parts.password:
+    if parts.username is not None or parts.password is not None:
         message = "base URL must not embed credentials"
         raise GatewaySettingsError(message)
-    return value.rstrip("/")
+    if parts.path.split("/").count("v1") > 1:
+        message = "base URL must not repeat /v1"
+        raise GatewaySettingsError(message)
+    return value.rstrip("/").removesuffix("/v1")
 
 
 def _timeout(value: str) -> float:
@@ -110,6 +108,8 @@ def load_gateway_settings(
     """
     names = ("URL", "KEY", "ALIAS", "TIMEOUT_SECONDS")
     values = {name: environ.get(f"{prefix}{name}", "").strip() for name in names}
+    # URL parsers discard some whitespace; validate the original value instead.
+    values["URL"] = environ.get(f"{prefix}URL", "")
     missing = sorted(f"{prefix}{name}" for name, value in values.items() if not value)
     if missing:
         message = f"missing gateway settings: {', '.join(missing)}"

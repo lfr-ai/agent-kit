@@ -1,0 +1,141 @@
+# Update the image on one existing, platform-owned Container App; no IaC or provisioning.
+# Configure environment approvals and an Exclusive lock, plus an ARM WIF service connection.
+parameters:
+  - name: environmentName
+    type: string
+  - name: serviceConnection
+    type: string
+  - name: registry
+    type: string
+  - name: resourceGroup
+    type: string
+  - name: containerApp
+    type: string
+  - name: image
+    type: string
+  - name: healthUrl
+    type: string
+  - name: deployBranch
+    type: string
+    default: refs/heads/main
+  - name: pool
+    type: string
+    default: hosted
+stages:
+  - stage: deploy_existing_container_app
+    displayName: Update existing Container App (${{ parameters.environmentName }})
+    # Requires an Exclusive lock check on the protected Azure DevOps environment.
+    lockBehavior: sequential
+    condition: >-
+      and(succeeded(),
+      eq(variables['Build.SourceBranch'], 'refs/heads/main'),
+      eq('${{ parameters.deployBranch }}', 'refs/heads/main'),
+      ne(variables['Build.Reason'], 'PullRequest'))
+    pool:
+      ${{ if eq(parameters.pool, 'hosted') }}:
+        vmImage: ubuntu-24.04
+      ${{ else }}:
+        name: ${{ parameters.pool }}
+    jobs:
+      - deployment: deploy
+        displayName: Update existing Container App
+        environment: ${{ parameters.environmentName }}
+        timeoutInMinutes: 10
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - checkout: none
+
+                - bash: |
+                    set -euo pipefail
+                    fail() { echo "##vso[task.logissue type=error]$1"; exit 1; }
+                    name_pattern='^[a-z0-9][a-z0-9_-]{0,31}$'
+                    group_pattern='^[-_.()A-Za-z0-9]{0,89}[-_()A-Za-z0-9]$'
+                    app_pattern='^[a-z0-9][a-z0-9-]{0,30}[a-z0-9]$'
+                    acr_pattern='^[a-z0-9][a-z0-9.-]*[a-z0-9]$'
+                    image_pattern='^[A-Za-z0-9.-]+(/[A-Za-z0-9._/-]+)@sha256:[0-9a-f]{64}$'
+                    [[ "$DEPLOY_BRANCH" == refs/heads/main ]] ||
+                      fail "deployBranch must remain refs/heads/main"
+                    [[ "$BUILD_SOURCEBRANCH" == "$DEPLOY_BRANCH" ]] ||
+                      fail "Only refs/heads/main may deploy"
+                    [[ "$BUILD_REASON" != PullRequest && -z "$PULL_REQUEST_ID" ]] ||
+                      fail "Pull-request runs must not deploy"
+                    [[ "$ENVIRONMENT" =~ $name_pattern ]] ||
+                      fail "environment must be 1-32 lowercase letters, digits, '-' or '_'"
+                    [[ "$SERVICE_CONNECTION" == "azure-deploy-${ENVIRONMENT}" ]] ||
+                      fail "serviceConnection must select this environment's azure-deploy connection"
+                    [[ "$RESOURCE_GROUP" =~ $group_pattern ]] ||
+                      fail "resourceGroup must be a valid existing resource group name"
+                    [[ "$CONTAINER_APP" =~ $app_pattern ]] ||
+                      fail "containerApp must be a valid existing Container App name"
+                    [[ "$REGISTRY" =~ $acr_pattern ]] ||
+                      fail "registry must be an ACR hostname"
+                    [[ "$IMAGE" =~ $image_pattern ]] ||
+                      fail "image must be an exact registry/repository@sha256 digest"
+                    image_registry="${IMAGE%%/*}"
+                    [[ "$image_registry" == "$REGISTRY" ]] ||
+                      fail "image registry must match registry"
+                    [[ "$HEALTH_URL" =~ ^https://[^[:space:]@]+$ ]] ||
+                      fail "healthUrl must be an HTTPS URL without embedded credentials"
+                  displayName: Validate deployment inputs
+                  env:
+                    BUILD_SOURCEBRANCH: $(Build.SourceBranch)
+                    BUILD_REASON: $(Build.Reason)
+                    PULL_REQUEST_ID: $(System.PullRequest.PullRequestId)
+                    DEPLOY_BRANCH: ${{ parameters.deployBranch }}
+                    ENVIRONMENT: ${{ parameters.environmentName }}
+                    SERVICE_CONNECTION: ${{ parameters.serviceConnection }}
+                    REGISTRY: ${{ parameters.registry }}
+                    RESOURCE_GROUP: ${{ parameters.resourceGroup }}
+                    CONTAINER_APP: ${{ parameters.containerApp }}
+                    IMAGE: ${{ parameters.image }}
+                    HEALTH_URL: ${{ parameters.healthUrl }}
+
+                - task: AzureCLI@2
+                  displayName: Verify existing app and update image
+                  inputs:
+                    azureSubscription: ${{ parameters.serviceConnection }}
+                    addSpnToEnvironment: false
+                    scriptType: bash
+                    scriptLocation: inlineScript
+                    inlineScript: |
+                      set -euo pipefail
+                      fail() { echo "##vso[task.logissue type=error]$1"; exit 1; }
+                      if ! az containerapp show \
+                        --resource-group "$RESOURCE_GROUP" \
+                        --name "$CONTAINER_APP" \
+                        --query name --output tsv >/dev/null; then
+                        fail "The configured Container App does not exist or is not accessible"
+                      fi
+                      mode="$(az containerapp show \
+                        --resource-group "$RESOURCE_GROUP" \
+                        --name "$CONTAINER_APP" \
+                        --query properties.configuration.activeRevisionsMode --output tsv)"
+                      [[ "${mode,,}" == single ]] ||
+                        fail "Only an existing single-revision Container App is supported"
+                      az containerapp update \
+                        --resource-group "$RESOURCE_GROUP" \
+                        --name "$CONTAINER_APP" \
+                        --image "$IMAGE" \
+                        --output none
+                  env:
+                    RESOURCE_GROUP: ${{ parameters.resourceGroup }}
+                    CONTAINER_APP: ${{ parameters.containerApp }}
+                    IMAGE: ${{ parameters.image }}
+
+                - bash: |
+                    set -euo pipefail
+                    for ((attempt = 1; attempt <= 10; attempt++)); do
+                      status="$(curl --silent --output /dev/null --write-out '%{http_code}' \
+                        --max-time 10 "$HEALTH_URL" 2>/dev/null || true)"
+                      if [[ "$status" =~ ^2[0-9][0-9]$ ]]; then
+                        exit 0
+                      fi
+                      if (( attempt < 10 )); then sleep 15; fi
+                    done
+                    echo "##vso[task.logissue type=error]Existing Container App did not become healthy within the bounded readiness window"
+                    exit 1
+                  displayName: Check health
+                  env:
+                    HEALTH_URL: ${{ parameters.healthUrl }}

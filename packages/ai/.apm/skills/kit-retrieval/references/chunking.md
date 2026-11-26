@@ -75,4 +75,4 @@ and invalid policies. Add a fixture per document format you ingest.
 - [PostgreSQL text search parsers and dictionaries](https://www.postgresql.org/docs/current/textsearch-parsers.html)
 - [LangChain text splitters](https://docs.langchain.com/oss/python/integrations/splitters)
 - [LlamaIndex node parsers](https://developers.llamaindex.ai/python/framework/module_guides/loading/node_parsers/)
-- [OpenAI embeddings guide (input limits)](https://platform.openai.com/docs/guides/embeddings)
+- [Microsoft: Azure OpenAI embeddings (input limits)](https://learn.microsoft.com/azure/foundry/openai/how-to/embeddings)

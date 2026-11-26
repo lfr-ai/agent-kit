@@ -3,6 +3,8 @@ description: Apply to container build definitions and image-related configuratio
 applyTo: "**/Dockerfile,**/Containerfile,**/docker-compose*.yml,**/compose*.yaml"
 ---
 
+# Containers
+
 - Pin base images by explicit tag and digest from a trusted registry, and update them through the dependency workflow.
 - Use multi-stage builds and keep compilers, package caches, and build-only tools out of runtime layers.
 - Exclude secrets, VCS metadata, local caches, and unrelated source from the build context with an ignore file.

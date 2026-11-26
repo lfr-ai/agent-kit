@@ -1,5 +1,6 @@
 import asyncio
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 import math
 import sys
 import traceback
@@ -7,6 +8,15 @@ from types import ModuleType
 from typing import Final
 
 import pytest
+from tests.unit.runtime.openai_fakes import (
+    FakeAPIConnectionError,
+    FakeAPITimeoutError,
+    FakeAuthenticationError,
+    FakeBadRequestError,
+    FakeOpenAI,
+    FakeRateLimitError,
+    FakeResponse,
+)
 
 from platform_kit_runtime import retrieval as retrieval_facade
 from platform_kit_runtime.ai import AsyncTokenProvider
@@ -22,24 +32,15 @@ from platform_kit_runtime.retrieval import (
     RetrievalService,
     RetrievalUnavailableError,
     SearchQuery,
-    create_litellm_embedder,
+    create_azure_openai_embedder,
 )
-
-pytestmark = pytest.mark.unit
 
 SENSITIVE: Final[str] = "provider-diagnostic-abc123"
 API_KEY: Final[str] = "sk-test-embedding-key-0001"
-V1_BASE: Final[str] = "https://resource.openai.azure.com/openai/v1/"
+RESOURCE: Final[str] = "https://resource.openai.azure.com"
+V1_BASE: Final[str] = f"{RESOURCE}/openai/v1/"
 
 type Responder = Callable[[list[str]], object]
-
-
-class FakeEmbeddingResponse:
-    def __init__(self, dumped: object) -> None:
-        self.dumped = dumped
-
-    def model_dump(self) -> object:
-        return self.dumped
 
 
 class ProviderError(Exception):
@@ -53,46 +54,44 @@ def reversed_vectors(texts: list[str]) -> object:
         {"index": index, "embedding": [float(len(text)), 1]}
         for index, text in enumerate(texts)
     ]
-    return FakeEmbeddingResponse({"data": data[::-1]})
+    return FakeResponse(payload={"data": data[::-1]})
 
 
-class FakeLiteLLM:
-    def __init__(
-        self, *, respond: Responder = reversed_vectors, failure: Exception | None = None
-    ) -> None:
-        self.respond = respond
-        self.failure = failure
-        self.calls: list[dict[str, object]] = []
-
-    async def aembedding(self, **kwargs: object) -> object:
-        self.calls.append(kwargs)
-        if self.failure is not None:
-            raise self.failure
+def embedding_fake(
+    *, respond: Responder = reversed_vectors, failure: Exception | None = None
+) -> FakeOpenAI:
+    async def create(**kwargs: object) -> object:
+        if failure is not None:
+            raise failure
         texts = kwargs["input"]
         assert isinstance(texts, list)
-        return self.respond([str(text) for text in texts])
+        return respond([str(text) for text in texts])
+
+    return FakeOpenAI(embeddings=create)
 
 
-def install(monkeypatch: pytest.MonkeyPatch, fake: FakeLiteLLM) -> None:
-    module = ModuleType("litellm")
-    vars(module).update(
-        EmbeddingResponse=FakeEmbeddingResponse, aembedding=fake.aembedding
-    )
-    monkeypatch.setitem(sys.modules, "litellm", module)
+def install(monkeypatch: pytest.MonkeyPatch, fake: FakeOpenAI) -> None:
+    monkeypatch.setitem(sys.modules, "openai", fake.module)
 
 
 def embed(
     monkeypatch: pytest.MonkeyPatch,
-    fake: FakeLiteLLM,
+    fake: FakeOpenAI,
     texts: Sequence[str],
     *,
     config: EmbeddingConfig | None = None,
     token_provider: AsyncTokenProvider | None = None,
 ) -> tuple[tuple[float, ...], ...]:
     install(monkeypatch, fake)
-    settings = config or EmbeddingConfig(model="azure/embeddings", api_key=API_KEY)
-    embedder = create_litellm_embedder(config=settings, token_provider=token_provider)
+    settings = config or key_config()
+    embedder = create_azure_openai_embedder(
+        config=settings, token_provider=token_provider
+    )
     return asyncio.run(embedder.embed(texts=tuple(texts)))
+
+
+def key_config() -> EmbeddingConfig:
+    return EmbeddingConfig(model="azure/embeddings", api_key=API_KEY, api_base=RESOURCE)
 
 
 def entra_config(*, timeout_seconds: float = 30) -> EmbeddingConfig:
@@ -105,15 +104,12 @@ def entra_config(*, timeout_seconds: float = 30) -> EmbeddingConfig:
     )
 
 
-def test_request_uses_explicit_settings_and_disables_logging(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    fake = FakeLiteLLM()
-    config = EmbeddingConfig(
-        model="azure/embeddings",
-        api_key=API_KEY,
-        api_base="https://ai.example.net",
-        api_version="2024-10-21",
+def test_request_uses_explicit_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = embedding_fake()
+    config = replace(
+        key_config(),
+        api_base="https://ai.example.net/",
+        api_version="preview",
         dimensions=2,
         timeout_seconds=12,
         num_retries=2,
@@ -122,36 +118,45 @@ def test_request_uses_explicit_settings_and_disables_logging(
         (3.0, 1.0),
         (2.0, 1.0),
     )
+    assert fake.clients == [
+        {
+            "api_key": API_KEY,
+            "base_url": "https://ai.example.net/openai/v1/",
+            "timeout": 12,
+            "max_retries": 2,
+            "default_query": {"api-version": "preview"},
+        }
+    ]
     assert fake.calls == [
         {
-            "model": "azure/embeddings",
+            "model": "embeddings",
             "input": ["abc", "de"],
-            "api_key": API_KEY,
-            "timeout": 12,
-            "num_retries": 2,
-            "no-log": True,
-            "api_base": "https://ai.example.net",
-            "api_version": "2024-10-21",
+            "encoding_format": "float",
             "dimensions": 2,
         }
     ]
+    assert fake.bearers == [API_KEY]
 
 
 def test_unset_optional_settings_are_not_sent(monkeypatch: pytest.MonkeyPatch) -> None:
-    fake = FakeLiteLLM()
+    fake = embedding_fake()
     embed(monkeypatch, fake, ["abc"])
-    assert set(fake.calls[0]) == {
-        "model",
-        "input",
-        "api_key",
-        "timeout",
-        "num_retries",
-        "no-log",
-    }
+    assert set(fake.calls[0]) == {"model", "input", "encoding_format"}
+    assert fake.clients[0]["default_query"] is None
+
+
+def test_missing_endpoint_fails_before_a_client_exists(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = embedding_fake()
+    install(monkeypatch, fake)
+    with pytest.raises(RetrievalConfigurationError):
+        replace(key_config(), api_base=None)
+    assert fake.clients == []
 
 
 def test_large_inputs_are_batched_in_order(monkeypatch: pytest.MonkeyPatch) -> None:
-    fake = FakeLiteLLM()
+    fake = embedding_fake()
     texts = ["x" * (n + 1) for n in range(65)]
     vectors = embed(monkeypatch, fake, texts)
     assert [
@@ -164,19 +169,19 @@ def test_large_inputs_are_batched_in_order(monkeypatch: pytest.MonkeyPatch) -> N
 
 
 def test_empty_input_makes_no_call(monkeypatch: pytest.MonkeyPatch) -> None:
-    fake = FakeLiteLLM()
+    fake = embedding_fake()
     assert embed(monkeypatch, fake, []) == ()
     assert fake.calls == []
 
 
 def respond_with(*data: object) -> Responder:
-    return lambda _texts: FakeEmbeddingResponse({"data": list(data)})
+    return lambda _texts: FakeResponse(payload={"data": list(data)})
 
 
 MALFORMED: Final[dict[str, Responder]] = {
     "foreign-type": lambda _texts: {"data": []},
-    "dump-not-dict": lambda _texts: FakeEmbeddingResponse([]),
-    "data-not-list": lambda _texts: FakeEmbeddingResponse({"data": None}),
+    "dump-not-dict": lambda _texts: FakeResponse(payload=[]),
+    "data-not-list": lambda _texts: FakeResponse(payload={"data": None}),
     "too-few": respond_with(),
     "too-many": respond_with(
         {"index": 0, "embedding": [1.0]}, {"index": 1, "embedding": [1.0]}
@@ -197,7 +202,7 @@ def test_malformed_responses_raise_protocol_errors(
     monkeypatch: pytest.MonkeyPatch, respond: Responder
 ) -> None:
     with pytest.raises(RetrievalProtocolError):
-        embed(monkeypatch, FakeLiteLLM(respond=respond), ["text"])
+        embed(monkeypatch, embedding_fake(respond=respond), ["text"])
 
 
 def test_vector_sizes_must_be_consistent(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -205,10 +210,10 @@ def test_vector_sizes_must_be_consistent(monkeypatch: pytest.MonkeyPatch) -> Non
         {"index": 0, "embedding": [1.0]}, {"index": 1, "embedding": [1.0, 2.0]}
     )
     with pytest.raises(RetrievalProtocolError):
-        embed(monkeypatch, FakeLiteLLM(respond=uneven), ["a", "b"])
-    config = EmbeddingConfig(model="azure/embeddings", api_key=API_KEY, dimensions=3)
+        embed(monkeypatch, embedding_fake(respond=uneven), ["a", "b"])
+    config = replace(key_config(), dimensions=3)
     with pytest.raises(RetrievalProtocolError):
-        embed(monkeypatch, FakeLiteLLM(), ["a"], config=config)
+        embed(monkeypatch, embedding_fake(), ["a"], config=config)
 
 
 @pytest.mark.parametrize(
@@ -222,6 +227,14 @@ def test_vector_sizes_must_be_consistent(monkeypatch: pytest.MonkeyPatch) -> Non
         (ProviderError(status_code=404), RetrievalConfigurationError),
         (ProviderError(status_code=True), RetrievalProtocolError),
         (TimeoutError(SENSITIVE), RetrievalUnavailableError),
+        (FakeAPIConnectionError(SENSITIVE), RetrievalUnavailableError),
+        (FakeAPITimeoutError(SENSITIVE), RetrievalUnavailableError),
+        (FakeRateLimitError(SENSITIVE, status_code=429), RetrievalUnavailableError),
+        (
+            FakeAuthenticationError(SENSITIVE, status_code=401),
+            RetrievalAuthenticationError,
+        ),
+        (FakeBadRequestError(SENSITIVE, status_code=400), RetrievalConfigurationError),
         (RuntimeError(SENSITIVE), RetrievalProtocolError),
     ],
 )
@@ -229,7 +242,7 @@ def test_provider_failures_are_typed_and_sanitized(
     monkeypatch: pytest.MonkeyPatch, failure: Exception, expected: type[RetrievalError]
 ) -> None:
     with pytest.raises(expected) as caught:
-        embed(monkeypatch, FakeLiteLLM(failure=failure), ["text"])
+        embed(monkeypatch, embedding_fake(failure=failure), ["text"])
     error = caught.value
     assert type(error) is expected
     assert type(error.__cause__) is RetrievalError
@@ -240,31 +253,28 @@ def test_provider_failures_are_typed_and_sanitized(
 
 
 def test_deadline_is_enforced_per_call(monkeypatch: pytest.MonkeyPatch) -> None:
-    class SlowLiteLLM(FakeLiteLLM):
-        async def aembedding(self, **kwargs: object) -> object:
-            await asyncio.sleep(10)
-            return None
+    async def slow(**kwargs: object) -> object:
+        await asyncio.sleep(10)
+        return None
 
-    config = EmbeddingConfig(
-        model="azure/embeddings", api_key=API_KEY, timeout_seconds=0.01
-    )
+    config = replace(key_config(), timeout_seconds=0.01)
     with pytest.raises(RetrievalUnavailableError):
-        embed(monkeypatch, SlowLiteLLM(), ["text"], config=config)
+        embed(monkeypatch, FakeOpenAI(embeddings=slow), ["text"], config=config)
 
 
 def test_missing_or_incompatible_sdk_is_a_dependency_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    config = EmbeddingConfig(model="azure/embeddings", api_key=API_KEY)
-    monkeypatch.setitem(sys.modules, "litellm", None)
+    config = key_config()
+    monkeypatch.setitem(sys.modules, "openai", None)
     with pytest.raises(RetrievalDependencyError) as caught:
-        create_litellm_embedder(config=config)
+        create_azure_openai_embedder(config=config)
     assert type(caught.value.__cause__) is RetrievalError
     assert caught.value.__context__ is None
 
-    monkeypatch.setitem(sys.modules, "litellm", ModuleType("litellm"))
+    monkeypatch.setitem(sys.modules, "openai", ModuleType("openai"))
     with pytest.raises(RetrievalDependencyError):
-        create_litellm_embedder(config=config)
+        create_azure_openai_embedder(config=config)
 
 
 def test_entra_mode_sends_a_renewed_token_per_call_without_key_or_version(
@@ -275,9 +285,9 @@ def test_entra_mode_sends_a_renewed_token_per_call_without_key_or_version(
     async def token_provider() -> str:
         return next(tokens)
 
-    fake = FakeLiteLLM(
-        respond=lambda texts: FakeEmbeddingResponse(
-            {
+    fake = embedding_fake(
+        respond=lambda texts: FakeResponse(
+            payload={
                 "data": [
                     {"index": index, "embedding": [1.0, 2.0]}
                     for index in range(len(texts))
@@ -290,24 +300,14 @@ def test_entra_mode_sends_a_renewed_token_per_call_without_key_or_version(
         monkeypatch, fake, texts, config=entra_config(), token_provider=token_provider
     )
     assert len(vectors) == 65
-    assert [call["api_key"] for call in fake.calls] == [
-        "synthetic-first-token",
-        "synthetic-renewed-token",
-    ]
+    assert fake.bearers == ["synthetic-first-token", "synthetic-renewed-token"]
+    [client] = fake.clients
+    assert client["base_url"] == V1_BASE
+    assert client["default_query"] is None
+    assert callable(client["api_key"])
     for call in fake.calls:
-        assert set(call) == {
-            "model",
-            "input",
-            "api_key",
-            "timeout",
-            "num_retries",
-            "no-log",
-            "api_base",
-            "dimensions",
-        }
-        assert call["model"] == "openai/embedding-deployment"
-        assert call["api_base"] == V1_BASE
-        assert call["no-log"] is True
+        assert call["model"] == "embedding-deployment"
+        assert call["dimensions"] == 2
 
 
 @pytest.mark.parametrize("entra", [True, False])
@@ -318,20 +318,19 @@ def test_token_provider_and_auth_mode_must_match(
         return SENSITIVE
 
     # Configuration is rejected before the optional SDK is loaded.
-    monkeypatch.setitem(sys.modules, "litellm", None)
-    key_config = EmbeddingConfig(model="azure/embeddings", api_key=API_KEY)
+    monkeypatch.setitem(sys.modules, "openai", None)
     with pytest.raises(RetrievalConfigurationError) as caught:
-        create_litellm_embedder(
-            config=entra_config() if entra else key_config,
+        create_azure_openai_embedder(
+            config=entra_config() if entra else key_config(),
             token_provider=None if entra else token_provider,
         )
     assert SENSITIVE not in "".join(traceback.format_exception(caught.value))
 
 
 def test_token_provider_must_be_callable(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setitem(sys.modules, "litellm", None)
+    monkeypatch.setitem(sys.modules, "openai", None)
     # The untyped lookup models a dynamically wired caller passing a plain token.
-    factory = vars(retrieval_facade)["create_litellm_embedder"]
+    factory = vars(retrieval_facade)["create_azure_openai_embedder"]
     with pytest.raises(RetrievalConfigurationError) as caught:
         factory(config=entra_config(), token_provider=SENSITIVE)
     assert SENSITIVE not in "".join(traceback.format_exception(caught.value))
@@ -361,11 +360,11 @@ def test_token_failures_are_typed_sanitized_and_logged_once(
             raise TimeoutError(SENSITIVE)
         return {"empty": "", "blank": "  ", "newline": f"{SENSITIVE}\n"}[failure]
 
-    fake = FakeLiteLLM()
+    fake = embedding_fake()
     install(monkeypatch, fake)
     retriever = RecordingRetriever()
     service = RetrievalService(
-        embedder=create_litellm_embedder(
+        embedder=create_azure_openai_embedder(
             config=entra_config(), token_provider=token_provider
         ),
         retriever=retriever,
@@ -402,9 +401,9 @@ def test_token_acquisition_shares_deadline_and_cancellation(
             finished.append(True)
         return "unreachable"
 
-    fake = FakeLiteLLM()
+    fake = embedding_fake()
     install(monkeypatch, fake)
-    embedder = create_litellm_embedder(
+    embedder = create_azure_openai_embedder(
         config=entra_config(timeout_seconds=0.01), token_provider=token_provider
     )
 

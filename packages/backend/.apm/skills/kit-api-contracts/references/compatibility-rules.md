@@ -62,6 +62,7 @@ clients following them.
 
 - [OpenAPI Specification 3.1.1](https://spec.openapis.org/oas/v3.1.1.html)
 - [Semantic Versioning 2.0.0](https://semver.org/)
-- [Google AIP-180 - Backwards compatibility](https://google.aip.dev/180)
+- [Azure API design considerations: design for change resiliency](https://github.com/microsoft/api-guidelines/blob/vNext/azure/ConsiderationsForServiceDesign.md#design-for-change-resiliency)
+- [Azure versioning and breaking change guidelines](https://github.com/microsoft/api-guidelines/blob/vNext/azure/VersioningGuidelines.md)
 - [Martin Fowler: Tolerant Reader](https://martinfowler.com/bliki/TolerantReader.html)
 - [Microsoft REST API guidelines](https://github.com/microsoft/api-guidelines/blob/vNext/azure/Guidelines.md)

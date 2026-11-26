@@ -14,7 +14,6 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
     import subprocess
 
-pytestmark = pytest.mark.integration
 SOURCE: Final[Path] = (
     Path(__file__).resolve().parents[4] / "packages/delivery/infra/ai-search"
 )
@@ -226,7 +225,9 @@ def _terraform_cases() -> list[tuple[Mapping[str, object], str | None]]:
         # Bicep enforces these with native types and decorators at compile time.
         ({"indexing_principal_id": PRINCIPAL}, None),
         ({"indexing_principal_id": "app"}, "indexing_principal_id"),
+        ({"indexing_principal_id": "z" * 36}, "indexing_principal_id"),
         ({"principal_id": "app"}, "principal_id"),
+        ({"principal_id": "z" * 36}, "principal_id"),
         ({"replica_count": 0}, "replica_count"),
         ({"replica_count": 13}, "replica_count"),
         ({"name": "s"}, "name"),

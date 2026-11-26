@@ -1,0 +1,22 @@
+"""WSGI entry point; the container image serves it with gunicorn."""
+
+import os
+
+from django.core.wsgi import get_wsgi_application
+{%- if telemetry == 'application-insights' %}
+
+from app.environment import load_settings
+from app.telemetry import configure_azure_tracing, instrument_django
+{%- endif %}
+
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "app.settings")
+{%- if telemetry == 'application-insights' %}
+
+# Export and instrument before Django builds its middleware chain.
+_export = load_settings().azure_monitor()
+if _export is not None:
+    configure_azure_tracing(_export)
+    instrument_django()
+{%- endif %}
+
+application = get_wsgi_application()

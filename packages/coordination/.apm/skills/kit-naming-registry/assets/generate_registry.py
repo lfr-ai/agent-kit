@@ -64,15 +64,15 @@ class Entry:
     Attributes:
         name: Constant name in ``UPPER_SNAKE_CASE``.
         value: Wire value shared by backend and frontend.
-        description: Optional one-line explanation.
+        description: Optional one-line explanation, or ``None`` when absent.
         deprecation: Deprecation note such as ``since 1.1.0. Use PAID.``, or
-            empty when the entry is active.
+            ``None`` when the entry is active.
     """
 
     name: str
     value: str
-    description: str
-    deprecation: str
+    description: str | None
+    deprecation: str | None
 
 
 @dataclass(frozen=True, kw_only=True, slots=True)
@@ -82,13 +82,14 @@ class Group:
     Attributes:
         name: Type name in ``PascalCase``.
         kind: Identifier kind such as ``enum`` or ``route``.
-        description: One-line explanation used in docstrings.
+        description: One-line explanation used in docstrings, or ``None`` when
+            absent so the group name is used instead.
         entries: Entries in registry order.
     """
 
     name: str
     kind: str
-    description: str
+    description: str | None
     entries: tuple[Entry, ...]
 
 
@@ -138,6 +139,13 @@ def _text(
     return value
 
 
+def _optional_text(item: dict[str, object], key: str, *, where: str) -> str | None:
+    """Read an optional safe-text field, returning ``None`` when it is absent."""
+    if key not in item:
+        return None
+    return _text(item, key, where=where)
+
+
 def _objects(value: object, *, where: str) -> list[dict[str, object]]:
     """Return a list of JSON objects or raise ``RegistryError``.
 
@@ -153,15 +161,15 @@ def _objects(value: object, *, where: str) -> list[dict[str, object]]:
     return [{str(key): field for key, field in item.items()} for item in value]
 
 
-def _deprecation(entry: dict[str, object], *, where: str) -> str:
-    """Render the deprecation note for an entry, or return an empty string.
+def _deprecation(entry: dict[str, object], *, where: str) -> str | None:
+    """Render the deprecation note for an entry, or return None when it is active.
 
     Raises:
         RegistryError: The deprecation is not an object.
     """
     raw = entry.get("deprecated")
     if raw is None:
-        return ""
+        return None
     if not isinstance(raw, dict):
         message = f"{where}.deprecated must be an object"
         raise RegistryError(message)
@@ -180,7 +188,7 @@ def _entry(item: dict[str, object], *, where: str) -> Entry:
     return Entry(
         name=_text(item, "name", where=where, pattern=_ENTRY_NAME),
         value=_text(item, "value", where=where, pattern=_VALUE),
-        description=_text(item, "description", where=where),
+        description=_optional_text(item, "description", where=where),
         deprecation=_deprecation(item, where=where),
     )
 
@@ -202,7 +210,7 @@ def _group(item: dict[str, object], *, where: str) -> Group:
     return Group(
         name=name,
         kind=_text(item, "kind", where=where),
-        description=_text(item, "description", where=where),
+        description=_optional_text(item, "description", where=where),
         entries=tuple(
             _entry(entry, where=f"{where}.entries[{position}]")
             for position, entry in enumerate(entries)
@@ -247,7 +255,7 @@ def _python_group(group: Group) -> list[str]:
     for entry in group.entries:
         if entry.description:
             lines.append(f"    # {entry.description}")
-        if entry.deprecation:
+        if entry.deprecation is not None:
             lines.append(f"    # Deprecated {entry.deprecation}")
         lines.append(f"    {entry.name} = {json.dumps(entry.value)}")
     return lines
@@ -275,7 +283,7 @@ def _typescript_group(group: Group) -> list[str]:
     lines.append(f"export const {group.name} = {{")
     for entry in group.entries:
         notes = [entry.description] if entry.description else []
-        if entry.deprecation:
+        if entry.deprecation is not None:
             notes.append(f"@deprecated {entry.deprecation}")
         if notes:
             lines.append(f"  /** {' '.join(notes)} */")

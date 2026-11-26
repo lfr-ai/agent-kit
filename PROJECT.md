@@ -37,22 +37,27 @@ Development loop, cheapest first:
 | While iterating | One test file or node | `task test -- <path>` |
 | Before committing | Format and lint fixes, ty, import contracts, unit and property tests not marked `slow` | `task check` |
 | `git commit` | File-scoped hygiene, secrets, Ruff, commit message | pre-commit hooks |
-| `git push` | Every static gate in parallel (ty, imports, contracts, pins, drift, docs), duplication, links | pre-push hooks (`task verify -- static`) |
-| Before handoff and in CI | Every offline gate, every test tier including `slow`, coverage | `task verify` |
+| `git push` | Every static gate (ty, imports, contracts, pins, drift, docs; at most two at once locally), duplication report (never fails), links | pre-push hooks (`task verify -- static`) |
+| Before handoff and in CI | Lock check, every static gate, every test tier including `slow`, coverage | `task verify` |
 
 - `task check`: the fast inner loop; it may rewrite formatting and skips
   integration tests and the `slow` repository guards that copy the whole
-  catalog. It syncs the locked environment once; Git hooks reuse it
-  (`uv run --locked --no-sync`) and never install, so run `task check` or
-  `task bootstrap` after pulling a `uv.lock` change.
-- `task verify`: checks lock consistency first, runs the read-only static gates
-  in parallel with a pass/fail and timing summary, then runs tests only after
-  every static gate passes; `task verify -- static` runs only the parallel
-  static gates (the pre-push hook). It covers formatting, lint, types,
-  architecture, source contracts,
-  dependency licenses, every test tier with branch coverage, and docs; does not
-  update outputs, synchronize dependencies or require network access. Provision
-  the reviewed environment with `task bootstrap` first.
+  catalog. Like Git hooks, it runs `uv run --locked --no-sync` and never
+  installs, so run `task bootstrap` after pulling a `uv.lock` change.
+- `task verify`: runs `uv lock --check` first, then the read-only static gates
+  in parallel with a pass/fail and timing summary, then tests only after every
+  static gate passes; `task verify -- static` runs only the static gates (the
+  pre-push hook). Worker and gate limits are in
+  [tests/README.md](tests/README.md#running). The static gates cover formatting, lint, types,
+  import architecture, source and profile contracts, native roles and drift,
+  capability coverage, conventions, suppression reasons, governance, delivery
+  workflows, dependency licenses, pins and docs; the test gate runs every tier
+  with branch coverage. It does not update outputs or synchronize dependencies.
+  With a current lock it needs no network (`uv lock --check --offline` passes);
+  after a `pyproject.toml` change, uv may need the package index to resolve.
+  It does not run markdownlint, CSpell, yamllint or lychee: those are Git hooks,
+  run in CI through `pre-commit run --all-files`. Provision the reviewed
+  environment with `task bootstrap` first.
 - `task verify -- dependencies`: network audit of the locked dependencies before
   installation. `task verify -- pins` rejects floating versions, mutable hook
   revisions, undigested images and package runners. See
@@ -78,6 +83,8 @@ Development loop, cheapest first:
 - `task test` runs every tier; pass pytest selectors after `--`.
   `task verify -- tests` adds branch coverage. Test tiers are described in
   [tests/README.md](tests/README.md).
+- Verification, test-running pytest controllers and APM smoke share a workload
+  queue; see [tests/README.md](tests/README.md#running).
 - For one small test file, `task test -- <path> -n 0` avoids parallel-worker
   startup; `--lf` reruns previous failures. Use the default parallel run for
   broader coverage. Do not run full verification, the interpreter matrix and
@@ -100,12 +107,9 @@ Development loop, cheapest first:
   network) checks run at pre-push and in CI.
 - `task commit`: Conventional Commits; `uv run --locked cz bump --dry-run --yes`
   previews the next version without changing files.
-- `task version:preview` also previews generated changelog notes.
-  `task version:prepare` updates version metadata and the lock after confirmation;
-  it never commits, tags or overwrites the curated changelog.
-- `task release:build` builds and verifies the exact release products.
-  `task release:publish TAG=v0.1.1` is an operator-only, confirmed publication
-  of an existing GitHub draft; see [releasing](docs/releasing.md).
+- Versioning, release builds and operator publication (`task version:preview`,
+  `task version:prepare`, `task release:build`, `task release:publish`): see
+  [releasing](docs/releasing.md#prepare-a-reviewed-version).
 - Dependency updates: Dependabot ([.github/dependabot.yml](.github/dependabot.yml))
   for uv, Bun, GitHub Actions, pre-commit hooks, the dev container image, and
   dev container features.
@@ -143,12 +147,13 @@ Development loop, cheapest first:
   hosted service. See [GitHub setup](docs/github-setup.md).
 - `task verify -- conventions`: shared AST checker for toolkit Python rules and
   named numeric values and double-backtick docstrings across the toolkit,
-  portable assets, and production Python templates; the same script runs in
-  the always-on pre-commit hook.
+  portable assets, and production Python templates; it also runs through the
+  pre-push static gate. See [hook stages](.pre-commit-config.yaml) and
+  [comment review and gate limits](docs/devtools.md#convention-ownership).
 - `task verify -- suppressions`: checks active suppression comments in authored
   source and templates for explanatory reasons; the same checker runs in
-  pre-commit. Reviewers assess the justification, and native tools still own
-  directive validity and stale-suppression diagnostics.
+  the pre-push static gate. Reviewers assess the justification, and native tools
+  still own directive validity and stale-suppression diagnostics.
 - Task exposes recurring workflows plus a `default` target that lists them,
   not aliases for every maintainer script.
   `task verify -- <gate>` selects a named gate; one-off maintainer tools use

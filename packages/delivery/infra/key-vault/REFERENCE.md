@@ -62,7 +62,7 @@ well, so changes made outside this composition are caught between deployments.
 ## Offline checks and pins
 
 Checked tool baseline: **Bicep 0.39.26** and **Terraform 1.11.3**. Terraform
-pins **Azure/azapi 2.13.0**. API versions: `Microsoft.KeyVault/vaults`
+allows **Azure/azapi 2.x from 2.13.0**. API versions: `Microsoft.KeyVault/vaults`
 2026-02-01, role assignments 2022-04-01, `Microsoft.Network` 2025-01-01, locks
 2020-05-01 and `Microsoft.Insights/diagnosticSettings` 2021-05-01-preview (the
 version AVM and the Container Apps composition use).

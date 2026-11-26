@@ -46,7 +46,7 @@ Reviewed 2026-10-23.
 
 ## Primary sources
 
-- [Kubernetes: Liveness, readiness, and startup probes](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/)
+- [Azure Container Apps: Health probes](https://learn.microsoft.com/azure/container-apps/health-probes)
 - [FastAPI: Metadata and docs URLs](https://fastapi.tiangolo.com/tutorial/metadata/)
 - [FastAPI: Behind a proxy](https://fastapi.tiangolo.com/advanced/behind-a-proxy/)
 - [Uvicorn: Settings](https://uvicorn.dev/settings/)

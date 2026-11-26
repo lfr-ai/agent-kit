@@ -14,7 +14,11 @@ import {
 } from "../model/order";
 
 export type OrdersApi = Readonly<{
-  list(filters: OrderFilters, cursor: string | null, signal?: AbortSignal): Promise<OrderPage>;
+  list(
+    filters: OrderFilters,
+    cursor: string | null,
+    signal?: AbortSignal,
+  ): Promise<OrderPage>;
   get(id: string, signal?: AbortSignal): Promise<Order>;
   updateStatus(id: string, status: OrderStatus): Promise<Order>;
   remove(id: string): Promise<void>;
@@ -28,14 +32,20 @@ export function createOrdersApi(http: HttpClient): OrdersApi {
         ...(signal ? { signal } : {}),
       }),
     get: (id, signal) =>
-      http.get(`api/orders/${encodeURIComponent(id)}`, orderSchema, signal ? { signal } : {}),
+      http.get(
+        `api/orders/${encodeURIComponent(id)}`,
+        orderSchema,
+        signal ? { signal } : {},
+      ),
     updateStatus: (id, status) =>
       http.request(`api/orders/${encodeURIComponent(id)}`, orderSchema, {
         method: "PATCH",
         body: { status },
       }),
     remove: (id) =>
-      http.request(`api/orders/${encodeURIComponent(id)}`, z.undefined(), { method: "DELETE" }),
+      http.request(`api/orders/${encodeURIComponent(id)}`, z.undefined(), {
+        method: "DELETE",
+      }),
   };
 }
 

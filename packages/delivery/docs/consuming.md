@@ -187,7 +187,7 @@ starter's `kit_commit`. Tags are a reviewing aid, not a pin, because they can mo
 
 | Change | Version part |
 | --- | --- |
-| Removed or renamed input, parameter, Copier answer or output; changed default behaviour | Major |
+| Removed or renamed input, parameter, Copier answer or output; changed default behavior | Major |
 | New optional input, template, module or Copier answer with a compatible default | Minor |
 | Fix without interface change | Patch |
 

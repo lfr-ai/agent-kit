@@ -33,6 +33,7 @@ _DEFAULT_BUDGET_TOKEN_RATIO = 0.1
 _BUDGET_THRESHOLD_FRACTION = 0.5
 _DEFAULT_FAILURE_THRESHOLD = 5
 _DEFAULT_RESET_TIMEOUT_SECONDS = 30.0
+_DEFAULT_HALF_OPEN_MAX_CALLS = 1
 _TRANSIENT_ERRORS = (TimeoutError, ConnectionError)
 
 
@@ -233,7 +234,7 @@ class CircuitBreaker:
         *,
         failure_threshold: int = _DEFAULT_FAILURE_THRESHOLD,
         reset_timeout_seconds: float = _DEFAULT_RESET_TIMEOUT_SECONDS,
-        half_open_max_calls: int = 1,
+        half_open_max_calls: int = _DEFAULT_HALF_OPEN_MAX_CALLS,
         counts_as_failure: tuple[type[Exception], ...] = _TRANSIENT_ERRORS,
         clock: Clock = time.monotonic,
     ) -> None:

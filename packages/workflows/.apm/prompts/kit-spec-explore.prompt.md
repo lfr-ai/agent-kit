@@ -7,8 +7,9 @@ agent: ask
 # Explore a change before proposing it
 
 Understand the problem well enough to recommend proposing, deferring, or
-dropping it. Do not change product code; a time-boxed spike is allowed only to
-answer one named question, and its code is thrown away.
+dropping it. This prompt runs in ask mode and changes no files; when only a
+time-boxed spike can answer a question, list it as an open question for a
+separate agent-mode session.
 
 ## Input
 

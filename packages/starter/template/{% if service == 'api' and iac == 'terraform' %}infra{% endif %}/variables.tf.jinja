@@ -1,3 +1,4 @@
+# Stage selects production-like topology and alert requirements, and validates the stage-appropriate ACR SKU.
 variable "stage" {
   type     = string
   nullable = false
@@ -79,6 +80,12 @@ variable "name_prefix" {
 }
 
 {% if registry == 'acr' %}
+locals {
+  # Azure Container Registry name length limits.
+  registry_name_min_length = 5
+  registry_name_max_length = 50
+}
+
 variable "container_image" {
   type        = string
   description = "Digest-pinned image from the stack registry; empty only for the registry bootstrap, which omits the app."
@@ -95,8 +102,8 @@ variable "registry_name" {
   description = "Globally unique lowercase alphanumeric Azure Container Registry name."
   nullable    = false
   validation {
-    condition     = can(regex("^[a-z0-9]{5,50}$", var.registry_name))
-    error_message = "registry_name must be 5-50 lowercase letters or digits."
+    condition     = can(regex("^[a-z0-9]{${local.registry_name_min_length},${local.registry_name_max_length}}$", var.registry_name))
+    error_message = "registry_name must be ${local.registry_name_min_length}-${local.registry_name_max_length} lowercase letters or digits."
   }
 }
 

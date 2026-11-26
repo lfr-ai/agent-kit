@@ -1,0 +1,27 @@
+# Stop searching parent directories so formatting is consistent across machines.
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 2
+
+# Python: ruff format owns wrapping at its 88-column default.
+[*.py]
+indent_size = 4
+max_line_length = 88
+
+# Biome uses the same width for the React scaffold.
+[*.{js,jsx,ts,tsx,json,jsonc,css}]
+max_line_length = 88
+
+# Prose and pipeline YAML wrap at 120 columns, as in the toolkit repository.
+[*.{md,yml,yaml}]
+max_line_length = 120
+
+# Two trailing spaces are a Markdown line break.
+[*.md]
+trim_trailing_whitespace = false

@@ -1,5 +1,7 @@
 """Emit bounded, advisory workspace context for native session-start hooks."""
 
+import argparse
+from enum import StrEnum, auto, unique
 import json
 import sys
 
@@ -8,16 +10,56 @@ from agent_kit.infrastructure.session_context import ENTRY_FILES, session_contex
 
 _MAX_CONTEXT_CHARS = 1_000_000
 _HOOK_EVENT = "SessionStart"
+# The Copilot harness, Copilot CLI and VS Code also run ``.claude/settings.json``
+# hooks; their payloads carry ``timestamp``, which Claude Code's payloads lack.
+_NON_CLAUDE_FIELD = "timestamp"
 
 
-def main() -> int:
+@unique
+class Host(StrEnum):
+    """Native hook protocol that receives the context."""
+
+    CLAUDE = auto()
+    COPILOT = auto()
+
+
+def response(text: str, *, host: Host) -> dict[str, object]:
+    """Wrap session context in the native session-start response for ``host``."""
+    nested: dict[str, object] = {
+        "hookSpecificOutput": {
+            "hookEventName": _HOOK_EVENT,
+            "additionalContext": text,
+        },
+    }
+    if host is Host.CLAUDE:
+        return nested
+    # Copilot CLI reads the flat field; VS Code reads the same hook file nested.
+    return {"additionalContext": text, **nested}
+
+
+def _foreign(payload: object, *, host: Host) -> bool:
+    """Return whether a Copilot host sent ``payload`` to the Claude registration."""
+    return (
+        host is Host.CLAUDE
+        and isinstance(payload, dict)
+        and _NON_CLAUDE_FIELD in payload
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
     """Read hook JSON and return the native host's context response."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("host", choices=list(Host))
+    host = Host(parser.parse_args(argv).host)
     try:
         raw = sys.stdin.read(_MAX_CONTEXT_CHARS + 1)
         if len(raw) > _MAX_CONTEXT_CHARS:
             sys.stderr.write("session context input is too large\n")
             return 1
         payload: object = json.loads(raw)
+        # The Copilot registration already adds this context for that session.
+        if _foreign(payload, host=host):
+            return 0
         context = session_context(payload)
     except (RecursionError, OSError, ValueError, InputTypeError) as error:
         sys.stderr.write(f"session context could not be checked: {error}\n")
@@ -28,13 +70,7 @@ def main() -> int:
     )
     if context.missing:
         text += f"\nMissing agent context files: {', '.join(context.missing)}."
-    response = {
-        "hookSpecificOutput": {
-            "hookEventName": _HOOK_EVENT,
-            "additionalContext": text,
-        },
-    }
-    sys.stdout.write(f"{json.dumps(response, ensure_ascii=True)}\n")
+    sys.stdout.write(f"{json.dumps(response(text, host=host), ensure_ascii=True)}\n")
     return 0
 
 

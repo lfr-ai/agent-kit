@@ -1,8 +1,34 @@
+{% if service == 'api' -%}
+[build-system]
+# uv's own backend has no dependencies; keep this pin in step with the Dockerfile's uv.
+requires = ["uv_build==0.13.3"]
+build-backend = "uv_build"
+
+{% endif -%}
 [project]
 name = {{ project_name | tojson }}
 version = "0.1.0"
 requires-python = ">=3.13"
 {%- if service == 'api' %}
+# Bounded ranges let `uv lock --upgrade` take fixes; uv.lock pins the tested versions.
+{%- if framework == 'django' %}
+dependencies = [
+  "django>=5.2.19,<5.3",
+  "gunicorn>=27.0.1,<28",
+  "pydantic-settings>=2.16.2,<3",
+{%- if data == 'postgresql' or telemetry == 'application-insights' %}
+  "azure-identity>=1.27.0,<2",
+{%- endif %}
+{%- if telemetry == 'application-insights' %}
+  "azure-monitor-opentelemetry>=1.8.12,<2",
+  "opentelemetry-instrumentation-django>=0.66b1,<1",
+{%- endif %}
+{%- if data == 'postgresql' %}
+  "azure-core>=1.31.0,<2",
+  "psycopg[binary]>=3.3.9,<4",
+{%- endif %}
+]
+{%- else %}
 {% set extras = (['database'] if data == 'postgresql' else []) + (['ratelimit'] if cache == 'redis' else []) + (['auth'] if auth == 'entra-bearer' else []) + (['ai'] if ai_service == 'text' else []) + (['telemetry'] if telemetry == 'application-insights' else []) -%}
 dependencies = [
   "platform-kit-runtime{{ '[' ~ extras | join(',') ~ ']' if extras else '' }}>=0.1.0,<0.2",
@@ -14,34 +40,42 @@ dependencies = [
 {%- endif %}
 ]
 {%- endif %}
+{%- endif %}
 
 [dependency-groups]
 {%- if service == 'api' %}
+# Exact tool pins; uv syncs this group by default and the image build skips it.
 dev = [
   "apm-cli==0.35.0",
   "go-task-bin==3.54.0",
+{%- if framework == 'django' %}
+  "pytest==9.1.1",
+  "pytest-django==4.14.0",
+{%- else %}
   "httpx==0.28.1",
   "pytest==9.1.1",
+{%- endif %}
   "ruff==0.17.1",
+  "ty==0.0.85",
 ]
 
-[build-system]
-requires = ["uv_build==0.13.3"]
-build-backend = "uv_build"
-
 [tool.uv]
+# The floor provides the preview uv audit the tasks run; the cap follows uv_build.
 required-version = ">=0.12.0,<0.14"
 
 [tool.uv.build-backend]
+# The import package is app, not the module name uv_build derives from the project.
 module-name = "app"
+{%- if framework != 'django' %}
 
+# Installs the runtime from the reviewed toolkit commit, never from a package index.
 [tool.uv.sources]
 platform-kit-runtime = { git = "https://github.com/lfr-ai/agent-kit", subdirectory = "packages/runtime", rev = "{{ kit_commit }}" }
+{%- endif %}
 
 {%- else %}
 dev = ["apm-cli==0.35.0"]
 
 [tool.uv]
-package = false
 required-version = ">=0.12.0,<0.14"
 {%- endif %}

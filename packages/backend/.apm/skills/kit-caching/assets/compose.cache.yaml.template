@@ -32,6 +32,7 @@ services:
       CACHE_PASSWORD: ${CACHE_PASSWORD:?set CACHE_PASSWORD}
     ports:
       - "127.0.0.1:6379:6379"
+    # Shorter than the 30 s / 3-retry defaults so 'up --wait' returns quickly.
     healthcheck:
       test:
         - CMD-SHELL
@@ -42,4 +43,3 @@ services:
       start_period: 5s
     security_opt:
       - no-new-privileges:true
-    restart: unless-stopped

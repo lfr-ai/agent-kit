@@ -1,15 +1,19 @@
 name: agent-kit-bicep
 version: "0.1.0"
 license: MIT
-description: Optional Bicep authoring and Azure what-if review.
+description: Bicep guidance for Azure authoring and what-if review.
+# Deploys native output for GitHub Copilot and Claude Code.
 targets: [copilot, claude]
+# Shipped folders, listed explicitly as apm-policy.yml requires.
 includes: [.apm/instructions/, .apm/prompts/, .apm/skills/]
 dependencies:
+  # Declared inline (registry: false) instead of resolved from the MCP registry, whose entries can move.
   mcp:
     - name: azure
       registry: false
       transport: stdio
       command: bunx
+      # Exposes read-only tools from the allowlisted namespaces only.
       args:
         - --bun
         - "@azure/mcp@2.0.5"
@@ -32,4 +36,6 @@ dependencies:
         - acr
         - --namespace
         - containerapps
+# Applies only when this package is the install root, as in apm:smoke: the empty
+# block turns on APM's approval gate, so dependency hooks and MCP servers need apm approve.
 executables: {}

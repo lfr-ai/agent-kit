@@ -18,10 +18,9 @@ layer, and some changes cannot be undone at all; the review must say which.
 
 ## Layer-specific recovery
 
-- **Terraform**: keep the remote backend's version history (blob versioning,
-  bucket versioning) so a corrupted state can be restored. Rollback is a new
-  plan from the previous commit, reviewed like any change; never hand-edit
-  state.
+- **Terraform**: keep blob versioning and soft delete on the state storage
+  account so a corrupted state can be restored. Rollback is a new plan from
+  the previous commit, reviewed like any change; never hand-edit state.
 - **Bicep and ARM**: redeploy the previous template version. Deployment
   history (`az deployment group list`) records what ran. Deployment stacks
   with `detachAll` keep removed resources instead of deleting them.

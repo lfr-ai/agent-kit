@@ -1,15 +1,14 @@
 {
   "version": "2.0.0",
+  "problemMatcher": [],
+  "presentation": {"clear": true},
   "tasks": [
     {
       "label": "Task: list targets",
       "detail": "Show the Taskfile targets of the active workspace folder.",
       "type": "process",
       "command": "task",
-      "args": ["--list"],
-      "options": {"cwd": "${workspaceFolder}"},
-      "problemMatcher": [],
-      "presentation": {"reveal": "always", "panel": "shared", "clear": true}
+      "args": ["--list"]
     },
     {
       "label": "Task: verify",
@@ -17,9 +16,7 @@
       "type": "process",
       "command": "task",
       "args": ["verify"],
-      "options": {"cwd": "${workspaceFolder}"},
-      "problemMatcher": [],
-      "presentation": {"reveal": "always", "panel": "dedicated", "clear": true}
+      "presentation": {"panel": "dedicated"}
     },
     {
       "label": "Task: test",
@@ -27,9 +24,7 @@
       "type": "process",
       "command": "task",
       "args": ["test"],
-      "options": {"cwd": "${workspaceFolder}"},
-      "problemMatcher": [],
-      "presentation": {"reveal": "always", "panel": "dedicated", "clear": true}
+      "presentation": {"panel": "dedicated"}
     }
   ]
 }

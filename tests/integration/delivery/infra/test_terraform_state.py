@@ -16,7 +16,6 @@ import pytest
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-pytestmark = pytest.mark.integration
 SOURCE: Final[Path] = (
     Path(__file__).resolve().parents[4] / "packages/delivery/infra/terraform-state"
 )
@@ -107,7 +106,9 @@ NATIVE_TERRAFORM_CASES: Final[tuple[tuple[dict[str, object], str | None], ...]] 
     ({"name": "a" * NAME_LENGTH[1]}, None),
     ({"name": "a" * (NAME_LENGTH[0] - 1)}, "name"),
     ({"name": "a" * (NAME_LENGTH[1] + 1)}, "name"),
+    ({"name": "Sample-State"}, "name"),
     ({"principal_id": "not-a-guid"}, "principal_id"),
+    ({"principal_id": "z" * 36}, "principal_id"),
     ({"sku": "Standard_RAGRS"}, "sku"),
     ({"stage": "production"}, "stage"),
     ({"location": " "}, "location"),
@@ -236,7 +237,7 @@ def test_sources_are_self_contained_and_entra_only(relocated: Path) -> None:
     assert not list(relocated.rglob("*.tfstate*"))
     assert "module " not in bicep
     assert 'module "' not in terraform
-    assert 'version = "= 2.13.0"' in terraform
+    assert 'version = ">= 2.13.0, < 3.0.0"' in terraform
     assert "allowSharedKeyAccess: false" in bicep
     # Alignment-agnostic: terraform fmt pads the key to the longest sibling.
     assert re.search(r"\ballowSharedKeyAccess\s+= false\n", terraform)

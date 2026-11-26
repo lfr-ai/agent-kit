@@ -18,7 +18,7 @@ license: MIT
    [importlinter.ini.template](assets/importlinter.ini.template). Read
    [framework-adapters.md](references/framework-adapters.md) and
    [storage and multimodal selection](references/storage-and-multimodal.md)
-   before adopting graph, multimodal or local-model integrations.
+   before adopting graph, multimodal or model-deployment integrations.
 4. Chunk normalized, versioned sources with exact offsets, deterministic ids,
    section paths, and the source access list
    ([chunking.md](references/chunking.md),

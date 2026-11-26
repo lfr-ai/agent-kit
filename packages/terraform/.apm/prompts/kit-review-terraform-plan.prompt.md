@@ -21,8 +21,8 @@ and never create a plan with live credentials from this session.
 
 1. Load [kit-terraform-validation](../skills/kit-terraform-validation/SKILL.md)
    and follow its procedure and exit-code meanings.
-2. Identify the root module, environment, backend key, and workspace, and
-   confirm the plan was produced from the commit under review.
+2. Identify the root module, environment, Azure subscription, backend key, and
+   workspace, and confirm the plan was produced from the commit under review.
 3. Check configuration hygiene: version constraints, committed lock file,
    pinned module sources, provider blocks only in the root module, and one
    remote state with locking per environment.
