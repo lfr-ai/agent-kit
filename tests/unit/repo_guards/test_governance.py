@@ -1,7 +1,10 @@
 """Negative contracts for account-neutral open-source governance and CI."""
 
 import json
+import os
 from pathlib import Path
+import subprocess
+import sys
 
 import pytest
 from scripts.checks.governance import check, publication_blockers
@@ -619,6 +622,31 @@ def test_dependency_review_runs_only_on_pull_requests(
 
 
 _REVIEW_SCOPES = "fail-on-scopes: runtime, development, unknown"
+
+
+@pytest.mark.parametrize(("version", "accepted"), [("0.35.1", True), ("0.35.2", False)])
+def test_dependency_review_bounds_apm_exception(
+    tmp_path: Path, version: str, accepted: bool
+) -> None:
+    """A package exception must not automatically approve the next APM release."""
+    path = _SOURCE / ".github/workflows/security-dependency-review.yml"
+    steps = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]["review"]["steps"]
+    guard = next(step["run"] for step in steps if step.get("id") == "apm")
+    change = {
+        "change_type": "added",
+        "manifest": "uv.lock",
+        "package_url": f"pkg:pypi/apm-cli@{version}",
+        "license": "Apache-2.0 AND BSD-3-Clause AND LicenseRef-scancode-public-domain AND MIT AND Unlicense",
+    }
+    (tmp_path / "dependency-pages.json").write_text(json.dumps([[change]]))
+    output = tmp_path / "output"
+    output.touch()
+    subprocess.run(  # noqa: S603 - fixed interpreter and repository-owned workflow step
+        [sys.executable, "-c", guard],
+        env={**os.environ, "RUNNER_TEMP": str(tmp_path), "GITHUB_OUTPUT": str(output)},
+        check=True,
+    )
+    assert ("exception=pkg:pypi/apm-cli," in output.read_text()) is accepted
 
 
 @pytest.mark.parametrize(

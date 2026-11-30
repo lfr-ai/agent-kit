@@ -913,3 +913,4 @@ onexc
 optionalhook
 sysconf
 ulonglong
+scancode

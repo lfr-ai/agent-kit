@@ -83,6 +83,25 @@ else. Remove the exception when upstream replacement work in
 [copier-org/copier#2039](https://github.com/copier-org/copier/pull/2039)
 ships; it was still an open, unmerged draft when checked on 2026-11-16.
 
+## License findings from dependency review
+
+GitHub reports `BSD-2-Clause-Views` alongside BSD-2-Clause and BSD-3-Clause for
+[sqlparse 0.6.1](https://github.com/andialbrecht/sqlparse/blob/0.6.1/LICENSE).
+The [SPDX text](https://spdx.org/licenses/BSD-2-Clause-Views.html) permits use
+and redistribution with or without modification. Keep the notices and disclaimer
+in source and binary redistributions; the authors' views do not represent the
+copyright holders' official policies. Both license checks allow this variant.
+
+For APM CLI 0.35.1, [ScanCode's public-domain identifier](https://scancode-licensedb.aboutcode.org/public-domain.html)
+is not a license grant for the entire package. The release's
+[LICENSE-DOCS](https://github.com/microsoft/apm/blob/v0.35.1/LICENSE-DOCS) includes
+a CC0 dedication **for the Creative Commons license text itself**. The
+[NOTICE](https://github.com/microsoft/apm/blob/v0.35.1/NOTICE) identifies APM
+software as Apache-2.0, general documentation as CC BY 4.0, and preserves
+third-party terms. Keep those notices and attribution if redistributing.
+Dependency review accepts that finding only for the reviewed version, manifest,
+and compound license expression. A new finding requires fresh evidence.
+
 ## Controls
 
 | Risk | Control | Where it runs |
