@@ -27,7 +27,7 @@ That command checks ownership and reporting metadata only.
 | Branch ruleset | [rulesets/main.json](../.github/rulesets/main.json); rules are listed in [main branch ruleset](#main-branch-ruleset). The admin PR bypass covers the whole ruleset, including status checks. Active since 2026-11-20 (`main protection`, id 27711697); the [remediation](#main-branch-ruleset) is still open |
 | Merge methods | Squash only, matching the ruleset; delete head branches on merge. Applied 2026-11-20 with the [settings commands](#repository-settings-and-metadata): squash only, PR title and commit list, auto-merge and branch deletion on |
 | Required checks | The committed ruleset requires `Required toolkit checks`, `Conventional pull request title` and `Dependency changes`; verify the active rules before relying on them |
-| Merge queue | Only `toolkit-ci.yml` and `toolkit-pr-title.yml` listen to `merge_group`; verify queue checks before enabling |
+| Merge queue | Unavailable while this repository is user-owned: GitHub offers it only to organization-owned repositories. Only `toolkit-ci.yml` and `toolkit-pr-title.yml` listen to `merge_group`; verify queue checks before enabling |
 | Dependency review | Runs on PRs to `main`, not in a merge queue. Leave the queue off until every required check has a queue producer |
 | Dependency graph | Enabled for this repository; required for dependency review, not for the lockfile audit |
 | Force/deletion protection | In the branch ruleset; the PR-only bypass never permits direct or force pushes |
@@ -214,6 +214,14 @@ title, which bypasses the local `commit-msg` hook, so CI checks the title with
 4. On that PR, confirm that auto-merge is requested for the tested commit and
    that GitHub still waits for outstanding checks and owner approval. It does
    not approve reviews, bypass protections, or resolve conflicts.
+
+**Several open Dependabot PRs:** the ruleset requires an up-to-date branch.
+Dependabot rebases on its weekly run or when a PR conflicts, not as soon as a
+branch falls behind `main`. To proceed sooner after one PR merges, comment
+`@dependabot rebase` on the next one. If the push cleared auto-merge, the new
+CI run requests it for the new head; otherwise the earlier request stays and
+waits for the new checks. Because stale approvals are dismissed, approve it
+again. A merge queue cannot serialize this here; see the merge-queue row.
 
 Only public repositories qualify: the dependency-review job does not run on
 private or internal repositories. After a successful `Toolkit CI` PR run, a
