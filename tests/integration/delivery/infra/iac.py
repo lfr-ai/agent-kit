@@ -136,14 +136,15 @@ def _complete(
         except subprocess.TimeoutExpired:
             _stop_tree(process)
             process.communicate(timeout=_STOP_TIMEOUT_SECONDS)
-            if sys.platform != "win32":
-                _await_group_exit(process.pid)
+            _await_group_exit(process.pid)
             raise
     return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
 
 
 def _await_group_exit(group: int) -> None:
     """Wait for SIGKILLed group members, whose exit is asynchronous, to be gone."""
+    if sys.platform == "win32":
+        return
     deadline = time.monotonic() + _STOP_TIMEOUT_SECONDS
     while time.monotonic() < deadline:
         try:

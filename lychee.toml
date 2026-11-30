@@ -1,4 +1,9 @@
 cache = true
+# Uncached CI runs burst GitHub, which answers 503; pace and retry instead
+# (defaults: 128 concurrent requests, 3 retries 1s apart).
+max_concurrency = 32
+max_retries = 5
+retry_wait_time = 4
 # HTTP status codes treated as valid links.
 accept = ["100..=103", "200..=299", "403", "429"]
 exclude_loopback = true # Skip links to the local machine.

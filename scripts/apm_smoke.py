@@ -251,12 +251,14 @@ def _stop_process_tree(process: subprocess.Popen[bytes]) -> None:
     with suppress(ProcessLookupError):
         process.kill()
     process.wait(timeout=_CLEANUP_TIMEOUT_SECONDS)
-    if sys.platform != "win32" and not _group_exited(process.pid):
+    if not _group_exited(process.pid):
         sys.stderr.write(f"Process group {process.pid} outlived cleanup\n")
 
 
 def _group_exited(group: int) -> bool:
     """Wait until every SIGKILLed member of ``group`` is gone; delivery is async."""
+    if sys.platform == "win32":
+        return True
     deadline = time.monotonic() + _CLEANUP_TIMEOUT_SECONDS
     while time.monotonic() < deadline:
         try:
