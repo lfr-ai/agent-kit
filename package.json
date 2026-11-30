@@ -8,6 +8,6 @@
     "url": "git+https://github.com/lfr-ai/agent-kit.git"
   },
   "devDependencies": {
-    "jscpd": "5.4.1"
+    "jscpd": "5.4.3"
   }
 }
