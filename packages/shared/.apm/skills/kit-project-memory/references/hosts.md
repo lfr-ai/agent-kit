@@ -61,7 +61,7 @@ skill owns the measurement procedure.
 ## Primary sources
 
 - [Claude Code memory](https://code.claude.com/docs/en/memory)
-- [VS Code custom instructions](https://code.visualstudio.com/docs/copilot/customization/custom-instructions)
+- [VS Code custom instructions](https://code.visualstudio.com/docs/agent-customization/custom-instructions)
 - [GitHub Copilot repository instructions](https://docs.github.com/en/copilot/how-tos/configure-custom-instructions/add-repository-instructions)
 - [About GitHub Copilot Memory](https://docs.github.com/en/copilot/concepts/agents/copilot-memory)
 - [AGENTS.md format](https://agents.md/)

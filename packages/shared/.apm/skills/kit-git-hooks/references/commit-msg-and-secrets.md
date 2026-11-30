@@ -111,4 +111,4 @@ reference has the full response steps.
 - gitleaks, [project documentation](https://github.com/gitleaks/gitleaks)
 - GitHub, [About push protection](https://docs.github.com/en/code-security/secret-scanning/introduction/about-push-protection)
 - pre-commit, [documentation](https://pre-commit.com/)
-- VS Code, [custom instructions for generated content](https://code.visualstudio.com/docs/copilot/customization/custom-instructions)
+- VS Code, [custom instructions for generated content](https://code.visualstudio.com/docs/agent-customization/custom-instructions)

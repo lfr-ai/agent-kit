@@ -1,7 +1,9 @@
 """Test-controller progress and fast-tier deadlines stay visible."""
 
+from collections.abc import Mapping
 import io
 from pathlib import Path
+from typing import Literal
 
 import pytest
 import tests.conftest as conftest_module
@@ -34,7 +36,10 @@ def test_controller_names_a_failed_phase_immediately(
 
 
 def _budget(
-    keywords: dict[str, int], phases: tuple[float, ...], *, enforce: bool = True
+    keywords: Mapping[str, Literal[1]],
+    phases: tuple[float, ...],
+    *,
+    enforce: bool = True,
 ) -> FastTierBudget:
     """Return a budget that has seen one test's setup, call and teardown reports."""
     budget = FastTierBudget(enforce=enforce)
@@ -72,7 +77,7 @@ def test_enforcing_run_fails_on_a_fast_test_whose_phases_exceed_the_budget(
     ids=["slow", "integration", "unmarked"],
 )
 def test_slow_and_integration_tests_are_outside_the_budget(
-    keywords: dict[str, int],
+    keywords: Mapping[str, Literal[1]],
 ) -> None:
     budget = _budget(keywords, (_BUDGET * 2,))
 

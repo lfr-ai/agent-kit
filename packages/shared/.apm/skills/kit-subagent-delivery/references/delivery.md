@@ -108,7 +108,7 @@ evidence.
 
 ## Primary sources
 
-- [VS Code subagents](https://code.visualstudio.com/docs/agents/subagents)
+- [VS Code subagents](https://code.visualstudio.com/docs/agents/run/subagents)
 - [Claude Code subagents](https://code.claude.com/docs/en/sub-agents)
 - [GitHub Copilot custom agents](https://docs.github.com/en/copilot/how-tos/use-copilot-agents/coding-agent/create-custom-agents)
 - [Anthropic: building effective agents (orchestrator-workers)](https://www.anthropic.com/engineering/building-effective-agents)

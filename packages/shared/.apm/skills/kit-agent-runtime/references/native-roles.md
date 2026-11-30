@@ -126,8 +126,8 @@ reference and keep the body procedural.
 Checked against the current public documentation and discovery implementation on
 2026-11-03. File tests prove rendering and ownership, not a live IDE session.
 
-- [VS Code custom agents and picker controls](https://code.visualstudio.com/docs/copilot/customization/custom-agents)
-- [VS Code subagents and exact allowlists](https://code.visualstudio.com/docs/copilot/agents/subagents)
+- [VS Code custom agents and picker controls](https://code.visualstudio.com/docs/agent-customization/custom-agents)
+- [VS Code subagents and exact allowlists](https://code.visualstudio.com/docs/agents/run/subagents)
 - [VS Code agent file reference and tool aliases](https://code.visualstudio.com/docs/agents/reference/custom-agent-file-reference)
 - [VS Code standard folder scan](https://github.com/microsoft/vscode/blob/main/src/vs/workbench/contrib/chat/common/promptSyntax/utils/promptFilesLocator.ts#L660-L695)
 - [Claude Code subagents](https://code.claude.com/docs/en/sub-agents)

@@ -93,7 +93,7 @@ the budget procedure and checker.
 
 - [AGENTS.md format](https://agents.md/)
 - [Claude Code memory and CLAUDE.md](https://code.claude.com/docs/en/memory)
-- [VS Code custom instructions](https://code.visualstudio.com/docs/copilot/customization/custom-instructions)
+- [VS Code custom instructions](https://code.visualstudio.com/docs/agent-customization/custom-instructions)
 - [GitHub Copilot repository instructions](https://docs.github.com/en/copilot/how-tos/configure-custom-instructions/add-repository-instructions)
 - [Anthropic: effective context engineering for AI agents](https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents)
 - [llms.txt proposal](https://llmstxt.org/)
