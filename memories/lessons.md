@@ -347,3 +347,12 @@ the projections. Check the ledger, file hashes and authorized source delta
 before choosing a repair. Refresh through APM only after ruling out independent
 output edits; do not restore generated files by hand. Evidence: the
 [framework review](../docs/framework-modernization.md) source/projection audit.
+
+## Start a stopped Docker engine instead of skipping its hook
+
+A push skipped `lychee-docker` with `SKIP` because Docker Desktop was installed
+but its engine was stopped, so the link check first ran in CI. `docker desktop
+start` started the engine in seconds (`docker info` then reported 29.8.2 linux)
+and the hook ran locally. Start installed local services before reporting a
+check as unavailable; `kit-safety` now states this. Evidence: the PR #27
+push and the local uncached lychee rerun.

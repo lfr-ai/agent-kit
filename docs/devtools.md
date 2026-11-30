@@ -115,7 +115,7 @@ install the pre-push hook. Local hooks reuse the bootstrapped environment
 | --- | --- |
 | Node.js | Needed for upstream Node hooks managed by pre-commit |
 | Bun | Runs locked jscpd with `bun run --bun jscpd`; bootstrap uses `bun install --frozen-lockfile`; [bunfig.toml](../bunfig.toml) disables lifecycle scripts; CI's pin is in [toolkit-ci.yml](../.github/workflows/toolkit-ci.yml) |
-| Docker engine | Needed by the `lychee-docker` link hook; Container Tools does not provide it |
+| Docker engine | Needed by the `lychee-docker` link hook; Container Tools does not provide it. When the daemon is stopped, run `docker desktop start` (then `docker info`) instead of skipping the hook |
 | Network | Link checks |
 
 On Windows, `task bootstrap` refuses a `uv` that resolves to a `.bat`/`.cmd`
