@@ -6,6 +6,8 @@ import pytest
 import tests.conftest as conftest_module
 from tests.conftest import FastTierBudget
 
+from scripts import workload
+
 _BUDGET = conftest_module._FAST_TIER_BUDGET_SECONDS
 _NODE = "tests/unit/test_example.py::test_example"
 
@@ -87,9 +89,15 @@ def test_the_documented_budget_matches_the_enforced_one() -> None:
 
 @pytest.mark.parametrize(("ci", "enforced"), [("true", True), ("", False)])
 def test_only_ci_enforces_the_budget_and_workers_never_track_it(
-    monkeypatch: pytest.MonkeyPatch, ci: str, *, enforced: bool
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, ci: str, *, enforced: bool
 ) -> None:
     monkeypatch.setenv("CI", ci)
+    # The controller takes the run lock; a private one keeps it off the real slot.
+    monkeypatch.setattr(
+        conftest_module,
+        "hold_workload",
+        lambda: workload.hold_workload(lock_path=tmp_path / "run.lock", wait_seconds=0),
+    )
     controller = pytest.Config(pytest.PytestPluginManager())
     controller.option.dist = "no"
     worker = pytest.Config(pytest.PytestPluginManager())
@@ -98,6 +106,8 @@ def test_only_ci_enforces_the_budget_and_workers_never_track_it(
         for name in conftest_module._QUERY_OPTIONS:
             setattr(config.option, name, False)
         conftest_module.pytest_configure(config)
+    # A leaked slot is finalized later inside another test's context and fails there.
+    conftest_module.pytest_unconfigure(controller)
 
     budget = controller.pluginmanager.get_plugin("fast-tier-budget")
     assert isinstance(budget, FastTierBudget)

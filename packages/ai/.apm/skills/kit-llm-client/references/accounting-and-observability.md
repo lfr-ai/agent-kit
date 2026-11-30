@@ -110,7 +110,7 @@ No Langfuse/OTel vendor runtime was executed in this toolkit change.
 
 ## Sources
 
-- [Microsoft: Azure OpenAI pricing](https://azure.microsoft.com/pricing/details/cognitive-services/openai-service/)
+- [Microsoft: Azure OpenAI pricing](https://azure.microsoft.com/en-us/pricing/details/azure-openai/)
 - [Microsoft: cost and FinOps in Microsoft Foundry](https://learn.microsoft.com/azure/foundry/concepts/manage-costs)
 - [OpenTelemetry semantic conventions for generative AI](https://opentelemetry.io/docs/specs/semconv/gen-ai/)
 - [Langfuse SDK and OTel masking contracts](https://langfuse.com/docs/observability/features/masking)

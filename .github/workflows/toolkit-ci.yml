@@ -57,7 +57,9 @@ jobs:
           BICEP_VERSION: "0.49.2"
         run: |
           az bicep install --version "v$env:BICEP_VERSION"
-          $bin = Join-Path $HOME .azure bin
+          # az installs under AZURE_CONFIG_DIR (C:\azureCli on Windows runners).
+          $config = $env:AZURE_CONFIG_DIR ? $env:AZURE_CONFIG_DIR : (Join-Path $HOME .azure)
+          $bin = Join-Path $config bin
           & (Join-Path $bin bicep) --version
           $bin | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
       - name: Same check-only gate as task verify
