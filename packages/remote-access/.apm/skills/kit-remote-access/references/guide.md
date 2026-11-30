@@ -15,7 +15,7 @@ Check option names and defaults against `man sshd_config` on the target hosts.
 | Option | Use when | Strengths | Watch for |
 | --- | --- | --- | --- |
 | Pipeline or configuration management | The task is repeatable | Reviewed, logged, no human shell | Pipeline identity privilege |
-| Managed session service (Azure Bastion, cloud session managers) | Cloud VMs without public SSH | No inbound port, identity-provider login, session logs | Service cost; native-client features per SKU |
+| Managed session service (Azure Bastion, Microsoft Entra ID login with `az ssh vm` or `az network bastion ssh`) | Azure VMs without public SSH | No inbound port, Entra ID login with role-based access and Conditional Access, session logs | Service cost; native-client features need the Standard SKU or higher |
 | Just-in-time port opening | Occasional direct SSH from known addresses | Port closed by default, time-bound | Rule cleanup; source address accuracy |
 | Bastion host with ProxyJump | Self-managed networks | Single hardened entry point | Bastion becomes a high-value target; patch and monitor it |
 | Direct public SSH | Never for production | None worth the exposure | Constant scanning and credential stuffing |
@@ -81,5 +81,7 @@ it needs a reason, an approval, a time limit, and a record.
 - <https://man.openbsd.org/sshd#AUTHORIZED_KEYS_FILE_FORMAT>
 - <https://www.openssh.com/releasenotes.html>
 - <https://learn.microsoft.com/azure/bastion/bastion-overview>
+- <https://learn.microsoft.com/azure/bastion/bastion-entra-id-authentication>
+- <https://learn.microsoft.com/azure/bastion/connect-vm-native-client-linux>
+- <https://learn.microsoft.com/entra/identity/devices/howto-vm-sign-in-azure-ad-linux>
 - <https://learn.microsoft.com/azure/defender-for-cloud/just-in-time-access-usage>
-- <https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager.html>

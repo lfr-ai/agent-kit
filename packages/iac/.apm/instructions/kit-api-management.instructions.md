@@ -1,7 +1,9 @@
 ---
-description: Apply to API Management, gateway policy XML, and Kubernetes Gateway API manifests.
-applyTo: "**/apim/**,**/api-management/**,**/policies/*.xml,**/gateway/**/*.yaml"
+description: Apply to Azure API Management and gateway policy XML.
+applyTo: "**/apim/**,**/api-management/**,**/policies/*.xml"
 ---
+
+# Azure API Management
 
 - Keep `<base />` in every policy section below global scope so inherited policies still run.
 - List explicit CORS origins; never allow `*`.
@@ -11,5 +13,4 @@ applyTo: "**/apim/**,**/api-management/**,**/policies/*.xml,**/gateway/**/*.yaml
 - Import APIs from the contract owner's OpenAPI document; ship breaking changes as a new version.
 - Render gateway errors as `application/problem+json` with a correlation ID and no internal detail.
 - Change shared environments only through the reviewed pipeline, never in the portal.
-- Use only Gateway API fields that the implementation's conformance report supports.
 - Use the `kit-api-gateway` skill for procedures, templates, and the policy checker.

@@ -43,7 +43,8 @@ Combine existing setup procedures; do not introduce a scaffolding framework.
    `/kit-centralize-cross-cutting`, `/kit-align-python-conventions`,
    `/kit-align-tests`, `/kit-reduce-cognitive-load`, `/kit-align-consistency`,
    `/kit-write-docs`, then `/kit-align-agent-docs`. Skip prompts whose package
-   is not installed; commit with `/kit-write-commit-message`.
+   is not installed. Draft each commit message with `/kit-write-commit-message`;
+   the commit itself stays the operator action named in step 6.
 
 ## Acceptance gates
 

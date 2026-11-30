@@ -1,3 +1,4 @@
+# State and plan files can contain secrets, and crash logs can echo them.
 .terraform/
 *.tfstate*
 tfplan

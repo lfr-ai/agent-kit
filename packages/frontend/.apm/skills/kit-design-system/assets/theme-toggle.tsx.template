@@ -1,0 +1,96 @@
+// src/components/theme-toggle.tsx
+// Light, dark, or system color scheme. The choice is a display preference, so
+// it may persist in localStorage; it never holds user or session data. It is
+// applied as the data-theme attribute that theme.css keys color-scheme on.
+// "system" removes the attribute, so light-dark() follows prefers-color-scheme
+// live without a JavaScript media listener.
+import { useId, useState, type ChangeEvent, type ReactElement } from "react";
+
+export const THEME_STORAGE_KEY = "theme";
+export const THEMES = ["light", "dark", "system"] as const;
+export type Theme = (typeof THEMES)[number];
+
+export const THEME_ATTRIBUTE = "data-theme";
+const DEFAULT_THEME: Theme = "system";
+const LABELS: Readonly<Record<Theme, string>> = {
+  light: "Light",
+  dark: "Dark",
+  system: "System",
+};
+
+function isTheme(value: unknown): value is Theme {
+  return THEMES.some((theme) => theme === value);
+}
+
+export function readTheme(): Theme {
+  try {
+    const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
+    return isTheme(stored) ? stored : DEFAULT_THEME;
+  } catch {
+    // Storage can be disabled by browser policy; follow the system instead.
+    return DEFAULT_THEME;
+  }
+}
+
+/** Sets or clears the data-theme override that theme.css keys color-scheme on. */
+export function applyTheme(theme: Theme): void {
+  if (theme === "system") {
+    document.documentElement.removeAttribute(THEME_ATTRIBUTE);
+  } else {
+    document.documentElement.setAttribute(THEME_ATTRIBUTE, theme);
+  }
+}
+
+export function ThemeToggle(): ReactElement {
+  const [theme, setTheme] = useState<Theme>(readTheme);
+  const id = useId();
+
+  const onChange = (event: ChangeEvent<HTMLSelectElement>) => {
+    const next = event.target.value;
+    if (!isTheme(next)) {
+      return;
+    }
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, next);
+    } catch {
+      // Keep the choice for this page when storage is unavailable.
+    }
+    applyTheme(next);
+    setTheme(next);
+  };
+
+  return (
+    <div className="flex items-center text-sm">
+      <label htmlFor={id} className="sr-only">
+        Color theme
+      </label>
+      <select
+        id={id}
+        value={theme}
+        onChange={onChange}
+        className="rounded-md border border-border bg-surface px-2 py-1 text-foreground"
+      >
+        {THEMES.map((option) => (
+          <option key={option} value={option}>
+            {LABELS[option]}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+// Apply the stored choice before first paint to avoid a flash of the wrong
+// theme. Either call applyTheme(readTheme()) in main.tsx before rendering, or,
+// when the bundle loads late, inline this in the index.html head and allow it by
+// hash in the Content Security Policy:
+//   <script>
+//     try {
+//       const t = localStorage.getItem("theme");
+//       if (t === "light" || t === "dark") {
+//         document.documentElement.setAttribute("data-theme", t);
+//       }
+//     } catch {}
+//   </script>
+// Add <meta name="color-scheme" content="light dark" /> so the browser paints a
+// matching canvas before the CSS loads.

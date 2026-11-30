@@ -40,8 +40,8 @@ Copyable starting points:
 - [Model with schema and pure helpers](../assets/order.model.ts.template)
 - [List component covering every remote state](../assets/order-list.tsx.template)
   and its [behavior test](../assets/order-list.test.tsx.template)
-- [Strict compiler settings](../assets/tsconfig.json.template) and
-  [Vite build configuration](../assets/vite.config.ts.template)
+- [Vite build configuration](../assets/vite.config.ts.template); strict compiler
+  settings come from the `kit-frontend-build` skill
 - [Boundary checker](../assets/check_feature_imports.py) for import rules below
 
 The query options file referenced by the list is described by the state and data

@@ -17,13 +17,18 @@ _REQUEST_ID_PATTERN = re.compile(
 _REQUEST_ID = ContextVar[str | None]("platform_kit_runtime_request_id", default=None)
 
 
+def is_request_id(value: object) -> bool:
+    """Return whether ``value`` is a request ID the runtime would echo."""
+    return isinstance(value, str) and _REQUEST_ID_PATTERN.fullmatch(value) is not None
+
+
 def resolve_request_id(*, values: Sequence[str]) -> str:
     """Return the single well-formed inbound ID, otherwise a fresh UUID4.
 
     Missing, repeated, oversized or malformed ``X-Request-ID`` values are
     replaced, never echoed.
     """
-    if len(values) == 1 and _REQUEST_ID_PATTERN.fullmatch(values[0]):
+    if len(values) == 1 and is_request_id(values[0]):
         return values[0]
     return str(uuid4())
 

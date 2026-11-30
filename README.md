@@ -24,7 +24,7 @@ APM installer.
 checks are automated; these do not certify every agent host, model or published
 profile. See [tested contracts and limits](docs/compatibility.md).
 
-No release is published yet (checked 2026-11-04). To try the current source, use
+No release is published yet (checked 2026-11-19). To try the current source, use
 the [contributor workflow](#contributing); the consumer walkthrough below
 requires a reviewed release and is not runnable with its placeholder.
 
@@ -33,7 +33,7 @@ requires a reviewed release and is not runnable with its placeholder.
 These steps are for a **consumer repository**—the application or service where
 you want to use the guidance. You need Git and the
 [APM CLI](https://github.com/microsoft/apm#installation); the maintainer-tested
-version is 0.33.0. You do not need this repository's Python/Bun toolchain.
+version is 0.35.1. You do not need this repository's Python/Bun toolchain.
 Choose a reviewed release containing the profile you need, then add one
 profile reference to your project's root `apm.yml`:
 
@@ -72,7 +72,7 @@ records the resolved source revisions and integrity data; review and commit
 `apm install --frozen` and `apm audit` so the reviewed lock and installed files
 are checked rather than refreshed silently.
 
-> **APM policy note:** APM 0.33.0 does not automatically apply every
+> **APM policy note:** APM 0.35.1 does not automatically apply every
 > project-local policy file during installation. A successful policy-status
 > check is not an install-time enforcement boundary; wire policy and audit
 > checks into CI. See [policy and trust boundaries](docs/policy.md).
@@ -86,7 +86,7 @@ are checked rather than refreshed silently.
 | `frontend` | `shared` + `frontend` | React and TypeScript clients |
 | `fullstack` | `shared` + `backend` + `frontend` + `coordination` | Applications maintained across client and server |
 | `iac` | `shared` + `iac` | Infrastructure, containers and delivery |
-| `terraform` | `shared` + `iac` + `terraform` | Terraform or OpenTofu |
+| `terraform` | `shared` + `iac` + `terraform` | Terraform on Azure |
 | `bicep` | `shared` + `iac` + `bicep` | Bicep and ARM on Azure |
 | `remote-access` | `shared` + `iac` + `remote-access` | SSH, bastion and remote access |
 | `workflows` | `shared` + `workflows` | Specification, audit and simplification workflows |
@@ -97,6 +97,18 @@ are checked rather than refreshed silently.
 Use one profile for the common case. Add another package only when you
 intentionally need an independent capability set; profile selection does not
 isolate you from guidance or tools already supplied by your agent host.
+
+### Beyond profiles
+
+Three packages are source for other deliverables, not APM bundles:
+
+| Package | What it is |
+| --- | --- |
+| [`packages/delivery`](packages/delivery/README.md) | Reusable CI checks, GitHub and Azure DevOps pipelines, and Azure Bicep/Terraform modules. |
+| [`packages/runtime`](packages/runtime/README.md) | `platform-kit-runtime`: a typed FastAPI library with its own wheel and import name (`platform_kit_runtime`), so it does not take the `agent-kit` prefix. |
+| [`packages/starter`](packages/starter/README.md) | Copier template that renders an Azure-ready service from the two packages above. |
+
+The [package index](packages/README.md) describes every package in this repository.
 
 ## Two repositories, two responsibilities
 
@@ -168,6 +180,7 @@ been verified.
 | Compatibility limits | [Compatibility](docs/compatibility.md) |
 | Capability evaluation cases and observation limits | [Evaluation instructions](tests/evals/README.md) |
 | Profile source and generated packages | [Profile reference](.agents/agentic-setup/profiles.md) |
+| Packages in this repository | [Package index](packages/README.md) |
 | Contributing and governance | [Contributing](CONTRIBUTING.md), [governance](GOVERNANCE.md) |
 | Maintainer commands | [PROJECT.md](PROJECT.md) |
 

@@ -9,8 +9,6 @@ import pytest
 from delivery_tools.catalog import ROOT, nodes
 from delivery_tools.documents import read_json
 
-pytestmark = pytest.mark.unit
-
 
 @pytest.mark.parametrize(
     ("source", "expected"),

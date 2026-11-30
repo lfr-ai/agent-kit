@@ -82,17 +82,17 @@ On Premium, add the runner or office ranges to `allowedIpRanges`.
 
 ## Offline checks and pins
 
-Checked tool baseline: **Bicep 0.39.26** and **Terraform 1.11.3**. Terraform
-pins **Azure/azapi 2.13.0**. API versions:
+Checked tool pins: **Bicep 0.49.2** and **Terraform 1.17.2** (declared minimum **1.11.3**). Terraform
+allows **Azure/azapi 2.x from 2.13.0**. API versions:
 `Microsoft.ContainerRegistry/registries` 2025-11-01 (newest GA), role
-assignments 2022-04-01, `Microsoft.Network` 2025-01-01 (newest in the local
-Bicep type index), locks 2020-05-01 and
+assignments 2022-04-01, `Microsoft.Network` 2025-01-01 (newest in the Bicep
+0.39.26 type index), locks 2020-05-01 and
 `Microsoft.Insights/diagnosticSettings` 2021-05-01-preview (the version AVM
 and the Container Apps composition use).
 
 The integration test relocates the exact source closure, then runs Bicep
 format, lint, `build`, and `build-params` for the dev and prod examples. It
-evaluates the exported guards with Bicep's parameter evaluator and runs the
+evaluates the exported guards with `bicep snapshot` and runs the
 same cases against the **unchanged variables.tf alone** with `terraform test`.
 Full resource validation and the mocked plans in `terraform/tests` need the
 reviewed Azure/azapi 2.13.0 mirror. Set `CONTAINER_APPS_AZAPI_MIRROR`; tests

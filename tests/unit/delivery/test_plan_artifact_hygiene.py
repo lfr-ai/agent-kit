@@ -12,7 +12,6 @@ from delivery_tools.catalog import ROOT
 if TYPE_CHECKING:
     from pathlib import Path
 
-pytestmark = pytest.mark.unit
 _WORKFLOWS = ROOT.parent.parent / ".github/workflows"
 _MAX_RETENTION_DAYS = 7
 _UPLOAD = "actions/upload-artifact@"

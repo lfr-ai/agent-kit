@@ -44,6 +44,8 @@ export class OrdersPage {
 
   async open(reference: string): Promise<void> {
     await this.row(reference).getByRole("link", { name: reference }).click();
-    await expect(this.#page.getByRole("heading", { level: 1, name: `Order ${reference}` })).toBeVisible();
+    await expect(
+      this.#page.getByRole("heading", { level: 1, name: `Order ${reference}` }),
+    ).toBeVisible();
   }
 }

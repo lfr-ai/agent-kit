@@ -1,36 +1,24 @@
 globs:
   - "**/*.md"
 
-gitignore: true
+gitignore: true # Exclude .gitignore files
 
 ignores:
-  # Dependencies, build products and reports are not authored documentation.
-  - "**/node_modules/**"
-  - ".venv/**"
-  - ".tox/**"
-  - "build/**"
-  - "dist/**"
-  - "apm_modules/**"
-  - "htmlcov/**"
-  # APM-deployed and attested native projections are generated, never edited.
   - ".agents/skills/**"
   - ".claude/**"
   - ".github/agents/**"
   - ".github/instructions/**"
   - "profiles/native/**"
-  # Templates contain placeholders rather than finished Markdown documents.
   - "**/*.template.md"
-  # Deployed by APM with pinned hashes; restyle only together with an APM refresh.
-  - ".apm/skills/kit-capability-authoring/SKILL.md"
 
 config:
-  # Prose is soft-wrapped; skills enforce body-line budgets in catalog.json instead.
-  MD013: false
+  MD013:
+    line_length: 120
+    # Skip the line-length check for table rows; to avoid wrapping.
+    tables: false
   MD024:
-    siblings_only: true
-  MD033: false # HTML comments and details elements carry templates and guidance.
-  MD041: false # Frontmatter, badges and reusable fragments may precede a heading.
+    siblings_only: true # Allow repeated headings in different sections
   MD046:
-    style: fenced
+    style: fenced # Require fenced code blocks instead of indented blocks
   MD048:
-    style: backtick
+    style: backtick # Use ``` fences

@@ -27,7 +27,7 @@ write "not applicable" with a reason instead of deleting a question.
 
 ## Data-bearing resources
 
-- Change: <databases, storage accounts, buckets, queues, key stores>
+- Change: <databases, storage accounts, blob containers, queues, key vaults>
 - [ ] Plan or what-if shows no replace or delete, or the owner approved it.
 - [ ] Backup, soft delete, or point-in-time restore enabled and last restore test date recorded.
 - [ ] Encryption, public access, and network rules unchanged or tightened.

@@ -16,8 +16,6 @@ from platform_kit_runtime.identity import (
     open_entra_identity,
 )
 
-pytestmark = pytest.mark.integration
-
 
 def _check_route_paths(app: FastAPI) -> None:
     for name in ("login", "callback", "logout", "me", "avatar"):

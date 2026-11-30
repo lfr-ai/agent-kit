@@ -3,6 +3,10 @@
   "private": true,
   "description": "Locked JavaScript developer tooling; not part of any published package.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lfr-ai/agent-kit.git"
+  },
   "devDependencies": {
     "jscpd": "5.4.1"
   }

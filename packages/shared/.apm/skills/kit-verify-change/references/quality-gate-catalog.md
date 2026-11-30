@@ -77,7 +77,8 @@ at row 7; a library adds rows 8 to 14. Record skipped rows and why.
 - Ruff, [linter](https://docs.astral.sh/ruff/linter/) and [formatter](https://docs.astral.sh/ruff/formatter/)
 - [import-linter](https://import-linter.readthedocs.io/)
 - coverage.py, [branch coverage](https://coverage.readthedocs.io/en/latest/branch.html)
-- uv, [`uv audit`](https://docs.astral.sh/uv/reference/cli/#uv-audit), [pip-audit](https://github.com/pypa/pip-audit) and [OSV](https://osv.dev/)
+- uv, [`uv audit`](https://docs.astral.sh/uv/reference/cli/#uv-audit),
+  [pip-audit](https://github.com/pypa/pip-audit) and [OSV](https://osv.dev/)
 - [detect-secrets](https://github.com/Yelp/detect-secrets)
 - [lychee](https://lychee.cli.rs/)
 - OpenSSF, [Scorecard checks](https://github.com/ossf/scorecard/blob/main/docs/checks.md)

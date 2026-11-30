@@ -24,7 +24,7 @@ ordering or compatibility scheme.
 1. Copy [the selection contract](../assets/managed_prompts.py.template),
    [the adapter contract](../assets/langfuse_prompts.py.template), and
    [the offline tests](../assets/test_managed_prompts.py.template) to their
-   documented targets beside [the existing port](../assets/llm_port.py.template).
+   documented targets beside [the core contract](../assets/core.py.template).
 2. Supply a consumer-owned `PromptSDK` facade around the consumer's pinned
    Langfuse SDK. Its `get_prompt` forwards the name and explicit `version` or
    `label`, `type="chat"`, and `cache_ttl_seconds`. Pass the required cache TTL

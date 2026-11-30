@@ -1,12 +1,11 @@
 """Verify import sections with the actual Ruff binary, including after relocation."""
 
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 
-from copier import run_copy
 import pytest
+from tests.integration.starter.rendering import Renders
 
 _ROOT = Path(__file__).resolve().parents[3]
 _TIMEOUT_SECONDS = 30
@@ -14,29 +13,8 @@ _COMMIT = "1234567890abcdef1234567890abcdef12345678"
 
 
 @pytest.fixture(scope="module")
-def template_source(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    # A short module-level root keeps long template names under Windows MAX_PATH.
-    source = tmp_path_factory.mktemp("source")
-    shutil.copyfile(_ROOT / "copier.yml", source / "copier.yml")
-    shutil.copytree(
-        _ROOT / "packages/starter/template", source / "packages/starter/template"
-    )
-    return source
-
-
-@pytest.fixture(scope="module")
-def generated_app(
-    tmp_path_factory: pytest.TempPathFactory, template_source: Path
-) -> Path:
-    destination = tmp_path_factory.mktemp("import-sorting-consumer")
-    run_copy(
-        str(template_source),
-        destination,
-        data={"service": "api", "kit_commit": _COMMIT},
-        defaults=True,
-        quiet=True,
-    )
-    return destination
+def generated_app(renders: Renders) -> Path:
+    return renders.shared({"service": "api", "kit_commit": _COMMIT})
 
 
 def _sort(*, root: Path, filename: Path, first_party: str) -> str:
@@ -109,21 +87,16 @@ def test_runtime_package_is_external_to_the_generated_app(generated_app: Path) -
 
 @pytest.mark.parametrize("iac", ["bicep", "terraform"])
 def test_generated_cloud_scripts_pass_the_projects_own_lint(
-    tmp_path: Path, template_source: Path, iac: str
+    renders: Renders, iac: str
 ) -> None:
-    project = tmp_path / "project"
-    run_copy(
-        str(template_source),
-        project,
-        data={
+    project = renders.shared(
+        {
             "service": "api",
             "iac": iac,
             "data": "postgresql",
             "ai_service": "text",
             "kit_commit": _COMMIT,
-        },
-        defaults=True,
-        quiet=True,
+        }
     )
     taskfile = (project / "Taskfile.yml").read_text(encoding="utf-8")
     assert "ruff check src tests scripts\n" in taskfile

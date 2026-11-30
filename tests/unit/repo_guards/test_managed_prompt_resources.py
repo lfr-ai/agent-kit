@@ -1,5 +1,6 @@
 """Run the shipped managed-prompt examples in memory, without an SDK or network."""
 
+import ast
 from collections.abc import Mapping
 from pathlib import Path
 import runpy
@@ -37,14 +38,14 @@ _CASES = (
 def managed_prompt_cases(
     monkeypatch: pytest.MonkeyPatch,
 ) -> Mapping[str, object]:
-    for name in ("llm", "llm.adapters"):
+    for name in ("chat", "chat.application", "chat.infrastructure"):
         package = ModuleType(name)
         vars(package)["__path__"] = []
         monkeypatch.setitem(sys.modules, name, package)
     for name, filename in (
-        ("llm.port", "llm_port.py.template"),
-        ("llm.managed_prompts", "managed_prompts.py.template"),
-        ("llm.adapters.langfuse_prompts", "langfuse_prompts.py.template"),
+        ("chat.core", "core.py.template"),
+        ("chat.application.managed_prompts", "managed_prompts.py.template"),
+        ("chat.infrastructure.langfuse_prompts", "langfuse_prompts.py.template"),
     ):
         module = ModuleType(name)
         monkeypatch.setitem(sys.modules, name, module)
@@ -59,3 +60,63 @@ def test_copied_managed_prompt_behavior(
     example = managed_prompt_cases[case]
     assert isinstance(example, FunctionType)
     example()
+
+
+def _imported_modules(tree: ast.Module) -> list[str]:
+    modules: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            assert node.level == 0
+            if node.module is not None:
+                modules.append(node.module)
+        elif isinstance(node, ast.Import):
+            modules.extend(alias.name for alias in node.names)
+    return modules
+
+
+@pytest.mark.parametrize(
+    "filename",
+    [
+        "core.py.template",
+        "policies.py.template",
+        "managed_prompts.py.template",
+        "redaction.py.template",
+    ],
+)
+def test_chat_contract_and_application_import_inward(filename: str) -> None:
+    tree = ast.parse((_ASSETS / filename).read_text(encoding="utf-8"))
+    modules = _imported_modules(tree)
+    assert all(
+        module.partition(".")[0] in sys.stdlib_module_names or module == "chat.core"
+        for module in modules
+    ), f"{filename}: imports outside Core/Application: {modules}"
+    if filename == "core.py.template":
+        assert all(not module.startswith("chat.") for module in modules), filename
+
+
+@pytest.mark.parametrize("filename", ["core.py.template", "policies.py.template"])
+@pytest.mark.parametrize(
+    "sdk", ["openai", "litellm", "anthropic", "mistralai", "arbitrary_provider"]
+)
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import {sdk} as provider\n",
+        "from {sdk}.types import Client\n",
+        "def connect():\n    import {sdk}.types as provider\n",
+        "if TYPE_CHECKING:\n    from {sdk} import Client\n",
+    ],
+    ids=("import", "from-submodule", "nested-import", "type-checking-from"),
+)
+def test_chat_inward_guard_rejects_provider_sdk_imports(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    filename: str,
+    sdk: str,
+    source: str,
+) -> None:
+    (tmp_path / filename).write_text(source.format(sdk=sdk), encoding="utf-8")
+    monkeypatch.setattr(sys.modules[__name__], "_ASSETS", tmp_path)
+
+    with pytest.raises(AssertionError, match=sdk):
+        test_chat_contract_and_application_import_inward(filename)

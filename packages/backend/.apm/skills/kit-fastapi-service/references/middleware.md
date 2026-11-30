@@ -24,6 +24,9 @@ handles `HTTPException` and registered exception classes).
 | 8 | `GZipMiddleware` | Compresses only application responses |
 
 [app.py.template](../assets/app.py.template) installs exactly this order.
+A service built on `platform_kit_runtime.create_app` already gets request id,
+access log, security headers and the body size limit (positions 1, 2, 3 and 7);
+add only the remaining layers it needs.
 Responses produced by `ServerErrorMiddleware` (unhandled 500s) bypass the user
 stack, so they carry no CORS or security headers; keep expected failures as
 `ServiceError` subclasses so `ExceptionMiddleware` renders them inside the stack.
@@ -64,6 +67,10 @@ tasks, and cannot change the `receive` channel cleanly.
 - Body size: check `Content-Length` and count streamed chunks; raise an
   `HTTPException` subclass from `receive` so FastAPI does not turn it into a
   generic 400. Reverse proxies should enforce the same or a lower limit.
+  FastAPI 0.164+ adds a native `max_body_size` on the app, routers and
+  routes; adopt it only after raising the FastAPI floor, and keep this
+  middleware while problem-details 413 responses are required, because the
+  native limit can answer with a plain-text 413.
 - Rate limit: before authentication key by client address as resolved by the
   server's proxy-header settings; key by verified subject in the
   `SubjectRateLimit` dependency. Exempt health probes. Return 429 problem
@@ -82,6 +89,7 @@ tasks, and cannot change the `receive` channel cleanly.
 - [Starlette: Middleware](https://starlette.dev/middleware/)
 - [FastAPI: Advanced middleware](https://fastapi.tiangolo.com/advanced/middleware/)
 - [FastAPI: CORS](https://fastapi.tiangolo.com/tutorial/cors/)
+- [FastAPI release notes: 0.164.0 `max_body_size`](https://fastapi.tiangolo.com/release-notes/)
 - [ASGI specification: HTTP connection scope](https://asgi.readthedocs.io/en/latest/specs/www.html)
 - [RFC 6585 section 4: 429 Too Many Requests](https://www.rfc-editor.org/rfc/rfc6585.html#section-4)
 - [RFC 9110 section 10.2.3: Retry-After](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3)

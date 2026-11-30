@@ -4,9 +4,12 @@ import ast
 from collections.abc import Mapping
 import configparser
 import json
+import os
 from pathlib import Path
 import re
 import runpy
+import subprocess
+import sys
 
 import pytest
 import yaml
@@ -277,6 +280,59 @@ def test_queue_checker_enforces_size_and_argument_errors(tmp_path: Path) -> None
 # Templates
 
 
+@pytest.mark.slow
+def test_copied_chat_sdk_adapter_offline(tmp_path: Path) -> None:
+    assets = _SKILLS / "kit-llm-client/assets"
+    for folder in ("chat", "chat/infrastructure"):
+        package = tmp_path / folder
+        package.mkdir(parents=True, exist_ok=True)
+        (package / "__init__.py").touch()
+    for source, target in (
+        ("core.py.template", "chat/core.py"),
+        ("fake_chat.py.template", "chat/testing.py"),
+        ("azure_openai.py.template", "chat/infrastructure/azure_openai.py"),
+        ("structured_output.py.template", "chat/infrastructure/structured_output.py"),
+        ("test_azure_openai.py.template", "test_azure_openai.py"),
+        ("test_structured_output.py.template", "test_structured_output.py"),
+    ):
+        (tmp_path / target).write_text(
+            (assets / source).read_text(encoding="utf-8"), encoding="utf-8"
+        )
+    result = subprocess.run(  # noqa: S603 - fixed offline pytest command in a temporary copy
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+            "--confcutdir",
+            str(tmp_path),
+            "--rootdir",
+            str(tmp_path),
+            str(tmp_path / "test_azure_openai.py"),
+            str(tmp_path / "test_structured_output.py"),
+        ],
+        cwd=tmp_path,
+        env={**os.environ, "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"},
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=240,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_gateway_copy_target_uses_chat_infrastructure() -> None:
+    assert set(_copy_targets("kit-llm-gateway")) == {"chat.infrastructure.gateway"}
+
+
+def test_pydantic_structured_output_copy_target_is_infrastructure() -> None:
+    modules = _copy_targets("kit-llm-client")
+    assert "chat.infrastructure.structured_output" in modules
+    assert "chat.application.structured_output" not in modules
+
+
 def test_structured_templates_parse() -> None:
     json_templates = _templates(".json.template")
     yaml_templates = _templates(".yaml.template") + _templates(".yml.template")
@@ -376,6 +432,21 @@ def test_import_linter_contract_names_existing_retrieval_modules() -> None:
 
     assert named
     assert named <= modules
+
+
+def test_vector_store_compose_is_pinned_hardened_and_loopback_only() -> None:
+    compose = yaml.safe_load(
+        (_SKILLS / "kit-retrieval/assets/compose.vector-store.yaml.template").read_text(
+            encoding="utf-8"
+        )
+    )
+    store = compose["services"]["vector-store"]
+    assert store["image"].endswith("@sha256:PIN_IMAGE_DIGEST")
+    assert store["security_opt"] == ["no-new-privileges:true"]
+    assert all(port.startswith("127.0.0.1:") for port in store["ports"])
+    assert store["environment"]["POSTGRES_PASSWORD"].startswith(
+        "${RETRIEVAL_DB_PASSWORD:?"
+    )
 
 
 @pytest.mark.parametrize("name", _NAMES)

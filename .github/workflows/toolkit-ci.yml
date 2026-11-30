@@ -11,9 +11,7 @@ on:
     inputs:
       release-tag:
         description: Optional release tag to validate before packaging
-        required: false
         type: string
-        default: ""
 
 permissions:
   contents: read
@@ -23,60 +21,83 @@ concurrency:
   # Superseded pull request runs stop; every default-branch push completes.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# Audit before installs; only "Required toolkit checks" is ruleset-required.
+# Audit before installs; "Required toolkit checks" is the ruleset-required summary.
 jobs:
   verify:
     needs: audit
     name: Verify (${{ matrix.os }}, Python ${{ matrix.python }})
     strategy:
+      # Finish every leg so one failure does not hide platform-specific ones.
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-2025]
         python: ["3.13", "3.14"]
+        # One leg builds, validates and uploads the release and coverage artifacts.
+        include:
+          - os: ubuntu-24.04
+            python: "3.13"
+            publish: true
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     env:
       APM_NO_SCRIPTS: "1"
       APM_NON_INTERACTIVE: "1"
+      # Copy from the uv cache: clone and hardlink fall back to copying with a
+      # warning when the cache and workspace are on different filesystems.
       UV_LINK_MODE: copy
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Runner images ship an older Bicep first on PATH; the IaC tests require the pin
+      # (BICEP_FLOOR in tests/integration/delivery/infra/iac.py).
+      - name: Install the pinned Bicep CLI ahead of the runner's copy
+        shell: pwsh
+        env:
+          BICEP_VERSION: "0.49.2"
+        run: |
+          az bicep install --version "v$env:BICEP_VERSION"
+          # az installs under AZURE_CONFIG_DIR (C:\azureCli on Windows runners).
+          $config = $env:AZURE_CONFIG_DIR ? $env:AZURE_CONFIG_DIR : (Join-Path $HOME .azure)
+          $bin = Join-Path $config bin
+          & (Join-Path $bin bicep) --version
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
       - name: Same check-only gate as task verify
         uses: $/packages/delivery/actions/python-check
         with:
           python-version: ${{ matrix.python }}
-          uv-version: "0.13.3"
+          uv-version: "0.13.8"
       - name: Build internal maintainer distributions
         run: uv build --package agent-kit --out-dir build/distributions
       - name: Build independent runtime distributions
         run: uv build --package platform-kit-runtime --out-dir build/distributions
       - name: Build selected capability source
-        if: matrix.os == 'ubuntu-24.04' && matrix.python == '3.13'
+        if: matrix.publish
         run: uv run --locked --no-sync python scripts/build_capabilities.py --profile fullstack --feature iac
       - name: Validate release artifacts and immutable tag
-        if: matrix.os == 'ubuntu-24.04' && matrix.python == '3.13'
+        if: matrix.publish
         env:
           RELEASE_TAG: ${{ inputs.release-tag }}
         run: uv run --locked --no-sync python -m scripts.checks.release
       - name: Upload verified artifacts
-        if: matrix.os == 'ubuntu-24.04' && matrix.python == '3.13'
+        if: matrix.publish
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-artifacts
           path: build/release/*
+          # Fail on a missing artifact (default: warn); keep it for a week only.
           if-no-files-found: error
           retention-days: 7
       - name: Export the coverage report measured by the gate
-        if: matrix.os == 'ubuntu-24.04' && matrix.python == '3.13'
+        if: matrix.publish
         run: uv run --locked --no-sync python -m coverage xml
       - name: Keep the coverage report for the upload job
-        if: matrix.os == 'ubuntu-24.04' && matrix.python == '3.13'
+        if: matrix.publish
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-report
           path: build/coverage/coverage.xml
+          # Same reason as the release artifacts.
           if-no-files-found: error
           retention-days: 7
 
@@ -88,7 +109,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      id-token: write
+      id-token: write # Codecov OIDC upload instead of a stored token
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -99,14 +120,13 @@ jobs:
           path: build/coverage
       - name: Upload with OIDC; fork pull requests use tokenless upload
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        # Pinned CLI (default: latest); upload only the gate's report.
         with:
           version: v11.3.1
           files: build/coverage/coverage.xml
           disable_search: true
           flags: python
           use_oidc: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork) }}
-          # A Codecov outage must not block merges; the local 90% gate is authoritative.
-          fail_ci_if_error: false
 
   precommit:
     needs: audit
@@ -116,28 +136,27 @@ jobs:
     env:
       APM_NO_SCRIPTS: "1"
       APM_NON_INTERACTIVE: "1"
-      UV_LINK_MODE: copy
+      UV_LINK_MODE: copy # Same reason as the verify job.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           # Pull request commit messages need the history between base and head.
           fetch-depth: 0
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
-      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
-          version: "0.13.3"
-          enable-cache: true
+          version: "0.13.8"
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: "1.3.11"
+          bun-version: "1.4.4"
       - name: Restore pre-commit hook environments
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/pre-commit
-          key: pre-commit-${{ runner.os }}-${{ hashFiles('.pre-commit-config.yaml') }}
+          key: pre-commit-${{ runner.os }}-${{ env.pythonLocation }}-${{ hashFiles('.pre-commit-config.yaml') }}
       - run: uv sync --locked
       - name: Conventional Commit messages in the pull request
         if: github.event_name == 'pull_request'
@@ -152,7 +171,7 @@ jobs:
             echo "No pull request commits to validate."
             exit 0
           fi
-          uv run --locked cz check --rev-range "$commit_range"
+          uv run --locked --no-sync cz check --rev-range "$commit_range"
       - name: Install locked JavaScript tooling without lifecycle scripts
         run: bun install --frozen-lockfile
       - name: Linters, secrets, spelling and lockfile checks
@@ -171,6 +190,7 @@ jobs:
     needs: audit
     name: APM smoke (${{ matrix.os }}, Python ${{ matrix.python }})
     strategy:
+      # Same reason as the verify matrix.
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-2025]
@@ -180,30 +200,30 @@ jobs:
     env:
       APM_NO_SCRIPTS: "1"
       APM_NON_INTERACTIVE: "1"
-      UV_LINK_MODE: copy
+      UV_LINK_MODE: copy # Same reason as the verify job.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
-      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
-          version: "0.13.3"
-          enable-cache: true
+          version: "0.13.8"
       - run: uv sync --locked
       - name: Real APM install, compile, policy, and provenance
-        run: uv run --locked python scripts/apm_smoke.py
+        run: uv run --locked --no-sync python scripts/apm_smoke.py
       - name: Real narrow session delivery without native roles
         run: >-
-          uv run --locked python scripts/apm_smoke.py --session
+          uv run --locked --no-sync python scripts/apm_smoke.py --session
           --session-skill kit-python-service
           --session-skill kit-pydantic-v2
           --session-skill kit-polars-v2
 
   audit:
     uses: $/.github/workflows/security-dependency-audit.yml
+    name: Dependency audit
 
   checks:
     name: Required toolkit checks

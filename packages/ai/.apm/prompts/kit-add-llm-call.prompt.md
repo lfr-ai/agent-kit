@@ -21,8 +21,10 @@ bounded cost and latency, and explicit failure modes.
    resumption, also load [kit-langgraph](../skills/kit-langgraph/SKILL.md).
 2. Check whether the project already has a model adapter. Extend it rather
    than adding a second SDK integration.
-3. Read the installed SDK version's documentation for async use, error types,
-   structured output, and retry behavior; do not rely on memory.
+3. Verify the deployment's actual protocol, roles, parameters and authentication.
+   Azure hosts multiple model providers; OpenAI v1 and Anthropic Messages are
+   not interchangeable. Read the selected SDK or LiteLLM gateway version's
+   documentation for async use, error types and retry behavior.
 4. Define an application-level port: a typed request (task inputs only) and a
    typed result or a typed failure. Keep SDK types inside the adapter.
 5. Send only the data the task needs. Delimit untrusted input from
@@ -38,8 +40,8 @@ bounded cost and latency, and explicit failure modes.
    guarantees from prompt wording alone.
 10. Keep prompts and responses out of normal logs; record model, latency, token
     counts, and failure category only.
-11. Write tests with a fake adapter and synthetic responses: success, timeout,
-    rate limit, refusal, malformed output, and outage.
+11. Write tests with a fake adapter and synthetic responses: route and credential
+    isolation, success, timeout, rate limit, refusal, malformed output and outage.
 
 ## Acceptance gates
 

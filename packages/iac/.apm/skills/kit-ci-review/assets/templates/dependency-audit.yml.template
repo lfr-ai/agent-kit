@@ -21,7 +21,6 @@ permissions:
 
 concurrency:
   group: dependency-audit-${{ github.ref }}
-  cancel-in-progress: false
 
 defaults:
   run:
@@ -37,7 +36,7 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@PIN_FULL_COMMIT_SHA # v10
         with:
-          version: "0.13.3"
+          version: "0.13.8"
           enable-cache: false
       - name: Audit the lock before installing it
         # uv exits 1 on a vulnerability but 0 on adverse project statuses

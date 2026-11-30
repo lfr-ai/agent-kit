@@ -1,0 +1,20 @@
+"""URL configuration with versioned API routes and JSON error handlers.
+
+Copy into ``src/app/urls.py``. Health paths are answered by
+``app.health.HealthMiddleware`` and need no route here.
+"""
+
+from typing import Final
+
+from django.urls import URLPattern, path
+
+from app import views
+
+urlpatterns: Final[list[URLPattern]] = [
+    path("api/v1/version", views.version, name="version"),
+]
+
+handler400: Final[str] = "app.views.bad_request"
+handler403: Final[str] = "app.views.permission_denied"
+handler404: Final[str] = "app.views.not_found"
+handler500: Final[str] = "app.views.server_error"

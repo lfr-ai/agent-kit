@@ -61,7 +61,7 @@ Use the Task entry points rather than reconstructing flags:
 | Preview next version and commit-derived notes | `task version:preview` | Nothing |
 | Prepare versions from Conventional Commits | `task version:prepare` | Version metadata and `uv.lock`, after confirmation |
 | Build and verify exact local release products | `task release:build` | Two wheels, two sdists, source ZIP, checksums and staging |
-| Publish a reviewed workflow-created draft | `task release:publish TAG=v0.1.1` | Remote release visibility, after confirmation |
+| Publish a reviewed workflow-created draft | `task release:publish TAG=v0.1.0` | Remote release visibility, after confirmation |
 
 `version:prepare` requires clean tracked changes. Run it on an operator-created
 release branch after reviewing `version:preview`. Commitizen's
@@ -146,9 +146,11 @@ wheel glob or a partial runtime-only inventory.
 
 Runtime validation compares implementation and typing-marker bytes against
 canonical source, and requires the sdist's source, README, identity/AI docs,
-license, and complete build recipe. Hatchling also copies the nearest
-`.gitignore` into a workspace-built sdist; validation requires its exact canonical
-bytes and never trusts an ignore file outside the repository.
+license, and complete build recipe. The `uv_build` backend rewrites the sdist's
+`pyproject.toml` as TOML 1.0 and keeps the original as `pyproject.toml.orig`;
+validation requires the exact canonical bytes in the original, a rewrite that
+parses to the same document, and no undeclared file such as a `.gitignore`.
+Wheel directory entries must be empty and contain checked files.
 Both formats must match name, version,
 MIT license, Python requirement, dependency ranges, and optional-extra gates.
 The dependency comparator supports the current range requirements and single

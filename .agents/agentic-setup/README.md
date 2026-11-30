@@ -24,8 +24,10 @@ It is not another authored copy of skills or runtime configuration.
 
 Portable procedures and their resources live under package-owned `.apm/skills/`.
 The catalog selects profile contents; generated packages under `profiles/`
-are the APM references consumers install. Native provider agents are rendered
-from role assets for this repository and are not included in consumer profiles.
+are the APM references consumers install. Native Copilot and Claude roles are
+rendered from role assets into two generated packages under `profiles/native/`;
+each consumer profile pins them as dependencies (see [native role
+packages](profiles.md#native-role-packages)).
 
 Run `task verify -- coverage` to detect missing/disappearing replacements and
 `task verify` for the full gate. Features remain opt-in; available is not active.

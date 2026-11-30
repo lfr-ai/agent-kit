@@ -94,7 +94,7 @@ def test_evicted_replay_is_a_409_so_the_client_restarts() -> None:
     ("path", "headers", "status"),
     [
         ("/streams/missing/events", {}, 404),
-        ("/streams/s1/events", {"authorization": "Bearer someone-else"}, 403),
+        ("/streams/s1/events", {"authorization": "Bearer someone-else"}, 404),
         ("/streams/s1/events", {"Last-Event-ID": "abc"}, 400),
     ],
 )

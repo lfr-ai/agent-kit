@@ -30,17 +30,16 @@ reference, a template, or the neighboring skill that owns it.
 5. Define environments per [environments and approvals](references/environments-and-approvals.md):
    one GitHub environment per target, branch rules limited to the trunk,
    required reviewers with self-review prevention for production, and one
-   OIDC identity per environment whose trust names that environment's
-   subject (Azure federated credential, AWS role trust policy, or Google
-   Workload Identity Federation; see [cloud targets](references/cloud-targets.md)).
-   No long-lived cloud credentials in GitHub.
+   OIDC identity per environment whose Microsoft Entra federated credential
+   names that environment's subject (see [Azure targets](references/azure-targets.md)).
+   No long-lived Azure credentials (client secrets or `AZURE_CREDENTIALS`) in
+   GitHub.
 6. Choose the rollout strategy per [deployment strategies](references/deployment-strategies.md)
-   and the target's primitive per [cloud targets](references/cloud-targets.md):
-   revisions and traffic weights (Container Apps, Cloud Run), slots and swap
-   (App Service), the ECS canary, linear, or blue/green strategy, weighted
-   Lambda aliases, or a progressive-delivery controller on Kubernetes. Write
-   the abort signals and thresholds before the rollout and get the SLO
-   signals from `kit-observability`.
+   and the target's primitive per [Azure targets](references/azure-targets.md):
+   revisions and traffic weights (Container Apps), slots and swap (App
+   Service, Functions), or preview environments (Static Web Apps).
+   Write the abort signals and thresholds before the rollout and get the SLO signals from
+   `kit-observability`.
 7. Check every data, schema, and event change for compatibility with both
    running versions (expand, migrate, contract); hand the migration plan to
    `kit-database-migrations`.
@@ -58,11 +57,9 @@ reference, a template, or the neighboring skill that owns it.
     memory: [CI](assets/workflows/ci.yml.template),
     [Container Apps CD](assets/workflows/cd-container-apps.yml.template),
     [App Service slots CD](assets/workflows/cd-app-service-slots.yml.template),
-    [reusable deploy](assets/workflows/reusable-deploy.yml.template),
-    [rollback](assets/workflows/rollback.yml.template),
-    [Amazon ECS CD](assets/workflows/cd-aws-ecs.yml.template), and
-    [Cloud Run CD](assets/workflows/cd-gcp-cloud-run.yml.template). Replace
-    every `PIN_FULL_COMMIT_SHA` with a reviewed full commit SHA.
+    [reusable deploy](assets/workflows/reusable-deploy.yml.template), and
+    [rollback](assets/workflows/rollback.yml.template). Replace every
+    `PIN_FULL_COMMIT_SHA` with a reviewed full commit SHA.
 11. Run the [delivery checker](assets/check_delivery_workflow.py) on the
     changed workflows and record its output:
 
@@ -79,13 +76,10 @@ reference, a template, or the neighboring skill that owns it.
     [deploy gate checklist](assets/deploy-gate-checklist.md.template); for
     fixed release windows, use the [release train](assets/release-train.md.template)
     and keep its hotfix rules.
-13. When Kubernetes runs a GitOps controller, follow [GitOps](references/gitops.md):
-    promotion and rollback are reviewed changes to the environment overlay,
-    and drift is alerted.
-14. Measure delivery per service with the
+13. Measure delivery per service with the
     [DORA metrics script](assets/dora-metrics.py.template) from exported
     deployment records plus incident data, and read it next to the SLO.
-15. Hand changes to repository settings, environments, identities, and any
+14. Hand changes to repository settings, environments, identities, and any
     real deployment to the named operator. Never trigger a deploy, approve an
     environment, or run a rollback against a shared environment from an
     authoring session.
@@ -96,7 +90,7 @@ reference, a template, or the neighboring skill that owns it.
       with a verified provenance attestation; no deploy job builds.
 - [ ] Every deploy job `needs` the job that built, tested, or verified the
       artifact, has `timeout-minutes`, and never cancels in progress.
-- [ ] Cloud access uses OIDC with an environment-scoped subject and
+- [ ] Azure access uses OIDC with an environment-scoped subject and
       `id-token: write` only on the jobs that need it.
 - [ ] Production has required reviewers, self-review prevention, trunk-only
       branch rules, and no administrator bypass.
@@ -111,6 +105,9 @@ reference, a template, or the neighboring skill that owns it.
       incident data for one service.
 
 ## Out of scope
+
+Kubernetes/AKS, kubectl, Helm, and cluster GitOps are not currently supported;
+future support requires a separately reviewed opt-in package.
 
 Workflow and template checks are static. They do not prove that environments,
 protection rules, federated credentials, or Azure resources are configured as

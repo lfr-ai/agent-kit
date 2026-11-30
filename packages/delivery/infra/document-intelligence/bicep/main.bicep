@@ -83,6 +83,8 @@ param name string
 param stage string
 
 @description('Object (principal) ID of the existing app identity that analyzes documents.')
+@minLength(36)
+@maxLength(36)
 param principalId string
 
 @description('Private networking; required in staging and production. Public network access is disabled unless allowPublicNetworkAccess is set.')

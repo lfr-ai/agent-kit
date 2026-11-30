@@ -100,8 +100,8 @@ version and record it as part of the scorer version.
 ## Primary sources
 
 - [Langfuse datasets](https://langfuse.com/docs/evaluation/experiments/datasets)
-- [OpenAI evaluation best practices](https://platform.openai.com/docs/guides/evaluation-best-practices)
-- [Anthropic: define success criteria and build evaluations](https://docs.anthropic.com/en/docs/test-and-evaluate/develop-tests)
+- [Microsoft: evaluation in Microsoft Foundry](https://learn.microsoft.com/azure/foundry/concepts/evaluation-overview)
+- [Microsoft: observability and evaluation stages in generative AI](https://learn.microsoft.com/azure/foundry/concepts/observability)
 - [Ragas metrics overview](https://docs.ragas.io/en/stable/concepts/metrics/available_metrics/)
 - [OWASP Top 10 for LLM applications](https://genai.owasp.org/llm-top-10/)
 - [NIST AI 600-1 Generative AI profile](https://www.nist.gov/publications/artificial-intelligence-risk-management-framework-generative-artificial-intelligence)

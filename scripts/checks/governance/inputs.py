@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from enum import Enum, unique
+from enum import StrEnum, unique
 from typing import TYPE_CHECKING, override
 
 import yaml
@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 
 
 @unique
-class GovernanceIssue(Enum):
+class GovernanceIssue(StrEnum):
     """Stable diagnostics for malformed governance input."""
 
     DUPLICATE_WORKFLOW_KEY = "workflow contains a duplicate or non-string key"

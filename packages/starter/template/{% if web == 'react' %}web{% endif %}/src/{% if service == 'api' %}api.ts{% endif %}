@@ -1,0 +1,20 @@
+// Same-origin API calls. In development, Vite proxies these paths to the local API.
+const READINESS_TIMEOUT_MS = 5_000;
+
+export type Readiness = "ready" | "unavailable";
+
+/** Reports whether the API can serve traffic; aborting `signal` rejects instead. */
+export async function checkReadiness(signal: AbortSignal): Promise<Readiness> {
+  try {
+    const response = await fetch("/health/ready", {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.any([signal, AbortSignal.timeout(READINESS_TIMEOUT_MS)]),
+    });
+    return response.ok ? "ready" : "unavailable";
+  } catch (error) {
+    if (signal.aborted) {
+      throw error;
+    }
+    return "unavailable";
+  }
+}

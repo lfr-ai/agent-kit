@@ -12,7 +12,9 @@ beforeAll(() => {
   const proto = HTMLDialogElement.prototype;
   proto.showModal = function showModal(this: HTMLDialogElement) {
     this.setAttribute("open", "");
-    const focusable = this.querySelector<HTMLElement>("[autofocus], button, input, select, textarea, a[href]");
+    const focusable = this.querySelector<HTMLElement>(
+      "[autofocus], button, input, select, textarea, a[href]",
+    );
     focusable?.focus();
   };
   proto.close = function close(this: HTMLDialogElement) {

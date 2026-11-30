@@ -1,14 +1,16 @@
 # HTTP middleware
 
-`create_app` always installs request correlation and access logging. Rate
-limiting is opt-in. All three are pure ASGI middleware, so they do not buffer
-bodies or break streaming responses. Tracing is described in
-[telemetry.md](telemetry.md).
+`create_app` always installs request correlation, security headers, access
+logging and a request body limit. Rate limiting is opt-in. All of them are pure
+ASGI middleware, so they do not buffer bodies or break streaming responses.
+Tracing is described in [telemetry.md](telemetry.md).
 
 ## Request correlation
 
-Every HTTP and WebSocket request gets a request ID, and every HTTP response
-returns it in `X-Request-ID`, including generic 500 responses.
+Every HTTP and WebSocket request entering the runtime stack gets a request ID,
+and every HTTP response from that stack returns it in `X-Request-ID`, including
+generic 500 responses. An outer wrapper can answer without entering the stack;
+see [CORS placement](#cors-placement).
 
 - The runtime keeps exactly one inbound `X-Request-ID` value when it is 1 to 128
   characters from `A-Z a-z 0-9 . _ : + / = -`. A missing, repeated, oversized
@@ -53,14 +55,61 @@ A handled failure (for example a 404 or 429) writes two records on purpose:
 `failure_reason`, while `runtime.http_request` is the access summary every
 request gets. Count requests from `runtime.http_request` only; use
 `runtime.problem` to find why one failed. A client's `instance` joins the two
-records through `request_id`.
+records through `request_id` when the logging handler has the
+`RequestContextFilter` installed. Access records include it directly; non-access
+records need the filter, as described in
+[Correlating every log record](#correlating-every-log-record).
+
+## Security headers
+
+Every HTTP response from the runtime stack, including problems and generic 500
+responses, gets these API-safe headers unless the route already set them:
+
+| Header | Value |
+| --- | --- |
+| `Cache-Control` | `no-store` |
+| `Content-Security-Policy` | `default-src 'none'; frame-ancestors 'none'` |
+| `Referrer-Policy` | `no-referrer` |
+| `Strict-Transport-Security` | `max-age=31536000` |
+| `X-Content-Type-Options` | `nosniff` |
+| `X-Frame-Options` | `DENY` |
+
+They suit a JSON API. A route that serves HTML or cacheable content sets its own
+`Content-Security-Policy` or `Cache-Control`, and the runtime keeps it.
+Browsers ignore HSTS over plain HTTP, so it is sent even when TLS ends at the
+ingress.
+
+## Request body limit
+
+`RuntimeConfig.max_request_body_bytes` (default 2.5 MiB, the same as Django's
+`DATA_UPLOAD_MAX_MEMORY_SIZE`) is an app-wide limit, not a per-route setting.
+A single ASCII-decimal `Content-Length` over the limit gets a 413 problem with
+`code: content_too_large` before the downstream app runs. Leading zeroes are
+normalized before comparing the declared size; arbitrarily long oversized
+decimals are rejected without converting them to an integer.
+
+Bodies are counted without buffering only as the downstream app reads from
+`receive`, regardless of the declared length. The read crossing the limit raises
+the 413 error for the problem handlers. A body the downstream app never reads
+cannot be checked this way. Application middleware earlier in the stack may
+already have read the body before either check runs.
+
+For example, raising the limit to support uploads affects the whole app:
+
+```python
+config = RuntimeConfig(max_request_body_bytes=20 * 1024 * 1024)
+```
+
+The starter maps it to `APP_MAX_REQUEST_BODY_BYTES`.
 
 ## Middleware ownership
 
 | Component | Purpose | Runs where | Default | Platform equivalent? |
 | --- | --- | --- | --- | --- |
-| Request correlation | `X-Request-ID` on every response and log record | In the app | Always on | No. Ingress does not replace it |
+| Request correlation | `X-Request-ID` on runtime responses; context for opt-in log filters | In the app | Always on | No. Ingress does not replace it |
+| Security headers | API-safe browser hardening on every response | In the app | Always on | No. Container Apps ingress adds none |
 | Access logging | One sanitized record per request with the route template | In the app | Always on | No. Platform request metrics carry no route template or request ID |
+| Body limit | 413 for oversized request bodies | In the app | Always on, 2.5 MiB | Partly. A WAF body limit only covers inspected traffic |
 | Problem handlers | RFC 9457 error bodies and `runtime.problem` records | In the app | Always on | No |
 | `BearerGuard` | Authorization | In the app | Only where an application adds it | No |
 | Rate limiting | Per-user, per-tenant or per-client quotas | In the app | Off; opt-in with `APP_RATE_LIMIT` | Partly. IP-based WAF limits and platform request counts are not an app rate limiter |
@@ -87,9 +136,15 @@ template. With tracing enabled, the server span's `http.route` contains it.
 
 ## Correlating every log record
 
-`RequestContextFilter` adds `request_id` and `trace_id` to any record; both are
-`None` outside a request or active span. Attach it to handlers, not loggers, so
-records from library loggers are covered too:
+`create_app` binds correlation context but does not configure logging handlers.
+The starter's `configure_logging()` installs `RequestContextFilter` through
+`platform_kit_runtime.logging.configure_console_logging()`. Without that startup
+configuration or an equivalent filter, non-access records do not automatically
+carry request correlation.
+
+`RequestContextFilter` adds `request_id` and `trace_id` to records passing through
+it; both are `None` outside a request or active span. For custom logging, attach
+it to handlers, not loggers, so records from library loggers are covered too:
 
 ```python
 import logging.config
@@ -125,23 +180,45 @@ From outermost to innermost:
 
 1. FastAPI's server span, only when tracing is enabled.
 2. Request correlation.
-3. Access logging.
-4. Starlette's 500 boundary.
-5. Middleware the application adds after `create_app`; the last one added
+3. Security headers.
+4. Access logging.
+5. Starlette's 500 boundary.
+6. Middleware the application adds after `create_app`; the last one added
    runs first.
-6. Rate limiting, when configured.
-7. Exception and problem handlers.
-8. The router.
+7. Rate limiting, when configured.
+8. Request body limit.
+9. Exception and problem handlers.
+10. The router.
 
-Correlation and access logging sit outside the 500 boundary, so unhandled
-errors are logged with their request ID and status. Rate limiting runs after
-the application's middleware, so an authentication middleware added after
-`create_app` can set the principal it is keyed by.
+Correlation, security headers and access logging sit outside the 500 boundary,
+so unhandled errors are logged with their request ID and status and still get
+the headers. Rate limiting runs after the application's middleware, so an
+authentication middleware added after `create_app` can set the principal it is
+keyed by. The standard `BearerGuard` and `SessionGuard` are FastAPI dependencies:
+they run in the router, after the limiter, and do not establish its principal.
+Principal-based quotas therefore need a pre-limiter `AuthenticationMiddleware`
+(or equivalent) that sets an authenticated Starlette user in `scope["user"]`.
+
+The body limit runs inside the rate limiter, so rejected requests never reach
+its downstream body reader. Earlier application middleware may already have
+read the body.
+
+### CORS placement
+
+`app.add_middleware(CORSMiddleware, ...)` installs caller-owned CORS inside the
+500 boundary. It can decorate handled responses, but not an unhandled 500
+generated by that outer boundary.
+
+Wrapping the entire runtime app in `CORSMiddleware` can decorate those unhandled
+500 responses. However, a preflight answered by that outer wrapper bypasses the
+runtime stack, including request correlation, access logging, security headers,
+rate limiting and the body limit. Choose placement with that trade-off in mind;
+the runtime does not install CORS.
 
 ## Rate limiting
 
-Set a fixed-window policy. Limits apply per client, and health routes and
-WebSocket connections are exempt.
+Set an app-wide fixed-window policy shared across routes per client, not a
+separate quota per route. Health routes and WebSocket connections are exempt.
 
 ```python
 from platform_kit_runtime import RuntimeConfig, create_app
@@ -162,7 +239,8 @@ app = create_app(
 
 - **Authenticated principal.** If a Starlette `AuthenticationMiddleware`
   (or another middleware) sets an authenticated `BaseUser` in
-  `scope["user"]`, the key is its `identity`.
+  `scope["user"]` before the limiter runs, the key is its `identity`. Route
+  dependencies such as `BearerGuard` and `SessionGuard` run too late.
 - **Client IP otherwise.** With `trusted_proxy_hops=0` (the default), the key
   is the connection's peer address and `X-Forwarded-For` is ignored. Set it to
   the number of reverse proxies in front of the app that append to
@@ -177,6 +255,11 @@ default `trusted_proxy_hops=0` every client shares one key. Before enabling
 proxy hops. `X-Forwarded-For` is honored only when the hop count is above 0 and
 the header has at least that many entries. Rate limiting is never switched on
 by the platform or by Azure environment variables.
+The hop count is not a trusted-peer allowlist. Only enable it when network
+controls prevent direct access to the application and the trusted proxy
+sanitizes or appends the expected forwarding entries. Test the actual server's
+forwarded-header handling too: it may already have rewritten the ASGI client
+address before the runtime sees it.
 Keys are hashed with SHA-256 before they reach a store, so stores never hold raw
 addresses or principals.
 
@@ -252,8 +335,11 @@ the store.
 If the store raises `RateLimitStoreError`, the request proceeds without
 RateLimit headers and the runtime logs one `runtime.rate_limit_unavailable`
 warning. This is deliberate: an outage of the counter store must not take the
-API down. If you need to fail closed, implement the `RateLimitStore` protocol
-in the application or enforce the limit at the gateway.
+API down. Implementing another `RateLimitStore` does not change this policy:
+the service catches the same error from every store. If a quota must fail
+closed, enforce it through a separate application boundary or gateway with
+an explicit unavailable response and outage tests. Do not synthesize successful
+counter values or raise HTTP exceptions from a storage adapter.
 
 ### Limitations
 

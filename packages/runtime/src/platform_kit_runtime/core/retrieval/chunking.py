@@ -14,7 +14,7 @@ _MAX_FENCE_INDENT = 3
 _HEADING = re.compile(r" {0,3}(?P<marks>#{1,6})(?:[ \t]+(?P<title>.*))?")
 _CLOSING_HASHES = re.compile(r"(?:^|[ \t]+)#+$")
 _FENCE = re.compile(r" {0,3}(`{3,}|~{3,})")
-_COMMENT = re.compile(r"[ \t]*<!--(?:(?!-->).)*-->")
+_COMMENT = re.compile(r"[ \t]*<!--(?:(?!--!?>).)*--!?>", re.DOTALL)
 # Split preference: line break, then sentence end, then any whitespace.
 _BOUNDARIES = (re.compile(r"\n"), re.compile(r"(?<=[.!?])\s"), re.compile(r"\s"))
 _WORD_START = re.compile(r"(?<!\S)\S")

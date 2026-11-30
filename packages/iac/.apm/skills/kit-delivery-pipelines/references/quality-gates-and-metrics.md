@@ -134,7 +134,7 @@ reviewed.
 ## Sources
 
 - <https://dora.dev/guides/dora-metrics/>
-- <https://cloud.google.com/blog/products/devops-sre/announcing-dora-2021-accelerate-state-of-devops-report>
+- <https://dora.dev/research/2021/>
 - <https://docs.github.com/en/rest/deployments/deployments>
 - <https://docs.github.com/en/rest/deployments/statuses>
 - <https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks>

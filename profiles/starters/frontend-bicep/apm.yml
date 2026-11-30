@@ -50,7 +50,7 @@
       {
         "args": [
           "--bun",
-          "@playwright/mcp@0.0.80",
+          "@playwright/mcp@0.0.85",
           "--isolated",
           "--headless"
         ],
@@ -62,7 +62,7 @@
       {
         "args": [
           "--bun",
-          "chrome-devtools-mcp@1.9.0",
+          "chrome-devtools-mcp@1.12.0",
           "--isolated",
           "--headless",
           "--no-usage-statistics",
@@ -76,7 +76,7 @@
       {
         "args": [
           "--bun",
-          "shadcn@4.21.0",
+          "shadcn@4.23.0",
           "mcp"
         ],
         "command": "bunx",

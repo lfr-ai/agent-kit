@@ -296,10 +296,14 @@ def test_traefik_template_separates_streaming_route() -> None:
     assert "buffering" in middlewares["body-limit"]
     assert "body-limit" in routers["app"]["middlewares"]
     assert "body-limit" not in routers["app-events"]["middlewares"]
-    assert services["app"]["loadBalancer"]["healthCheck"]["path"] == "/readyz"
+    assert services["app"]["loadBalancer"]["healthCheck"]["path"] == "/health/ready"
     streaming = services["app-streaming"]["loadBalancer"]
     assert streaming["responseForwarding"]["flushInterval"] == "-1"
-    assert loaded["tls"]["options"]["default"]["minVersion"] == "VersionTLS12"
+    tls_default = loaded["tls"]["options"]["default"]
+    assert tls_default.get("minVersion", "VersionTLS12") in {
+        "VersionTLS12",
+        "VersionTLS13",
+    }
     for router in routers.values():
         assert router["tls"]["certResolver"] == "acme"
 
@@ -312,13 +316,15 @@ def test_caddyfile_template_is_balanced_and_hardened() -> None:
     assert code.count("{") == code.count("}")
     for expected in (
         "trusted_proxies static",
-        "protocols tls1.2 tls1.3",
+        "trusted_proxies_strict",
         "max_size 10MB",
         "flush_interval -1",
-        "health_uri /readyz",
+        "health_uri /health/ready",
         "-Server",
     ):
         assert expected in code
+    assert "tls1.0" not in code
+    assert "tls1.1" not in code
 
 
 # check_sshd_config.py
@@ -561,6 +567,56 @@ def test_observability_compose_pins_images_and_binds_locally() -> None:
     otlp = prometheus["otlp"]
     assert isinstance(otlp, dict)
     assert "promote_resource_attributes" in otlp
+
+
+# Container templates
+
+
+def test_container_compose_base_is_unexposed_and_override_adds_local_access() -> None:
+    root = _SKILLS / "kit-containers/assets/templates"
+    base = yaml.safe_load((root / "compose.yaml.template").read_text(encoding="utf-8"))
+    override = yaml.safe_load(
+        (root / "compose.override.yaml.template").read_text(encoding="utf-8")
+    )
+    assert set(override) == {"services"}
+    assert set(override["services"]) <= set(base["services"])
+    for name, service in base["services"].items():
+        assert "ports" not in service, name
+    api = base["services"]["api"]
+    assert api["read_only"] is True
+    assert api["init"] is True
+    assert api["cap_drop"] == ["ALL"]
+    assert api["security_opt"] == ["no-new-privileges:true"]
+    assert api["tmpfs"]
+    assert api["healthcheck"]["test"]
+    assert "OTEL_EXPORTER_OTLP_ENDPOINT" not in api["environment"]
+    database = base["services"]["db"]
+    assert database["security_opt"] == ["no-new-privileges:true"]
+    assert set(override["services"]) == {"api", "db"}
+    assert "OTEL_EXPORTER_OTLP_ENDPOINT" not in override["services"]["api"].get(
+        "environment", {}
+    )
+    for name, service in override["services"].items():
+        assert set(service) <= {"environment", "ports"}, name
+        assert all(
+            port.startswith("127.0.0.1:") for port in service.get("ports", [])
+        ), name
+
+
+def test_container_compose_secret_files_point_at_mounted_secret_names() -> None:
+    base = yaml.safe_load(
+        (_SKILLS / "kit-containers/assets/templates/compose.yaml.template").read_text(
+            encoding="utf-8"
+        )
+    )
+    for name, service in base["services"].items():
+        mounted = {f"/run/secrets/{secret}" for secret in service.get("secrets", [])}
+        referenced = {
+            value
+            for key, value in service.get("environment", {}).items()
+            if key.endswith("_FILE")
+        }
+        assert referenced <= mounted, name
 
 
 # Infra review

@@ -1,0 +1,88 @@
+"""JSON views and error handlers for an API-only Django project.
+
+Copy into ``src/app/views.py``. Views stay thin: parse, call one application
+service, map the result. Error handlers return ``application/problem+json``
+without exception text; Django uses them only while ``DEBUG`` is false, except
+``permission_denied``, which also serves CSRF failures (``CSRF_FAILURE_VIEW``).
+Views authenticated by a bearer token, never by cookies, add ``csrf_exempt``;
+cookie-authenticated views keep CSRF protection.
+"""
+
+from http import HTTPStatus
+
+from django.http import HttpRequest, JsonResponse
+from django.views.decorators.http import require_GET
+
+_PROBLEM = "application/problem+json"
+
+
+def problem(status: HTTPStatus) -> JsonResponse:
+    """Return a minimal RFC 9457 problem response for ``status``."""
+    body = {"type": "about:blank", "title": status.phrase, "status": status.value}
+    return JsonResponse(
+        body,
+        status=status,
+        content_type=_PROBLEM,
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@require_GET
+def version(request: HttpRequest) -> JsonResponse:
+    """Return the API version; replace with real resources."""
+    del request
+    return JsonResponse({"version": "1"})
+
+
+def bad_request(request: HttpRequest, exception: Exception) -> JsonResponse:
+    """Handle ``handler400``; the request and exception stay out of the body.
+
+    Args:
+        request (HttpRequest): Rejected request.
+        exception (Exception): Cause raised by Django.
+
+    Returns:
+        A 400 problem response.
+    """
+    del request, exception
+    return problem(HTTPStatus.BAD_REQUEST)
+
+
+def permission_denied(
+    request: HttpRequest,
+    exception: Exception | None = None,
+    *,
+    reason: str | None = None,
+) -> JsonResponse:
+    """Handle ``handler403`` and ``CSRF_FAILURE_VIEW``; no cause reaches the body.
+
+    Args:
+        request (HttpRequest): Rejected request.
+        exception (Exception | None): Cause passed by ``handler403``.
+        reason (str | None): CSRF failure reason passed by ``CsrfViewMiddleware``.
+
+    Returns:
+        A 403 problem response.
+    """
+    del request, exception, reason
+    return problem(HTTPStatus.FORBIDDEN)
+
+
+def not_found(request: HttpRequest, exception: Exception) -> JsonResponse:
+    """Handle ``handler404``; the path is never echoed.
+
+    Args:
+        request (HttpRequest): Unmatched request.
+        exception (Exception): ``Http404`` or ``Resolver404`` raised by Django.
+
+    Returns:
+        A 404 problem response.
+    """
+    del request, exception
+    return problem(HTTPStatus.NOT_FOUND)
+
+
+def server_error(request: HttpRequest) -> JsonResponse:
+    """Handle ``handler500``; Django has already logged the exception."""
+    del request
+    return problem(HTTPStatus.INTERNAL_SERVER_ERROR)

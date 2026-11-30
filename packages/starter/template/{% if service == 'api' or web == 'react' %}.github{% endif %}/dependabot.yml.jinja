@@ -1,0 +1,110 @@
+# Keeps pins current: SHA-pinned actions, the Python lock
+{%- if service == 'api' %}, digest-pinned base images{% endif %}
+{%- if web == 'react' %}, the web app's Bun lock{% endif %}.
+# Each update arrives as a reviewable pull request.
+# Toolkit pins (reusable workflows, IaC modules, provider and tool versions) move
+# together with kit_commit through `copier update`, never one file at a time.
+# Dependency PRs get Conventional Commit prefixes (build; ci for Actions), like other commits.
+version: 2
+
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    # Let new releases settle before proposing them; security updates are exempt.
+    cooldown:
+      default-days: 14
+    commit-message:
+      prefix: ci
+      include: scope
+    labels: [dependencies, ci]
+    ignore:
+      - dependency-name: lfr-ai/agent-kit*
+    groups:
+      github-actions:
+        patterns: ["*"]
+
+{%- if service == 'api' %}
+
+  # Refreshes the @sha256 digests in the Dockerfile.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    commit-message:
+      prefix: build
+      include: scope
+    labels: [dependencies]
+    groups:
+      base-images:
+        patterns: ["*"]
+{%- endif %}
+{% if service == 'api' and (data == 'postgresql' or cache == 'redis') %}
+
+  # Refreshes the @sha256 digests of the local service images in compose.yaml.
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    commit-message:
+      prefix: build
+      include: scope
+    labels: [dependencies]
+    groups:
+      compose-images:
+        patterns: ["*"]
+{% endif %}
+
+  # pyproject.toml and uv.lock are updated together.
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    commit-message:
+      prefix: build
+      include: scope
+    labels: [dependencies]
+{%- if service == 'api' %}
+    ignore:
+      # uv_build moves with the Dockerfile's uv pin and required-version, not on its own.
+      - dependency-name: uv-build
+{%- endif %}
+    groups:
+      python-security:
+        applies-to: security-updates
+        patterns: ["*"]
+      python-dependencies:
+        update-types: [minor, patch]
+        patterns: ["*"]
+{%- if web == 'react' %}
+
+  # web/package.json and web/bun.lock are updated together.
+  - package-ecosystem: bun
+    directory: /web
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    commit-message:
+      prefix: build
+      include: scope
+    labels: [dependencies]
+    ignore:
+      # Node type definitions follow the engines floor in web/package.json.
+      - dependency-name: "@types/node"
+        update-types: [version-update:semver-major]
+    groups:
+      web-security:
+        applies-to: security-updates
+        patterns: ["*"]
+      web-dependencies:
+        update-types: [minor, patch]
+        patterns: ["*"]
+{%- endif %}

@@ -19,7 +19,6 @@ on:
       base-url:
         description: URL of a deployed environment, exported as BASE_URL for the smoke and e2e tasks.
         type: string
-        default: ""
       working-directory:
         description: Directory containing pyproject.toml, uv.lock and Taskfile.yml.
         type: string
@@ -43,6 +42,7 @@ jobs:
     timeout-minutes: ${{ inputs.timeout-minutes }}
     defaults:
       run:
+        # Explicit bash adds --noprofile --norc -o pipefail (default: bash -e).
         shell: bash
         working-directory: ${{ inputs.working-directory }}
     steps:

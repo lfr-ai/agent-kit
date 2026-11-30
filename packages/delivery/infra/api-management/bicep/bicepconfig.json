@@ -1,8 +1,6 @@
 {
   "analyzers": {
     "core": {
-      "enabled": true,
-      "verbose": false,
       "rules": {
         "no-hardcoded-location": { "level": "error" },
         "no-unused-params": { "level": "error" },

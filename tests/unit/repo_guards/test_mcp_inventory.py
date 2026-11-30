@@ -1,13 +1,20 @@
 """Consistency of the MCP inventory across policy, manifests, native files and docs."""
 
+from __future__ import annotations
+
 import json
 from pathlib import Path
 import re
+from typing import TYPE_CHECKING
 
+from apm_cli.policy.parser import load_policy
 import yaml
 
 from agent_kit.application.catalog import policy
 from agent_kit.core.executables import mcp_issues
+
+if TYPE_CHECKING:
+    from agent_kit.core.models import Finding
 
 _ROOT = Path(__file__).resolve().parents[3]
 _PACKAGES = sorted((_ROOT / "packages").glob("*/apm.yml"))
@@ -62,7 +69,10 @@ def test_allow_list_is_exactly_the_declared_servers() -> None:
 
 
 def test_generated_policy_matches_the_repository_policy() -> None:
-    assert policy.POLICY["mcp"] == _policy()["mcp"]
+    findings: list[Finding] = []
+
+    assert policy.policy_mapping(_policy(), "apm-policy.yml", findings)
+    assert findings == []
     assert list(policy.MCP_ALLOWED) == _allowed()
 
 
@@ -104,8 +114,11 @@ def test_workspace_manifests_carry_no_credentials() -> None:
 
 def test_policy_restricts_transport_and_transitive_trust() -> None:
     mcp = _mcp_policy()
+    runtime, warnings = load_policy(_ROOT / "apm-policy.yml")
 
-    assert mcp["trust_transitive"] is False
+    assert warnings == []
+    assert runtime.enforcement == "block"
+    assert runtime.mcp.trust_transitive is False
     assert mcp["self_defined"] == "allow"
     assert mcp["transport"] == {"allow": ["http", "stdio"]}
 

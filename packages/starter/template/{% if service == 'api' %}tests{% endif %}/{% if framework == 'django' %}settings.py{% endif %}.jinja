@@ -1,0 +1,34 @@
+"""Test settings: synthetic environment values, then the production settings.
+
+pytest-django imports this module (``DJANGO_SETTINGS_MODULE`` in pytest.ini)
+before any fixture runs. Discard inherited configuration and disable dotenv
+before importing production settings; no developer database or exporter is used.
+"""
+
+import os
+
+from app.environment import Settings
+
+for _name in tuple(os.environ):
+    if _name.startswith(("APP_", "AZURE_", "OTEL_", "APPLICATIONINSIGHTS_")):
+        del os.environ[_name]
+Settings.model_config["env_file"] = None
+os.environ.update(
+    APP_ENVIRONMENT="test",
+    APP_ALLOWED_HOSTS='["testserver"]',
+)
+{%- if data == 'postgresql' %}
+os.environ.update(
+    {
+        "APP_POSTGRES_HOST": "127.0.0.1",
+        "APP_POSTGRES_DATABASE": "synthetic_database",
+        "APP_POSTGRES_USER": "synthetic_user",
+        "APP_POSTGRES_PASSWORD": "synthetic-test-password",
+        "APP_POSTGRES_REQUIRE_TLS": "true",
+        # Not the default, so tests prove the settings read the environment.
+        "APP_POSTGRES_STATEMENT_TIMEOUT_MS": "30000",
+    }
+)
+{%- endif %}
+
+from app.settings import *  # noqa: E402, F403 - isolate sources before loading Django

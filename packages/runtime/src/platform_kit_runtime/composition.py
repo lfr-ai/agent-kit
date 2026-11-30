@@ -13,6 +13,7 @@ from platform_kit_runtime.core.rate_limit import RateLimitStore
 from platform_kit_runtime.core.readiness import ReadinessProbe
 from platform_kit_runtime.infrastructure.rate_limit.memory import InMemoryRateLimitStore
 from platform_kit_runtime.infrastructure.telemetry import tracing_available
+from platform_kit_runtime.presentation.body_limit import RequestBodyLimitMiddleware
 from platform_kit_runtime.presentation.health import install_health_routes
 from platform_kit_runtime.presentation.middleware import (
     RuntimeFastAPI,
@@ -33,12 +34,14 @@ def create_app(
 ) -> FastAPI:
     """Create an independent ASGI application with health routes and safe errors.
 
-    Every app correlates requests and writes one access record per request.
-    From outermost to innermost, a request passes FastAPI's server span when
-    tracing is on, request correlation, access logging, the 500 boundary,
-    middleware the caller adds later, rate limiting when configured, the
-    problem handlers and the router. Later middleware therefore runs before
-    rate limiting and can authenticate the principal it is keyed by.
+    Every app correlates requests, adds baseline security headers, limits
+    request bodies to ``config.max_request_body_bytes`` and writes one access
+    record per request. From outermost to innermost, a request passes
+    FastAPI's server span when tracing is on, request correlation, security
+    headers, access logging, the 500 boundary, middleware the caller adds
+    later, rate limiting when configured, the body limit, the problem handlers
+    and the router. Later middleware therefore runs before rate limiting and
+    can authenticate the principal it is keyed by.
 
     Args:
         config (RuntimeConfig): Explicit validated settings; no environment,
@@ -79,6 +82,9 @@ def create_app(
     )
     install_problem_handlers(app=app)
     install_health_routes(app=app, readiness=readiness)
+    app.add_middleware(
+        RequestBodyLimitMiddleware, max_body_bytes=config.max_request_body_bytes
+    )
     if config.rate_limit is not None:
         store = (
             InMemoryRateLimitStore() if rate_limit_store is None else rate_limit_store

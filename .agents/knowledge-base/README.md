@@ -4,8 +4,9 @@
 - [Design decisions](design-decisions.md): Indexed decisions with status and enforcing source.
 - [Glossary](glossary.md): APM, bundle, profile, composition, provenance, drift,
   native projection, session selection and related terms.
-- [Flows](flows.md): Check, compose, provenance, apm-check, roles render, hook,
-  smoke and release as ordered steps with diagrams.
+- [Flows](flows.md): Source validation, selection and composition, provenance,
+  roles render, session-context, edit-feedback and answer-guard hooks, APM smoke
+  and release as ordered steps with diagrams.
 - [Decision log](../../memories/decisions.md): Dated, evidenced decision records.
 - [PROJECT.md](../../PROJECT.md): Commands and actual toolchain.
 - [Policy](../../docs/policy.md): Governance boundaries.

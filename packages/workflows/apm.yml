@@ -1,8 +1,12 @@
 name: agent-kit-workflows
 version: "0.1.0"
 license: MIT
-description: Optional change planning, graph analysis, and focused review workflows.
+description: Workflow guidance for specifications, codebase audits, graph analysis and simplification reviews.
+# Deploys native output for GitHub Copilot and Claude Code.
 targets: [copilot, claude]
+# Shipped folders, listed explicitly as apm-policy.yml requires.
 includes: [.apm/instructions/, .apm/prompts/, .apm/skills/]
 dependencies: {}
+# This applies only when installed as the root package, as in apm:smoke.
+# The empty block enables APM's approval gate for dependency hooks and MCP servers.
 executables: {}

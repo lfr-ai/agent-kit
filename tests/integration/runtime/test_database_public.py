@@ -2,8 +2,6 @@
 
 import asyncio
 from collections.abc import Callable
-import subprocess
-import sys
 
 from azure.core.credentials import AccessToken
 from azure.identity.aio import DefaultAzureCredential, ManagedIdentityCredential
@@ -11,6 +9,7 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient, Response
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
+from tests.integration.runtime.probes import run_isolated
 
 from platform_kit_runtime import RuntimeConfig, create_app
 from platform_kit_runtime import database as public
@@ -22,8 +21,6 @@ from platform_kit_runtime.database import (
     create_database,
     transaction,
 )
-
-pytestmark = pytest.mark.integration
 
 _SENSITIVE_VALUE = "synthetic-database-secret"
 _SENSITIVE_BEARER = "synthetic-entra-token"
@@ -142,16 +139,6 @@ def test_session_dependency_transaction_and_lifespan() -> None:
 
     assert isinstance(database.probe, DatabaseReadinessProbe)
     assert database.engine.pool is not original_pool
-
-
-def run_isolated(script: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(  # noqa: S603 - fixed offline interpreter probe
-        [sys.executable, "-I", "-c", script],
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
 
 
 _BLOCKER = """

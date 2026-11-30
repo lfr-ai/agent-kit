@@ -23,8 +23,10 @@ _FIELDS = {
     "security_contact",
     "conduct_contact",
 }
-_OWNER = re.compile(r"@[A-Za-z0-9][A-Za-z0-9-]{0,38}(?:/[A-Za-z0-9][A-Za-z0-9_-]*)?\Z")
-_REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]+\Z")
+_MAX_GITHUB_LOGIN_CHARS = 39
+_GITHUB_LOGIN = rf"[A-Za-z0-9][A-Za-z0-9-]{{0,{_MAX_GITHUB_LOGIN_CHARS - 1}}}"
+_OWNER = re.compile(rf"@{_GITHUB_LOGIN}(?:/[A-Za-z0-9][A-Za-z0-9_-]*)?\Z")
+_REPOSITORY = re.compile(rf"{_GITHUB_LOGIN}/[A-Za-z0-9_.-]+\Z")
 
 
 @dataclass(frozen=True, kw_only=True, slots=True)

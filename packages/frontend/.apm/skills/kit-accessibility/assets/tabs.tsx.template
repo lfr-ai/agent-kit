@@ -2,7 +2,13 @@
 // Tabs following the WAI-ARIA Authoring Practices pattern: one tab stop for the
 // tablist (roving tabindex), arrow keys move between tabs, Home/End jump, and
 // selection follows focus (automatic activation) for cheap-to-render panels.
-import { useId, useRef, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
+import {
+  useId,
+  useRef,
+  type KeyboardEvent,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 
 export type TabItem = Readonly<{ id: string; label: string; panel: ReactNode }>;
 

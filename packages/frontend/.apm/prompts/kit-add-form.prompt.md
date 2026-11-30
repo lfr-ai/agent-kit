@@ -1,5 +1,5 @@
 ---
-description: Build or change a form with one schema, accessible fields, client and server validation, safe submission, and input preserved on failure.
+description: Build or change a form with one schema, accessible fields, validation, and input kept on failure.
 argument-hint: The form and its fields, e.g. "invoice address form"
 agent: agent
 ---

@@ -1,7 +1,5 @@
 """Check capability completeness, resource syntax, and editor task ownership."""
 
-from __future__ import annotations
-
 import argparse
 from pathlib import Path
 import sys

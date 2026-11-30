@@ -1,0 +1,642 @@
+"""Tests for ``chat.application.policies``; copy to ``tests/chat/test_policies.py``.
+
+Time, sleep and jitter are injected, so retries and deadlines are exercised
+without waiting.
+"""
+
+import asyncio
+from collections.abc import Coroutine
+
+from chat.application.policies import (
+    CircuitBreaker,
+    Price,
+    ResilientChatClient,
+    RetrySettings,
+    SpendBudget,
+    backoff_delay,
+)
+from chat.core import (
+    ChatClient,
+    ChatMessage,
+    Completion,
+    CompletionRequest,
+    LLMBudgetExceededError,
+    LLMCircuitOpenError,
+    LLMInvalidRequestError,
+    LLMRateLimitedError,
+    LLMTimeoutError,
+    LLMUnavailableError,
+    Role,
+)
+from chat.testing import ScriptedChatClient, completion
+import pytest
+
+
+class FakeClock:
+    """Monotonic clock advanced only by the fake sleep."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+        self.sleeps: list[float] = []
+
+    def __call__(self) -> float:
+        return self.now
+
+    async def sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+
+def _request(**overrides: object) -> CompletionRequest:
+    fields: dict[str, object] = {
+        "operation": "summarize-invoice",
+        "model": "summarizer",
+        "messages": (ChatMessage(role=Role.USER, content="Summarize invoice 42."),),
+        "max_output_tokens": 100,
+    }
+    fields.update(overrides)
+    return CompletionRequest(**fields)  # type: ignore[arg-type]  # mixed-type overrides
+
+
+def _client(
+    inner: ChatClient, clock: FakeClock, **kwargs: object
+) -> ResilientChatClient:
+    return ResilientChatClient(
+        inner,
+        clock=clock,
+        sleep=clock.sleep,
+        rng=lambda: 1.0,
+        **kwargs,  # type: ignore[arg-type]  # mixed-type parametrized client overrides
+    )
+
+
+def test_backoff_is_capped_exponential_with_full_jitter() -> None:
+    settings = RetrySettings(base_delay_s=0.5, max_delay_s=3.0)
+
+    assert [backoff_delay(n, settings, lambda: 1.0) for n in (1, 2, 3, 4)] == [
+        0.5,
+        1.0,
+        2.0,
+        3.0,
+    ]
+    assert backoff_delay(3, settings, lambda: 0.0) == 0.0
+
+
+def test_transient_errors_are_retried_then_succeed() -> None:
+    clock = FakeClock()
+    inner = ScriptedChatClient(
+        [LLMUnavailableError("down"), LLMTimeoutError("slow"), completion("ok")]
+    )
+
+    result = asyncio.run(_client(inner, clock).complete(_request()))
+
+    assert result.text == "ok"
+    assert result.attempts == 3
+    assert clock.sleeps == [0.5, 1.0]
+
+
+def test_permanent_errors_are_not_retried() -> None:
+    clock = FakeClock()
+    inner = ScriptedChatClient([LLMInvalidRequestError("bad")])
+
+    with pytest.raises(LLMInvalidRequestError):
+        asyncio.run(_client(inner, clock).complete(_request()))
+    assert len(inner.requests) == 1
+    assert clock.sleeps == []
+
+
+def test_retries_stop_at_max_attempts() -> None:
+    clock = FakeClock()
+    inner = ScriptedChatClient([LLMUnavailableError("down")] * 3)
+
+    with pytest.raises(LLMUnavailableError):
+        asyncio.run(
+            _client(inner, clock, retry=RetrySettings(max_attempts=3)).complete(
+                _request()
+            )
+        )
+    assert len(inner.requests) == 3
+
+
+def test_retry_after_is_honored_and_bounded() -> None:
+    clock = FakeClock()
+    inner = ScriptedChatClient(
+        [LLMRateLimitedError("slow down", retry_after_s=4.0), completion("ok")]
+    )
+
+    asyncio.run(_client(inner, clock).complete(_request()))
+    assert clock.sleeps == [4.0]
+
+    too_long = ScriptedChatClient(
+        [LLMRateLimitedError("slow down", retry_after_s=600.0)]
+    )
+    with pytest.raises(LLMRateLimitedError):
+        asyncio.run(_client(too_long, FakeClock()).complete(_request()))
+
+
+def test_attempt_timeout_shrinks_to_the_remaining_deadline() -> None:
+    clock = FakeClock()
+    inner = ScriptedChatClient([LLMUnavailableError("down"), completion("ok")])
+    settings = RetrySettings(total_deadline_s=10.0, base_delay_s=4.0, max_delay_s=4.0)
+
+    asyncio.run(
+        _client(inner, clock, retry=settings).complete(_request(timeout_s=30.0))
+    )
+
+    assert [request.timeout_s for request in inner.requests] == [10.0, 6.0]
+
+
+def test_retry_that_would_cross_the_deadline_is_not_attempted() -> None:
+    clock = FakeClock()
+    inner = ScriptedChatClient([LLMUnavailableError("down")])
+    settings = RetrySettings(total_deadline_s=1.0, base_delay_s=2.0, max_delay_s=2.0)
+
+    with pytest.raises(LLMUnavailableError):
+        asyncio.run(_client(inner, clock, retry=settings).complete(_request()))
+    assert clock.sleeps == []
+
+
+def test_budget_rejects_oversized_requests_before_any_call() -> None:
+    inner = ScriptedChatClient([])
+    budget = SpendBudget(max_tokens_per_request=50, max_total_usd=1.0, prices={})
+
+    with pytest.raises(LLMBudgetExceededError, match="per-request"):
+        asyncio.run(_client(inner, FakeClock(), budget=budget).complete(_request()))
+    assert inner.requests == []
+
+
+def test_budget_accounts_cost_from_the_price_table_and_stops_spending() -> None:
+    price = Price(input_per_million_usd=1_000_000.0, output_per_million_usd=0.0)
+    budget = SpendBudget(
+        max_tokens_per_request=1000, max_total_usd=10.0, prices={"summarizer": price}
+    )
+    inner = ScriptedChatClient([completion("ok", input_tokens=10, output_tokens=5)])
+    client = _client(inner, FakeClock(), budget=budget)
+
+    result = asyncio.run(client.complete(_request()))
+
+    assert result.cost_usd == pytest.approx(10.0)
+    assert budget.tokens == 15
+    with pytest.raises(LLMBudgetExceededError, match="exhausted"):
+        asyncio.run(client.complete(_request()))
+
+
+def test_circuit_opens_after_threshold_and_probes_after_cool_down() -> None:
+    clock = FakeClock()
+    breaker = CircuitBreaker(failure_threshold=2, reset_after_s=30.0, clock=clock)
+    inner = ScriptedChatClient(
+        [LLMUnavailableError("down"), LLMUnavailableError("down"), completion("ok")]
+    )
+    client = _client(inner, clock, breaker=breaker, retry=RetrySettings(max_attempts=1))
+
+    for _ in range(2):
+        with pytest.raises(LLMUnavailableError):
+            asyncio.run(client.complete(_request()))
+    assert breaker.is_open
+    with pytest.raises(LLMCircuitOpenError):
+        asyncio.run(client.complete(_request()))
+    assert len(inner.requests) == 2
+
+    clock.now += 31.0
+    assert asyncio.run(client.complete(_request())).text == "ok"
+    assert not breaker.is_open
+
+
+def test_only_one_probe_runs_and_stale_success_does_not_close_circuit() -> None:
+    async def scenario() -> None:
+        clock = FakeClock()
+        breaker = CircuitBreaker(failure_threshold=1, reset_after_s=1, clock=clock)
+        started = asyncio.Event()
+        releases = [asyncio.Event(), asyncio.Event(), asyncio.Event()]
+        calls = 0
+
+        class BlockingClient:
+            async def complete(self, request: CompletionRequest) -> object:
+                nonlocal calls
+                index = calls
+                calls += 1
+                started.set()
+                await releases[index].wait()
+                return completion("ok")
+
+        client = ResilientChatClient(
+            BlockingClient(), breaker=breaker, clock=clock,  # type: ignore[arg-type]  # structural test double
+            retry=RetrySettings(max_attempts=1),
+        )
+        stale = asyncio.create_task(client.complete(_request()))
+        await started.wait()
+        breaker.on_failure(breaker.before_call())
+        clock.now = 2
+        started.clear()
+        probe = asyncio.create_task(client.complete(_request()))
+        await started.wait()
+        with pytest.raises(LLMCircuitOpenError):
+            await asyncio.wait_for(client.complete(_request()), timeout=0.1)
+        releases[0].set()
+        await stale
+        with pytest.raises(LLMCircuitOpenError):
+            await asyncio.wait_for(client.complete(_request()), timeout=0.1)
+        releases[1].set()
+        await probe
+        assert not breaker.is_open
+
+    asyncio.run(scenario())
+
+
+def test_cancelled_probe_reopens_until_next_cool_down() -> None:
+    async def scenario() -> None:
+        clock = FakeClock()
+        breaker = CircuitBreaker(failure_threshold=1, reset_after_s=1, clock=clock)
+        started = asyncio.Event()
+
+        class BlockingClient:
+            async def complete(self, request: CompletionRequest) -> object:
+                started.set()
+                await asyncio.Event().wait()
+                return completion("ok")
+
+        client = ResilientChatClient(
+            BlockingClient(), breaker=breaker, clock=clock,  # type: ignore[arg-type]  # structural test double
+            retry=RetrySettings(max_attempts=1),
+        )
+        breaker.on_failure(breaker.before_call())
+        clock.now = 2
+        probe = asyncio.create_task(client.complete(_request()))
+        await started.wait()
+        probe.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await probe
+        with pytest.raises(LLMCircuitOpenError):
+            await asyncio.wait_for(client.complete(_request()), timeout=0.1)
+
+    asyncio.run(scenario())
+
+
+def test_probe_failure_reopens_and_stale_failures_are_ignored() -> None:
+    clock = FakeClock()
+    breaker = CircuitBreaker(failure_threshold=1, reset_after_s=1, clock=clock)
+    stale = breaker.before_call()
+    breaker.on_failure(stale)
+    clock.now = 2
+    probe = breaker.before_call()
+    breaker.on_failure(stale)
+    with pytest.raises(LLMCircuitOpenError):
+        breaker.before_call()
+    breaker.on_failure(probe)
+    with pytest.raises(LLMCircuitOpenError):
+        breaker.before_call()
+    clock.now = 4
+    breaker.on_success(breaker.before_call())
+    assert not breaker.is_open
+
+
+def test_permanent_probe_error_closes_circuit_without_retrying() -> None:
+    clock = FakeClock()
+    breaker = CircuitBreaker(failure_threshold=1, reset_after_s=1, clock=clock)
+    breaker.on_failure(breaker.before_call())
+    clock.now = 2
+    inner = ScriptedChatClient([LLMInvalidRequestError("bad")])
+    client = _client(inner, clock, breaker=breaker)
+
+    with pytest.raises(LLMInvalidRequestError):
+        asyncio.run(client.complete(_request()))
+    assert not breaker.is_open
+    assert len(inner.requests) == 1
+
+
+def test_unexpected_probe_error_reopens_circuit() -> None:
+    clock = FakeClock()
+    breaker = CircuitBreaker(failure_threshold=1, reset_after_s=1, clock=clock)
+    breaker.on_failure(breaker.before_call())
+    clock.now = 2
+    inner = ScriptedChatClient([])
+    client = _client(inner, clock, breaker=breaker)
+
+    with pytest.raises(AssertionError, match="script exhausted"):
+        asyncio.run(client.complete(_request()))
+    with pytest.raises(LLMCircuitOpenError):
+        asyncio.run(client.complete(_request()))
+
+
+def test_concurrency_limit_is_enforced() -> None:
+    active = 0
+    peak = 0
+
+    class SlowClient:
+        async def complete(self, request: CompletionRequest) -> object:
+            nonlocal active, peak
+            active += 1
+            peak = max(peak, active)
+            await asyncio.sleep(0)
+            active -= 1
+            return completion("ok")
+
+    client = ResilientChatClient(SlowClient(), max_concurrency=2)  # type: ignore[arg-type]  # structural test double
+
+    async def scenario() -> None:
+        await asyncio.gather(*(client.complete(_request()) for _ in range(6)))
+
+    asyncio.run(scenario())
+    assert peak == 2
+
+
+def test_logs_contain_metadata_but_never_content(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    inner = ScriptedChatClient([completion("secret answer text")])
+    caplog.set_level("INFO", logger="chat.application.policies")
+
+    asyncio.run(_client(inner, FakeClock()).complete(_request(prompt_version="v3")))
+
+    record = caplog.records[-1]
+    assert record.getMessage() == "llm.call"
+    assert record.__dict__["prompt_version"] == "v3"
+    assert record.__dict__["outcome"] == "ok"
+    rendered = repr(record.__dict__)
+    assert "Summarize invoice 42" not in rendered
+    assert "secret answer text" not in rendered
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"max_attempts": 0},
+        {"base_delay_s": -1.0},
+        {"base_delay_s": 5.0, "max_delay_s": 1.0},
+    ],
+)
+def test_invalid_retry_settings_are_rejected(kwargs: dict[str, float]) -> None:
+    with pytest.raises(ValueError, match="must"):
+        RetrySettings(**kwargs)  # type: ignore[arg-type]  # invalid input on purpose
+
+
+_OVERALL_DEADLINE_SECONDS = 5.0
+_READY_CALLBACK_TURNS = 12
+_INVALID_TIMEOUTS = [
+    pytest.param(float("nan"), id="nan"),
+    pytest.param(float("inf"), id="positive-infinity"),
+    pytest.param(float("-inf"), id="negative-infinity"),
+    pytest.param(0.0, id="zero"),
+    pytest.param(-1.0, id="negative"),
+]
+
+
+class VirtualEventLoop(asyncio.SelectorEventLoop):
+    """Run real asyncio timers against the same clock as the policy."""
+
+    def __init__(self, clock: FakeClock) -> None:
+        self.clock = clock
+        super().__init__()
+
+    def time(self) -> float:
+        """Return manually advanced monotonic time."""
+        return self.clock()
+
+
+class EventGatedClient:
+    """Block dispatch and cancellation cleanup independently, without provider I/O."""
+
+    def __init__(self) -> None:
+        self.requests: list[CompletionRequest] = []
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+        self.cancelled = asyncio.Event()
+        self.finished = asyncio.Event()
+        self.cleanup_allowed = asyncio.Event()
+        self.cleanup_allowed.set()
+
+    async def complete(self, request: CompletionRequest) -> Completion:
+        """Wait for release and return a completion, or propagate cancellation."""
+        self.requests.append(request)
+        self.started.set()
+        try:
+            await self.release.wait()
+            return completion("released")
+        except asyncio.CancelledError:
+            self.cancelled.set()
+            raise
+        finally:
+            await self.cleanup_allowed.wait()
+            self.finished.set()
+
+
+async def _settle_callbacks() -> None:
+    """Drain ready callbacks and due timers without advancing time or sleeping."""
+    loop = asyncio.get_running_loop()
+    # Bound scheduler turns so a missing timeout fails instead of hanging the test.
+    for _ in range(_READY_CALLBACK_TURNS):
+        checkpoint = loop.create_future()
+        loop.call_soon(checkpoint.set_result, None)
+        await checkpoint
+
+
+def _run_with_clock(
+    scenario: Coroutine[object, object, None], clock: FakeClock
+) -> None:
+    """Execute a scenario using virtual time for both policies and asyncio timers."""
+    asyncio.run(scenario, loop_factory=lambda: VirtualEventLoop(clock))
+
+
+def _gated_client(inner: EventGatedClient, clock: FakeClock) -> ResilientChatClient:
+    """Return a one-slot client with a finite overall deadline."""
+    return _client(
+        inner,
+        clock,
+        max_concurrency=1,
+        retry=RetrySettings(total_deadline_s=_OVERALL_DEADLINE_SECONDS),
+    )
+
+
+async def _start_call(client: ResilientChatClient) -> asyncio.Task[Completion]:
+    """Start a call and let it reach its first unresolved await."""
+    task = asyncio.create_task(client.complete(_request()))
+    await _settle_callbacks()
+    return task
+
+
+async def _cancel_tasks(*tasks: asyncio.Task[Completion]) -> None:
+    """Drain scenario tasks even when a regression assertion fails."""
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+
+
+async def _assert_capacity_reusable(
+    client: ResilientChatClient, inner: EventGatedClient
+) -> None:
+    """Prove a later call can complete through the same concurrency slot."""
+    inner.release.set()
+    followup = await _start_call(client)
+    try:
+        assert followup.done(), "deadline/cancellation must release capacity"
+        result = await followup
+        assert result.text == "released", "a later call must still complete"
+        assert result.attempts == 1, "capacity reuse must not require a retry"
+    finally:
+        await _cancel_tasks(followup)
+
+
+def test_virtual_clock_drives_real_asyncio_deadlines() -> None:
+    clock = FakeClock()
+
+    async def bounded_wait() -> None:
+        async with asyncio.timeout(_OVERALL_DEADLINE_SECONDS):
+            await asyncio.Event().wait()
+
+    async def scenario() -> None:
+        task = asyncio.create_task(bounded_wait())
+        try:
+            await _settle_callbacks()
+            assert not task.done(), "the clock must not expire deadlines early"
+            clock.now = _OVERALL_DEADLINE_SECONDS
+            await _settle_callbacks()
+            assert task.done(), "advancing virtual time must fire real asyncio timers"
+            with pytest.raises(TimeoutError):
+                await task
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    _run_with_clock(scenario(), clock)
+
+
+def test_overall_deadline_cancels_blocked_provider_and_releases_capacity() -> None:
+    clock = FakeClock()
+
+    async def scenario() -> None:
+        inner = EventGatedClient()
+        client = _gated_client(inner, clock)
+        task = await _start_call(client)
+        try:
+            assert inner.started.is_set(), "the provider must be in flight"
+            assert not task.done(), "a provider wait must not expire before its deadline"
+            clock.now = _OVERALL_DEADLINE_SECONDS
+            await _settle_callbacks()
+            assert task.done(), "overall deadline must interrupt a blocked provider"
+            with pytest.raises(LLMTimeoutError):
+                await task
+            assert inner.cancelled.is_set(), "deadline must cancel the provider await"
+            assert inner.finished.is_set(), "provider cancellation must be drained"
+            assert len(inner.requests) == 1, "an exhausted deadline must not retry"
+            assert clock.sleeps == [], "an exhausted deadline must not back off"
+        finally:
+            await _cancel_tasks(task)
+        await _assert_capacity_reusable(client, inner)
+
+    _run_with_clock(scenario(), clock)
+
+
+def test_overall_deadline_expires_while_capacity_is_still_occupied() -> None:
+    clock = FakeClock()
+
+    async def scenario() -> None:
+        inner = EventGatedClient()
+        # Keep the slot occupied even if the holder's own deadline cancels it.
+        inner.cleanup_allowed.clear()
+        client = _gated_client(inner, clock)
+        holder = await _start_call(client)
+        queued = await _start_call(client)
+        try:
+            assert len(inner.requests) == 1, "the second call must wait for capacity"
+            assert not queued.done(), "a capacity wait must not expire before its deadline"
+            clock.now = _OVERALL_DEADLINE_SECONDS
+            await _settle_callbacks()
+            assert not inner.finished.is_set(), "the holder must still own capacity"
+            assert queued.done(), (
+                "overall deadline must interrupt a capacity wait before the holder exits"
+            )
+            with pytest.raises(LLMTimeoutError):
+                await queued
+            assert len(inner.requests) == 1, "an expired queued call must not dispatch"
+        finally:
+            inner.cleanup_allowed.set()
+            await _cancel_tasks(holder, queued)
+        await _assert_capacity_reusable(client, inner)
+
+    _run_with_clock(scenario(), clock)
+
+
+def test_external_cancellation_of_provider_propagates_and_releases_capacity() -> None:
+    clock = FakeClock()
+
+    async def scenario() -> None:
+        inner = EventGatedClient()
+        client = _gated_client(inner, clock)
+        task = await _start_call(client)
+        try:
+            assert inner.started.is_set(), "the provider must be in flight"
+            task.cancel("caller cancelled")
+            with pytest.raises(asyncio.CancelledError, match="caller cancelled"):
+                await task
+            assert inner.cancelled.is_set(), "caller cancellation must reach the provider"
+            assert inner.finished.is_set(), "provider cancellation must be drained"
+            assert len(inner.requests) == 1, "caller cancellation must not retry"
+            assert clock.sleeps == [], "caller cancellation must not back off"
+        finally:
+            await _cancel_tasks(task)
+        await _assert_capacity_reusable(client, inner)
+
+    _run_with_clock(scenario(), clock)
+
+
+def test_external_cancellation_of_capacity_wait_does_not_cancel_holder() -> None:
+    clock = FakeClock()
+
+    async def scenario() -> None:
+        inner = EventGatedClient()
+        client = _gated_client(inner, clock)
+        holder = await _start_call(client)
+        queued = await _start_call(client)
+        try:
+            assert len(inner.requests) == 1, "the second call must wait for capacity"
+            queued.cancel("caller cancelled")
+            with pytest.raises(asyncio.CancelledError, match="caller cancelled"):
+                await queued
+            assert not holder.done(), "cancelling a waiter must leave the holder running"
+            assert not inner.cancelled.is_set(), "the holder must not be cancelled"
+            assert len(inner.requests) == 1, "a cancelled waiter must never dispatch"
+            inner.release.set()
+            await _settle_callbacks()
+            assert holder.done(), "the original holder must still be able to complete"
+            assert (await holder).text == "released", "the holder must return its result"
+        finally:
+            await _cancel_tasks(holder, queued)
+        await _assert_capacity_reusable(client, inner)
+
+    _run_with_clock(scenario(), clock)
+
+
+def test_positive_finite_timeouts_allow_completion_at_minimum_capacity() -> None:
+    clock = FakeClock()
+    inner = ScriptedChatClient([completion("ok")])
+    client = _client(
+        inner, clock, max_concurrency=1, retry=RetrySettings(total_deadline_s=1.0)
+    )
+
+    async def scenario() -> None:
+        result = await client.complete(_request(timeout_s=1.0))
+        assert result.text == "ok", "positive finite timeout bounds must allow dispatch"
+        assert result.attempts == 1, "a successful call must not retry"
+        assert len(inner.requests) == 1, "minimum capacity must admit one call"
+
+    _run_with_clock(scenario(), clock)
+
+
+@pytest.mark.parametrize("timeout_s", _INVALID_TIMEOUTS)
+def test_request_timeout_rejects_nonfinite_or_nonpositive_values(timeout_s: float) -> None:
+    with pytest.raises(LLMInvalidRequestError, match="timeout_s"):
+        _request(timeout_s=timeout_s)
+
+
+@pytest.mark.parametrize("timeout_s", _INVALID_TIMEOUTS)
+def test_overall_deadline_rejects_nonfinite_or_nonpositive_values(timeout_s: float) -> None:
+    with pytest.raises(ValueError, match="total_deadline_s"):
+        RetrySettings(total_deadline_s=timeout_s)
+
+
+@pytest.mark.parametrize("max_concurrency", [0, -1], ids=["zero", "negative"])
+def test_nonpositive_concurrency_is_rejected_before_dispatch(max_concurrency: int) -> None:
+    inner = ScriptedChatClient([])
+    with pytest.raises(ValueError, match="max_concurrency|Semaphore"):
+        ResilientChatClient(inner, max_concurrency=max_concurrency)
+    assert inner.requests == [], "invalid capacity must be rejected before dispatch"

@@ -22,7 +22,7 @@ Configuration per component:
 | Component | Trust setting | Client address variable |
 | --- | --- | --- |
 | nginx | `set_real_ip_from <cidr>`, `real_ip_header X-Forwarded-For`, `real_ip_recursive on` | `$remote_addr` after the realip module |
-| Caddy | `servers { trusted_proxies static <cidr> }` | `{client_ip}` |
+| Caddy | `trusted_proxies static <cidr>` and `trusted_proxies_strict` under global `servers` | `{client_ip}` |
 | Traefik | `entryPoints.<name>.forwardedHeaders.trustedIPs` | Forwarded headers kept only from trusted IPs |
 | Uvicorn | `--proxy-headers --forwarded-allow-ips <proxy ip or cidr>` (or `FORWARDED_ALLOW_IPS`) | ASGI `client` and `scheme` |
 | Gunicorn | `--forwarded-allow-ips` | WSGI `REMOTE_ADDR`, `wsgi.url_scheme` |
@@ -47,7 +47,7 @@ instead of the edge returning a bare 504.
 | Body size | `client_max_body_size` (default 1m) | `request_body { max_size }` | `buffering.maxRequestBodyBytes` |
 
 - Set body limits explicitly per site and raise them only on named upload
-  routes; stream large uploads to object storage instead of through the app.
+  routes; stream large uploads to Azure Blob Storage instead of through the app.
 - Keep the application server's keepalive timeout longer than the proxy's
   upstream keepalive, or the proxy reuses connections the app just closed
   (intermittent 502s).

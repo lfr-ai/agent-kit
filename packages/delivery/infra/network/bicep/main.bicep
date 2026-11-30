@@ -107,6 +107,8 @@ var appsEgress = egressSettings.mode == 'natGateway'
 var tags = { stage: stage }
 // cidrSubnet() takes the resulting prefix length; Terraform cidrsubnet() takes the added bits.
 var prefixLength = parseCidr(prefix).cidr
+var appsPrefix = cidrSubnet(prefix, prefixLength + 1, 0)
+var privateEndpointsPrefix = cidrSubnet(prefix, prefixLength + 2, 2)
 var appsSubnetName = 'apps'
 var endpointsSubnetName = 'private-endpoints'
 // Azure public-cloud zone names from the Private Link DNS reference.
@@ -187,7 +189,7 @@ resource network 'Microsoft.Network/virtualNetworks@2025-01-01' = {
         name: appsSubnetName
         properties: union(
           {
-            addressPrefix: cidrSubnet(prefix, prefixLength + 1, 0)
+            addressPrefix: appsPrefix
             networkSecurityGroup: { id: appsSecurityGroup.id }
             delegations: [
               {
@@ -203,7 +205,7 @@ resource network 'Microsoft.Network/virtualNetworks@2025-01-01' = {
       {
         name: endpointsSubnetName
         properties: {
-          addressPrefix: cidrSubnet(prefix, prefixLength + 2, 2)
+          addressPrefix: privateEndpointsPrefix
           networkSecurityGroup: { id: endpointsSecurityGroup.id }
           privateEndpointNetworkPolicies: 'Enabled'
           defaultOutboundAccess: false

@@ -220,7 +220,7 @@ class BodySizeLimitMiddleware:
             await self._app(scope, receive, send)
             return
         declared = Headers(scope=scope).get("content-length", "")
-        if declared.isdigit() and int(declared) > self._max:
+        if declared.isascii() and declared.isdigit() and int(declared) > self._max:
             response = problem_response(
                 status=HTTPStatus.CONTENT_TOO_LARGE,
                 title=HTTPStatus.CONTENT_TOO_LARGE.phrase,

@@ -1,6 +1,6 @@
 """Redaction helpers for model-call diagnostics.
 
-Copy to ``llm/redaction.py``. Prompts and completions stay out of normal logs.
+Copy to ``chat/application/redaction.py``. Prompts and completions stay out of normal logs.
 These helpers cover the remaining paths where text can leak: provider error
 messages, debug previews, and third-party SDK loggers. Patterns are a safety
 net, not a guarantee; do not rely on them to make content loggable.

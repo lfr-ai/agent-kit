@@ -12,7 +12,7 @@ a design is good. Use it to protect reviewed states after a human approved them.
   the same container image in CI; never commit baselines produced on a different
   platform.
 - Stub network data with fixed fixtures; freeze time (`page.clock`) and locale.
-- Disable animations (`animations: "disabled"` in the config) and caret blinking.
+- Keep the `toHaveScreenshot` defaults that disable animations and hide the caret.
 - Mask volatile regions (timestamps, avatars, ads) with `mask`, or mark them
   `data-dynamic` and mask by selector.
 

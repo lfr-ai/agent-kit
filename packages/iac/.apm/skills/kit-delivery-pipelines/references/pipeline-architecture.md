@@ -81,8 +81,9 @@ caller does not reach the called workflow; the caller job may only set `name`,
 `permissions`, and `cache-mode`; the called workflow can only narrow the
 `GITHUB_TOKEN` permissions it receives. Because the caller job cannot carry
 `environment`, pass the environment name as an input and set it on the called
-job. For OIDC from reusable workflows, the token carries `job_workflow_ref`,
-which a cloud trust policy can require.
+job. For OIDC from reusable workflows, the token carries `job_workflow_ref`;
+add it to a customized `sub` claim so the Microsoft Entra federated
+credential pins the called workflow.
 
 ## Monorepos: path filters and required checks
 
@@ -103,7 +104,7 @@ which a cloud trust policy can require.
 
 | Cache | Key it on | Notes |
 | --- | --- | --- |
-| uv | `uv.lock` (`astral-sh/setup-uv` with `enable-cache` and `cache-dependency-glob`) | the action already skips caching on release, tag, `pull_request_target`, and `workflow_run` events in `auto` mode |
+| uv | `uv.lock` (`astral-sh/setup-uv` with `cache-dependency-glob`; `enable-cache` defaults to `auto`) | `auto` caches on GitHub-hosted runners but skips release, tag, `pull_request_target`, and `workflow_run` events; set `true` only where those must cache |
 | npm, pnpm, Yarn | the lockfile (`actions/setup-node` `cache` plus `cache-dependency-path`) | cache the package manager store, not `node_modules` |
 | Anything else | `actions/cache` with `hashFiles` of the lockfile in `key` | restore keys trade hit rate for staleness |
 | Docker layers | BuildKit `type=gha` (scope per image) or `type=registry` (a dedicated cache image) | `mode=max` exports intermediate stages too |
@@ -128,8 +129,8 @@ A cache is code that a later job executes. Rules that limit poisoning:
 - Pull request CI: cancel superseded runs with a group keyed on the pull
   request number and `cancel-in-progress` true only for `pull_request`
   events.
-- Deployments: one group per service and environment, `cancel-in-progress:
-  false`. Cancelling a deploy can leave traffic split or a slot half swapped.
+- Deployments: one group per service and environment, leaving
+  `cancel-in-progress` unset (default `false`). Cancelling a deploy can leave traffic split or a slot half swapped.
   By default a newer pending run replaces an older pending one; set `queue:
   max` (up to 100 pending) when every queued deploy must run in order. `queue:
   max` cannot be combined with `cancel-in-progress: true`.

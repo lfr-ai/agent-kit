@@ -1,7 +1,10 @@
 # Backend settings for the dev state. Copy to infra/environments/dev/backend.hcl.
 # Use: terraform init -backend-config=environments/dev/backend.hcl
-# Identifiers only; access is granted through Entra ID roles on the container
-# ('Storage Blob Data Contributor' for apply, 'Reader' plus data read for plan).
+# Identifiers only; credentials come from the environment (ARM_USE_OIDC in CI).
+# Apply identities need 'Storage Blob Data Contributor' on the container to
+# take the blob lease; read-only plan identities need only
+# 'Storage Blob Data Reader' and plan with -lock=false.
+# resource_group_name is read only when lookup_blob_endpoint = true.
 resource_group_name  = "rg-tfstate-dev"
 storage_account_name = "sttfstatedev001"
 container_name       = "tfstate"

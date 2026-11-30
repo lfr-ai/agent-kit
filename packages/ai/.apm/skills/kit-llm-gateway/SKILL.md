@@ -1,6 +1,6 @@
 ---
 name: kit-llm-gateway
-description: Use when configuring model gateways, LiteLLM proxies or local Ollama models.
+description: Use when configuring a LiteLLM proxy in front of Azure OpenAI or Foundry deployments.
 license: MIT
 ---
 
@@ -14,29 +14,33 @@ license: MIT
 2. Pin the gateway release and read its configuration reference for that
    version; record the review date
    ([litellm-proxy.md](references/litellm-proxy.md)).
-3. Define job-named aliases in `model_list` mapped to pinned provider
-   snapshots or tagged local models; clients send aliases only
+3. Define job-named aliases in `model_list` mapped to Azure OpenAI or Foundry
+   deployments of reviewed model versions: `azure/` for Azure OpenAI,
+   `azure_ai/claude-*` for Claude's `/anthropic` endpoint, or the documented
+   `azure_ai/` Mistral inference route. `openai/` requires Azure OpenAI v1;
+   it is not a universal Foundry endpoint. Clients send aliases only
    ([litellm_config.yaml.template](assets/litellm_config.yaml.template)).
-4. Reference every credential with `os.environ/`; deliver values through the
-   deployment's secret store, never in the file, image or compose defaults.
+4. Qualify authentication per route; global Azure token refresh is not proven
+   for partner models. Use keys only where the resource permits them, or an
+   explicitly operator-renewed token after qualification. Reference every
+   credential with `os.environ/`; deliver values through the deployment's
+   secret store, never in the file, image or compose defaults.
 5. Set per-deployment and global timeouts, choose one retry layer, and keep
    cooldowns on.
 6. Give each production alias a fallback to an alias that passed the same
-   evaluation and shares data terms; no content-policy fallback across
-   providers.
+   evaluation and shares data terms; no content-policy fallback to another
+   deployment.
 7. Issue virtual keys per service and environment with allowed models,
    budgets, rate limits and expiry; cap them with key-generation upper bounds.
 8. Enable caching only with a TTL and a decision about personalized data;
-   send Langfuse callbacks with message logging off unless content capture is
-   approved.
-9. For local models, pin tags and record digests, set context length and
-   concurrency from measurements, and keep the server private
-   ([local-models.md](references/local-models.md)).
-10. Run the stack with pinned images, loopback ports and health checks
-    ([compose.gateway.yaml.template](assets/compose.gateway.yaml.template));
-    load client settings once at startup
-    ([gateway_client.py.template](assets/gateway_client.py.template)).
-11. Gate the configuration with
+   send Langfuse traces through the `langfuse_otel` callback with an explicit
+   host, `llm_only` span scope and message logging off unless content capture
+   is approved.
+9. Only the operator runs the stack with pinned images, loopback ports and health checks
+   ([compose.gateway.yaml.template](assets/compose.gateway.yaml.template));
+   load client settings once at startup
+   ([gateway_client.py.template](assets/gateway_client.py.template)).
+10. Gate the configuration with
     [check_gateway_config.py](assets/check_gateway_config.py) in CI, then
     verify fallbacks, budgets and traces in a non-production environment.
 
@@ -51,12 +55,15 @@ license: MIT
 - Callbacks receive metadata only unless content capture was approved.
 - Liveness and readiness probes do not call models; model health checks are
   scheduled and their details are not public.
-- Local models are tagged, their digests recorded, and context length set.
+- Every model route is an Azure OpenAI or Foundry deployment.
+- Unsupported parameters fail closed; no silent parameter dropping or
+  cross-provider refusal fallback. Partner auth and the existing image's
+  transformations require live qualification; config tests do not prove them.
 
 ## Failure modes
 
 - Retries in client, adapter and gateway multiplying cost and latency.
-- Fallback to a provider or region with different data terms.
+- Fallback to a deployment or region with different data terms.
 - Floating image or model tags changing behavior without review.
 - Database overlay silently overriding file configuration.
-- Unauthenticated local model servers reachable from the network.
+- A route to a non-Azure provider bypassing data-residency and contract review.

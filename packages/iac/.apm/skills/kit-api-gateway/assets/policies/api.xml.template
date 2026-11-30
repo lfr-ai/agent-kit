@@ -9,7 +9,7 @@
 <policies>
   <inbound>
     <base />
-    <!-- Browser callers only: list exact origins, never "*". -->
+    <!-- Browser callers only: list exact origins, never "*". Preflight results cache for 600 s (10 minutes). -->
     <cors allow-credentials="false" terminate-unmatched-request="true">
       <allowed-origins>
         <origin>https://shop.example.com</origin>
@@ -29,7 +29,7 @@
         <header>Retry-After</header>
       </expose-headers>
     </cors>
-    <!-- Coarse token checks at the edge of the API; the service still authorizes each object. -->
+    <!-- Coarse token checks at the edge of the API; the service still authorizes each object. clock-skew is 60 s of tolerated drift. -->
     <validate-jwt header-name="Authorization" require-scheme="Bearer"
       failed-validation-httpcode="401" failed-validation-error-message="Unauthorized"
       require-expiration-time="true" require-signed-tokens="true" clock-skew="60"
@@ -51,18 +51,19 @@
     <!--
       Short-window spike protection per consumer: the subscription when one is
       present, otherwise the token subject. Counters are per gateway and
-      approximate; see the policies reference.
+      approximate; see the policies reference. Here: 120 calls per 60 seconds.
     -->
     <rate-limit-by-key calls="120" renewal-period="60"
       counter-key='@("orders:" + (context.Subscription != null ? context.Subscription.Id : ((Jwt)context.Variables["jwt"]).Subject))'
       retry-after-variable-name="retryAfter"
       remaining-calls-header-name="RateLimit-Remaining" />
-    <!-- Long-window business allowance per subscription (product contract). -->
+    <!-- Long-window business allowance per subscription (product contract): 100000 calls per 2592000 s (30 days). -->
     <quota-by-key calls="100000" renewal-period="2592000"
       counter-key='@("orders-quota:" + (context.Subscription != null ? context.Subscription.Id : "anonymous"))' />
     <!-- Reject requests that do not match the imported OpenAPI description. -->
     <validate-parameters specified-parameter-action="prevent"
       unspecified-parameter-action="prevent" errors-variable-name="parameterErrors" />
+    <!-- Request bodies are capped at 102400 bytes (100 KiB). -->
     <validate-content unspecified-content-type-action="prevent" max-size="102400"
       size-exceeded-action="prevent" errors-variable-name="contentErrors">
       <content type="application/json" validate-as="json" action="prevent"

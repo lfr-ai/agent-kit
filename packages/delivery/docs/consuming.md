@@ -168,7 +168,8 @@ application contract and Azure resources:
    over the same resources without a reviewed ownership or state migration.
 4. Set up CI: the GitHub environments and variables
    ([starter deployment](https://github.com/lfr-ai/agent-kit/blob/main/packages/starter/DEPLOYMENT.md#github-setup-and-execution)),
-   or the `agent-kit-github` and `azure-<environment>` service connections and
+   or the `agent-kit-github`, `azure-deploy-<environment>` and
+   `azure-image-<environment>` service connections and
    `<project>-<environment>` variable groups, pointing the existing pipeline
    definitions at the new YAML files
    ([setup](https://github.com/lfr-ai/agent-kit/blob/main/packages/starter/DEPLOYMENT.md#azure-devops-setup-and-execution)).
@@ -187,7 +188,7 @@ starter's `kit_commit`. Tags are a reviewing aid, not a pin, because they can mo
 
 | Change | Version part |
 | --- | --- |
-| Removed or renamed input, parameter, Copier answer or output; changed default behaviour | Major |
+| Removed or renamed input, parameter, Copier answer or output; changed default behavior | Major |
 | New optional input, template, module or Copier answer with a compatible default | Minor |
 | Fix without interface change | Patch |
 
@@ -231,5 +232,5 @@ review them before running, especially in privileged environments.
 Vendor the reviewed JSON presets into consumer-managed configuration or publish
 them through an explicitly approved preset mechanism later. These files are not
 registered remotely. Merge the baseline with chosen technology presets; keep the
-7-day age gate, strict checks and dashboard approval for majors. Consumers choose
+14-day age gate, strict checks and dashboard approval for majors. Consumers choose
 their timezone. No automerge or hosted Renovate runner is enabled by this import.

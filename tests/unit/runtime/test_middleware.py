@@ -19,8 +19,6 @@ from platform_kit_runtime.presentation.middleware import (
     is_health_request,
 )
 
-pytestmark = pytest.mark.unit
-
 _PRIVATE = "synthetic-secret-value"
 
 

@@ -29,6 +29,7 @@ from retrieval.settings import RetrievalSettings
 
 logger = logging.getLogger(__name__)
 
+_POOL_MIN_CONNECTIONS = 1
 _POOL_MAX_CONNECTIONS = 10
 _POOL_TIMEOUT_SECONDS = 5.0
 _DEFAULT_EMBEDDING_BATCH_SIZE = 64
@@ -84,7 +85,7 @@ async def open_pool(settings: RetrievalSettings) -> AsyncConnectionPool:
         settings.database_url,
         configure=register_vector_async,
         open=False,
-        min_size=1,
+        min_size=_POOL_MIN_CONNECTIONS,
         max_size=_POOL_MAX_CONNECTIONS,
         timeout=_POOL_TIMEOUT_SECONDS,
     )

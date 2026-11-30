@@ -13,8 +13,22 @@ const viewports = [
 const fixtures = {
   populated: {
     items: [
-      { id: "ord_1", reference: "ORD-1001", status: "paid", totalMinor: 1250, currency: "EUR", updatedAt: "2026-01-15T10:00:00Z" },
-      { id: "ord_2", reference: "ORD-1002", status: "draft", totalMinor: 99_900, currency: "EUR", updatedAt: "2026-01-14T09:00:00Z" },
+      {
+        id: "ord_1",
+        reference: "ORD-1001",
+        status: "paid",
+        totalMinor: 1250,
+        currency: "EUR",
+        updatedAt: "2026-01-15T10:00:00Z",
+      },
+      {
+        id: "ord_2",
+        reference: "ORD-1002",
+        status: "draft",
+        totalMinor: 99_900,
+        currency: "EUR",
+        updatedAt: "2026-01-14T09:00:00Z",
+      },
     ],
     nextCursor: null,
   },
@@ -23,7 +37,8 @@ const fixtures = {
     items: [
       {
         id: "ord_3",
-        reference: "ORD-1003-WITH-AN-UNUSUALLY-LONG-REFERENCE-THAT-MUST-WRAP-OR-TRUNCATE",
+        reference:
+          "ORD-1003-WITH-AN-UNUSUALLY-LONG-REFERENCE-THAT-MUST-WRAP-OR-TRUNCATE",
         status: "submitted",
         totalMinor: 123_456_789,
         currency: "EUR",
@@ -36,7 +51,11 @@ const fixtures = {
 
 async function stubOrders(page: Page, body: unknown, status = 200): Promise<void> {
   await page.route(/\/api\/orders(\?.*)?$/, (route) =>
-    route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) }),
+    route.fulfill({
+      status,
+      contentType: "application/json",
+      body: JSON.stringify(body),
+    }),
   );
 }
 
@@ -48,7 +67,9 @@ for (const viewport of viewports) {
       test(`${state} state`, async ({ page }) => {
         await stubOrders(page, body);
         await page.goto("/orders");
-        await expect(page.getByRole("heading", { level: 1, name: "Orders" })).toBeVisible();
+        await expect(
+          page.getByRole("heading", { level: 1, name: "Orders" }),
+        ).toBeVisible();
 
         await expect(page).toHaveScreenshot(`orders-${state}-${viewport.name}.png`, {
           fullPage: true,

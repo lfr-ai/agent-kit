@@ -7,14 +7,33 @@ authentication, provider integrations, or ASGI server.
 
 Optional [Entra identity](docs/identity.md) adds an explicitly composed browser BFF
 or API bearer guard; the base factory remains health-only.
-Optional [text inference](docs/ai.md) loads LiteLLM only when the AI extra is
+Optional [text inference](docs/ai.md) loads the `openai` SDK only when the AI extra is
 installed and selected.
 
-## Keyless Azure v1 text inference and embeddings
+## Azure v1 inference and optional gateway chat
 
 The AI extra also supplies Azure Identity and its async HTTP transport, imported
 only when the generated app explicitly selects managed identity authentication.
-Key-based LiteLLM providers remain supported without loading Azure Identity.
+Direct text and embedding settings accept the deployment selectors `azure/`,
+`azure_ai/` and `openai/`, all served by the Azure OpenAI v1 API. Key-based Azure
+deployments remain supported without loading Azure Identity, where the resource
+allows key authentication.
+
+Text generation additionally accepts `gateway/<job-alias>` with an explicit
+HTTPS base ending in `/v1` or `/v1/`, including a legitimate prefix, and a
+virtual API key. Only loopback development permits HTTP. Gateway mode forbids
+Entra/token providers and every API version; embeddings remain direct Azure.
+The same OpenAI SDK sends the alias and `max_tokens` to the gateway; direct
+Azure keeps `max_completion_tokens`. No LiteLLM dependency or proxy resource
+is added. See [gateway configuration](docs/ai.md#optional-litellm-gateway).
+
+This is a stateless ChatClient-style interface over an LLM, not conversation
+storage or another framework; public `TextGenerator` types remain unchanged.
+Job aliases have no vendor allowlist. Examples are non-exhaustive; additional
+models need reviewed proxy configuration and evaluation, not application-code
+changes. Azure OpenAI v1 does not serve Claude. A separately operated LiteLLM
+proxy owns upstream protocol translation and reviewed Azure residency controls.
+Offline client wire tests do not certify that separate hop.
 
 Use `TextGenerationConfig(entra_authentication=True, model="openai/<deployment>",
 api_base="https://<resource>.openai.azure.com/openai/v1/")` and
@@ -38,44 +57,49 @@ APP_AI_MODEL=openai/<deployment>
 APP_AI_API_BASE=https://<resource>.openai.azure.com/openai/v1/
 ```
 
-Remove `APP_AI_API_KEY` entirely, including empty values; omit
-`APP_AI_API_VERSION`. The app lifespan creates an explicit async
+Remove `APP_AI_API_KEY` entirely, including empty values; leave
+`APP_AI_API_VERSION` unset unless a v1 `preview` feature requires `preview`
+(only `preview` and `latest` are accepted). The app lifespan creates an explicit async
 `ManagedIdentityCredential(client_id=...)`, uses Azure's renewable
 `get_bearer_token_provider` with scope `https://ai.azure.com/.default`, and closes
 the credential. It never uses a default credential chain or Azure CLI login.
 The documented `https://<resource>.services.ai.azure.com/openai/v1/` endpoint is
 also supported. The adapter sends the deployment name to `/openai/v1/chat/completions`
 using bearer authentication, not the legacy Azure deployment/version route.
-SDK retries reuse that generation's token within the bounded inference deadline.
+The SDK requests a token before each attempt, retries included, within the
+bounded inference deadline.
 
 Retrieval embeddings use the same keyless mode:
 `EmbeddingConfig(entra_authentication=True, model="openai/<deployment>",
 api_base="https://<resource>.openai.azure.com/openai/v1/")` with
-`create_litellm_embedder(config=..., token_provider=...)`. The token is
-requested once per embedding batch, within that call's deadline, and sent to
+`create_azure_openai_embedder(config=..., token_provider=...)`. The token is
+requested before each request attempt, within that call's deadline, and sent to
 `/openai/v1/embeddings` as a bearer token, so a Foundry resource can keep
-`disableLocalAuth=true`. Key-based embeddings remain supported; see
+`disableLocalAuth=true`. Key-based Azure embeddings remain supported; see
 [Retrieval](docs/retrieval.md#embedding-authentication).
 
 Contract sources, reviewed 2026-11-13:
 [Microsoft v1 endpoint and scope](https://learn.microsoft.com/en-us/azure/ai-foundry/openai/api-version-lifecycle?view=foundry-classic),
-[LiteLLM OpenAI-compatible routing](https://docs.litellm.ai/docs/providers/openai_compatible),
+[OpenAI Python SDK](https://github.com/openai/openai-python),
 [async Azure token provider](https://learn.microsoft.com/en-us/python/api/azure-identity/azure.identity.aio?view=azure-python#azure-identity-aio-get-bearer-token-provider).
 Offline transport and lifecycle tests are not live Azure certification.
 
 ## Redis Entra limitation
 
-Keyless Redis is **not implemented**. On 2026-11-13 the latest stable versions
-were `redis==8.1.0` and `redis-entraid==1.2.2`.
+Keyless Redis is **not implemented**. On 2026-11-24 the latest stable versions
+were `redis==8.2.0` and `redis-entraid==1.2.2`; this repository locks `redis==8.1.0`.
 The [official provider](https://github.com/redis/redis-py-entraid/blob/v1.2.2/redis_entraid/cred_provider.py)
 delegates async renewal to Redis but exposes no public cleanup method or factory
 option to disable recurring renewal safely.
-Redis's [async renewal implementation](https://github.com/redis/redis-py/blob/v8.1.0/redis/auth/token_manager.py#L347)
+In `redis==8.1.0` the [async renewal implementation](https://github.com/redis/redis-py/blob/v8.1.0/redis/auth/token_manager.py#L347)
 does not retain its recurring timer for
 [`stop()`](https://github.com/redis/redis-py/blob/v8.1.0/redis/auth/token_manager.py#L208).
-An isolated offline experiment called public `start_async`, recorded its scheduled
-timer, called `stop()`, and failed the assertion that the timer was cancelled:
-`Official async token renewal remains scheduled after stop()`.
+An isolated offline experiment against 8.1.0 called public `start_async`, recorded
+its scheduled timer, called `stop()`, and failed the assertion that the timer was
+cancelled: `Official async token renewal remains scheduled after stop()`.
+`redis==8.2.0` [retains that timer](https://github.com/redis/redis-py/blob/v8.2.0/redis/auth/token_manager.py#L371)
+so `stop()` cancels it; the provider-level cleanup gap remains until a reviewed
+upgrade re-runs the experiment.
 The experiment is retained in absolute session scratch, not the product test suite,
 because this dependency feature has not been adopted. No production guard was
 skipped or weakened. There is no custom refresh loop or private-API workaround;
@@ -89,7 +113,7 @@ their facade is imported:
 
 | Feature | Facade | Extra | Guide |
 | --- | --- | --- | --- |
-| Request ID, access log and rate limit middleware | `platform_kit_runtime.middleware` | `ratelimit` for Redis counters | [HTTP middleware](docs/http-middleware.md) |
+| Request ID, security headers, access log, body limit and rate limit middleware | `platform_kit_runtime.middleware` | `ratelimit` for Redis counters | [HTTP middleware](docs/http-middleware.md) |
 | OpenTelemetry server and inference traces over OTLP (Langfuse, Azure Monitor) | `platform_kit_runtime.telemetry` | `telemetry` | [Telemetry](docs/telemetry.md) |
 | PostgreSQL engine, sessions and readiness | `platform_kit_runtime.database` | `database` | [Database](docs/database.md) |
 | Chunking, embeddings, Azure AI Search and evaluation | `platform_kit_runtime.retrieval` | `retrieval` (plus `ai` for embeddings) | [Retrieval](docs/retrieval.md) |
@@ -115,8 +139,9 @@ def build_app() -> FastAPI:
 keyword-only. The optional `lifespan` accepts FastAPI's native async context
 manager for consumer-owned startup and teardown, without a second app factory.
 Creation performs no I/O, calls no probes, and creates no ambient singleton.
-`RuntimeConfig(*, readiness_timeout_seconds=2.0)` is frozen and slotted.
-Its timeout must be a finite number in `(0, 60]` seconds; booleans are rejected.
+`RuntimeConfig` is frozen and slotted. Its `readiness_timeout_seconds` (default
+2.0) must be a finite number in `(0, 60]` seconds and `max_request_body_bytes`
+(default 2.5 MiB) a positive integer; booleans are rejected.
 Invalid values raise `ValueError` naming the field without echoing the value.
 Configuration is explicit: no environment, dotenv, or file discovery.
 
@@ -155,10 +180,13 @@ when startup begins.
 | 401 exception with missing, malformed, or unsupported challenge | 500 | Problem / `http_error` |
 | Other standard HTTP error exception | Original 4xx/5xx | Problem / `http_error` |
 | Over an opt-in `RuntimeConfig(rate_limit=...)` quota | 429 | Problem / `rate_limited`; `Retry-After` |
+| Request body over `RuntimeConfig.max_request_body_bytes` | 413 | Problem / `content_too_large` |
 
 Nonstandard HTTP exception statuses and statuses below 400 become 500 with
 `http_error`. Successful bodies use `application/json`. Errors use
-`application/problem+json`. Runtime responses set `Cache-Control: no-store`.
+`application/problem+json`. Every response carries the API security headers
+listed in [HTTP middleware](docs/http-middleware.md#security-headers), including
+`Cache-Control: no-store` unless the route sets its own `Cache-Control`.
 Interactive documentation, OpenAPI HTTP routes, debug mode, and automatic
 slash redirects are disabled. The factory adds only the two health routes.
 
@@ -233,7 +261,7 @@ Internal identity modules are grouped within their owning layers:
 Consumer imports remain the public facades: `platform_kit_runtime`,
 `.identity`, `.ai`, `.middleware`, `.telemetry`, `.database`, `.retrieval` and
 `.documents`. Internal module paths are not compatibility APIs.
-`infrastructure/litellm.py` remains a single adapter module; no one-file
+`infrastructure/azure_openai.py` remains a single adapter module; no one-file
 feature package is needed. Infrastructure and presentation never import each
 other; neither core nor application imports SDKs or frameworks.
 
@@ -244,8 +272,9 @@ From the repository root, with the audited workspace environment installed:
 task verify -- architecture
 ```
 
-The integration suite builds a wheel offline with the root-pinned, cached
-Hatchling toolchain, installs only that wheel into a temporary target, and checks
+The integration suite builds a wheel offline with the pinned `uv_build` backend
+(bundled in a matching uv, otherwise read from the uv cache), installs only that
+wheel into a temporary target, and checks
 imports and health responses outside the checkout. The build cache must already
 be provisioned; the test downloads no packages and does not change the workspace
 environment.

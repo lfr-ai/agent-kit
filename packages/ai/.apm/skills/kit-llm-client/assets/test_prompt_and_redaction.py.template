@@ -1,17 +1,16 @@
-"""Tests for prompts and redaction; copy to 'tests/llm/test_prompt_and_redaction.py'."""
+"""Tests for prompts and redaction; copy to ``tests/chat/test_prompt_and_redaction.py``."""
 
 import logging
 
-import pytest
-
-from llm.port import (
+from chat.application.redaction import RedactingFilter, redact, safe_preview
+from chat.core import (
     ChatMessage,
     CompletionRequest,
     LLMInvalidRequestError,
     PromptTemplate,
     Role,
 )
-from llm.redaction import RedactingFilter, redact, safe_preview
+import pytest
 
 # Synthetic, obviously fake values built at runtime so secret scanners stay quiet.
 _FAKE = "fake" + "0123456789abcdef"

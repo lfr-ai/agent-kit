@@ -10,10 +10,20 @@ from enum import StrEnum, auto, unique
 import json
 from pathlib import PurePosixPath
 import re
-from typing import TypeGuard
+from typing import Final, TypeGuard
 from urllib.parse import urlsplit
 
-from agent_kit.core.guards import JSONObject, is_int, is_json_object, is_str_list
+from agent_kit.core.errors import DuplicateJSONFieldError
+from agent_kit.core.guards import (
+    JSONObject,
+    is_int,
+    is_json_object,
+    is_str_list,
+    unique_json_object,
+)
+
+_SHA256_HEX_DIGITS = 64
+SHA256_HEX_PATTERN: Final[str] = rf"[0-9a-f]{{{_SHA256_HEX_DIGITS}}}"
 
 
 @unique
@@ -39,13 +49,24 @@ _SECURE_SCHEME = "https"
 _LOOPBACK_SCHEME = "http"
 _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1"})
 _HEADER_NAME = re.compile(r"X-MCP-[A-Za-z0-9-]+\Z")
-_HEADER_VALUE = re.compile(r"[A-Za-z0-9_,.-]{1,128}\Z")
-_PLAIN_ARGUMENT = re.compile(r"[A-Za-z0-9_@./:=,+-]{1,200}\Z")
+_MAX_HEADER_VALUE_CHARS = 128
+_MAX_PLAIN_ARGUMENT_CHARS = 200
+_HEADER_VALUE = re.compile(rf"[A-Za-z0-9_,.-]{{1,{_MAX_HEADER_VALUE_CHARS}}}\Z")
+_PLAIN_ARGUMENT = re.compile(
+    rf"[A-Za-z0-9_@./:=,+-]{{1,{_MAX_PLAIN_ARGUMENT_CHARS}}}\Z"
+)
 _PACKAGE = re.compile(r"(?:@[a-z0-9][a-z0-9-]*/)?[a-z0-9][a-z0-9._-]*@\d+\.\d+\.\d+\Z")
-_IMAGE = re.compile(r"[a-z0-9][a-z0-9./_-]*:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}\Z")
+_IMAGE = re.compile(
+    rf"[a-z0-9][a-z0-9./_-]*:[A-Za-z0-9._-]+@sha256:{SHA256_HEX_PATTERN}\Z"
+)
 _HOOK_EVENTS = frozenset({"preToolUse"})
 _HOOK_SCHEMA_VERSION = 1
-_HOOK_FIELDS = frozenset({"type", "bash", "powershell", "timeoutSec"})
+_HOOK_FIELDS = frozenset({"type", "bash", "powershell", "timeoutSec", "onFailure"})
+# Copilot and APM default an absent ``type`` to command; only that type may be set.
+_HOOK_TYPE = "command"
+# Claude Code 2.1.295+ blocks the action when a hook cannot run; "continue" is
+# the host default for a failing hook, so only the fail-closed value is useful.
+_HOOK_FAILURE_POLICY = "block"
 _BASH_COMMAND = re.compile(r"python3 \./scripts/(?P<script>[a-z][a-z0-9_]*\.py)\Z")
 _POWERSHELL_COMMAND = re.compile(r"python \./scripts/(?P<script>[a-z][a-z0-9_]*\.py)\Z")
 _MAX_HOOK_TIMEOUT_SECONDS = 30
@@ -249,7 +270,9 @@ def hook_issues(text: str, scripts: Iterable[str]) -> list[str]:
         references must name files in ``scripts``; declared values are never echoed.
     """
     try:
-        data = json.loads(text)
+        data = json.loads(text, object_pairs_hook=unique_json_object)
+    except DuplicateJSONFieldError:
+        return ["hook file repeats a field"]
     except ValueError:
         return ["hook file is not valid JSON"]
     hooks = _registrations(data)
@@ -258,15 +281,23 @@ def hook_issues(text: str, scripts: Iterable[str]) -> list[str]:
             f"hook file must hold version {_HOOK_SCHEMA_VERSION} and a hooks object"
         ]
     available = frozenset(scripts)
-    issues: list[str] = []
-    for event, entries in hooks.items():
-        handlers = entries if isinstance(entries, list) else []
-        if event not in _HOOK_EVENTS or not handlers:
-            issues.append("hook events must be preToolUse lists")
-            continue
-        for index, entry in enumerate(handlers):
-            issues.extend(_hook_entry_issues(entry, f"{event}[{index}]", available))
-    return issues
+    return [
+        issue
+        for event, entries in hooks.items()
+        for issue in _event_issues(event, entries, available)
+    ]
+
+
+def _event_issues(event: str, entries: object, available: frozenset[str]) -> list[str]:
+    """Validate the non-empty handler list registered for one supported event."""
+    handlers = entries if isinstance(entries, list) else []
+    if event not in _HOOK_EVENTS or not handlers:
+        return ["hook events must be preToolUse lists"]
+    return [
+        issue
+        for index, entry in enumerate(handlers)
+        for issue in _hook_entry_issues(entry, f"{event}[{index}]", available)
+    ]
 
 
 def _registrations(data: object) -> JSONObject | None:
@@ -289,8 +320,8 @@ def _hook_entry_issues(
         f"{label} has an unknown field"
         for key in sorted(entry.keys() - _HOOK_FIELDS, key=str)
     ]
-    if entry.get("type") != "command":
-        issues.append(f"{label}.type must be command")
+    if entry.get("type", _HOOK_TYPE) != _HOOK_TYPE:
+        issues.append(f"{label}.type must be {_HOOK_TYPE} when set")
     for key, pattern in (("bash", _BASH_COMMAND), ("powershell", _POWERSHELL_COMMAND)):
         issues.extend(
             _command_issues(entry.get(key), f"{label}.{key}", pattern, available)
@@ -298,6 +329,8 @@ def _hook_entry_issues(
     timeout = entry.get("timeoutSec")
     if not is_int(timeout) or not 1 <= timeout <= _MAX_HOOK_TIMEOUT_SECONDS:
         issues.append(f"{label}.timeoutSec must be 1 to {_MAX_HOOK_TIMEOUT_SECONDS}")
+    if entry.get("onFailure", _HOOK_FAILURE_POLICY) != _HOOK_FAILURE_POLICY:
+        issues.append(f"{label}.onFailure must be {_HOOK_FAILURE_POLICY} when set")
     return issues
 
 

@@ -34,38 +34,31 @@ Caddy, Traefik, or a managed Azure edge.
    replicas, consistent hash only for locality), active and passive health
    checks on readiness with capped outlier ejection, upstream keep-alive
    shorter than the application's, and justified affinity.
-7. Align draining with shutdown: the platform grace period covers `preStop`
-   plus the application drain, and the balancer stops sending before the
-   process stops accepting. Deployment strategies and rollback belong to
+7. Align draining with shutdown: the platform grace period covers routing
+   propagation plus the application drain, and the balancer stops sending
+   before the process stops accepting. Deployment strategies and rollback belong to
    `kit-delivery-pipelines`.
 8. Allow proxy retries only for idempotent requests, with bounded attempts,
    backoff, and a retry budget, and only one retrying layer per path; the
    resilience policy is owned by `kit-python-service`.
-9. For Kubernetes, follow [Kubernetes ingress](references/kubernetes-ingress.md):
-   Gateway API with standard-channel fields, explicit HTTPRoute timeouts,
-   cert-manager TLS, and a migration plan off the retired community
-   ingress-nginx controller.
-10. Configure shared caches per [CDN and proxy caching](references/cdn-and-proxy-caching.md):
-    cache only public routes, honor origin `Cache-Control`, never store or
-    serve authenticated responses, and prefer versioned asset URLs over
-    purges. Application cache semantics belong to `kit-caching`.
-11. Review rate and connection limits, security headers, version disclosure,
+9. Configure shared caches per [CDN and proxy caching](references/cdn-and-proxy-caching.md):
+   cache only public routes, honor origin `Cache-Control`, never store or
+   serve authenticated responses, and prefer versioned asset URLs over
+   purges. Application cache semantics belong to `kit-caching`.
+10. Review rate and connection limits, security headers, version disclosure,
     and admin exposure per [edge hardening](references/edge-hardening.md),
     which also covers Azure Front Door WAF tiers and origin lockdown.
     Consumer quotas belong to `kit-api-gateway`; per-user and business
     limits belong to `kit-fastapi-service`.
-12. Adapt a template instead of writing from memory:
+11. Adapt a template instead of writing from memory:
     [nginx](assets/nginx.conf.template), [Caddy](assets/Caddyfile.template),
     [Traefik dynamic config](assets/traefik-dynamic.yaml.template),
-    [Envoy](assets/envoy.yaml.template), Gateway API
-    [Gateway](assets/gateway-api/gateway.yaml.template) and
-    [HTTPRoute](assets/gateway-api/httproute.yaml.template) (issuer, redirect,
-    and gRPC routes are linked from the Kubernetes reference). Azure Front
-    Door is not a default: add it only for the needs listed in
+    and [Envoy](assets/envoy.yaml.template). Azure Front Door is not a
+    default: add it only for the needs listed in
     [edge hardening](references/edge-hardening.md#azure-front-door).
-13. Validate statically: `nginx -t`, `caddy validate`, `envoy --mode
-    validate -c envoy.yaml`, `kubectl apply --dry-run=server`, `bicep
-    build`/`bicep lint` or `terraform fmt -check`/`terraform validate` for
+12. Validate statically: `nginx -t`, `caddy validate`, `envoy --mode
+    validate -c envoy.yaml`, `bicep build`/`bicep lint` or
+    `terraform fmt -check`/`terraform validate` for
     any IaC you author, or a non-production Traefik instance, and for nginx run
     [check_nginx_config.py](assets/check_nginx_config.py):
 
@@ -80,7 +73,7 @@ Caddy, Traefik, or a managed Azure edge.
     receive credentials without `proxy_no_cache` and `proxy_cache_bypass`
     (mark app-authenticated routes with `# edge:authenticated`), and unused
     `limit_req_zone`/`limit_conn_zone` definitions.
-14. Record evidence in the [edge review worksheet](assets/edge-review.md.template)
+13. Record evidence in the [edge review worksheet](assets/edge-review.md.template)
     and hand reloads and deployments to the named operator; reload
     gracefully, never restart, and keep the previous configuration.
 
@@ -95,11 +88,13 @@ Caddy, Traefik, or a managed Azure edge.
 - Proxy retries cover idempotent requests only, are bounded, and are not stacked across layers.
 - Shared caches never store or serve responses to credential-bearing requests.
 - Edge rate limits are keyed on the real client address and exempt probes.
-- Gateway API resources use standard-channel fields unless an experimental bundle is pinned and recorded.
 - The nginx checker (when nginx is used) reports no findings, or each is justified.
 - The worksheet is complete and a named operator owns reload and rollback.
 
 ## Out of scope
+
+Kubernetes/AKS, kubectl, Helm, and cluster GitOps are not currently supported;
+future support requires a separately reviewed opt-in package.
 
 Static checks do not prove runtime behavior. Verify TLS, headers, streaming,
 caching, retries, and draining against a non-production deployment before

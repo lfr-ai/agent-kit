@@ -12,6 +12,14 @@ locals {
   # Cost toggles (SKUs, capacity) stay explicit in each variables file.
   prod_like     = contains(["staging", "prod"], var.stage)
   needs_network = {% if data == 'postgresql' %}true{% elif ai_service == 'text' %}var.stage != "dev"{% else %}local.prod_like{% endif %}
+  # Operational policy, named once. Production-like stages keep the Container Apps
+  # module's zone-redundant floor of two replicas; others scale to zero.
+  prod_min_replicas  = 2
+  max_replicas       = 3
+  container_port     = 8080
+  log_retention_days = 30
+  # The alerts module rejects "" and takes null for an absent caller-owned group.
+  alert_action_group_id = var.alert_action_group_resource_id == "" ? null : var.alert_action_group_resource_id
 {%- if registry == 'acr' %}
   # An empty image is the registry bootstrap: shared infrastructure without the app.
   deploy_app = var.container_image != ""
@@ -20,7 +28,13 @@ locals {
   # Foundry allows Entra-only public access in dev and uses a private endpoint elsewhere.
   ai_private = var.stage != "dev"
 {% endif %}
+{% if framework == 'django' %}
+  # Container Apps ingress routes only this app's host names here, so the
+  # platform suffix is a safe default. Callers override it for custom domains.
+  app_environment = merge({ APP_ALLOWED_HOSTS = jsonencode([".azurecontainerapps.io"]) }, var.environment_variables, {
+{% else %}
   app_environment = merge(var.environment_variables, {
+{% endif %}
     APP_ENVIRONMENT = var.stage
 
 {% if data == 'postgresql' %}
@@ -124,7 +138,7 @@ resource "azapi_resource" "telemetry" {
   body = {
     properties = {
       sku             = { name = "PerGB2018" }
-      retentionInDays = 30
+      retentionInDays = local.log_retention_days
       features = {
         disableLocalAuth                            = true
         enableLogAccessUsingOnlyResourcePermissions = true
@@ -155,14 +169,15 @@ module "insights" {
   stage                      = var.stage
   log_analytics_workspace_id = local.telemetry_workspace_id
   principal_id               = azapi_resource.runtime_identity.output.properties.principalId
+
+  # Entra ID ingestion only, in every stage; the app exports with its managed identity.
+  allow_local_auth = false
 }
 {% endif %}
 
 {% if registry == 'acr' %}
-data "azapi_client_config" "current" {}
-
-# Private registry in the stack: the runtime identity pulls (AcrPull) and the CI
-# deployment identity, which also builds the image, pushes (AcrPush).
+# Private registry in the stack: the runtime identity pulls (AcrPull) and only the
+# separate image-publishing CI identity pushes (AcrPush); the deploy identity never does.
 module "registry" {
   source     = "git::https://github.com/lfr-ai/agent-kit.git//packages/delivery/infra/container-registry/terraform?ref={{ kit_commit }}"
   depends_on = [azapi_resource.telemetry]
@@ -174,7 +189,7 @@ module "registry" {
   # delete lock and retention policy the module reserves for prod.
   stage             = local.prod_like ? "prod" : var.stage
   pull_principal_id = azapi_resource.runtime_identity.output.properties.principalId
-  push_principal_id = data.azapi_client_config.current.object_id
+  push_principal_id = var.image_push_principal_id == "" ? null : var.image_push_principal_id
   sku               = var.registry_sku
   # Basic and Standard cannot be private: dev and test keep the Entra-only public
   # endpoint the hosted CI pushes to; production-like stages use the endpoint.
@@ -220,15 +235,16 @@ module "foundation" {
   stage                 = var.stage
   internal_environment  = local.prod_like
   public_network_access = local.prod_like ? "Disabled" : "Enabled"
+  # A null subnet, never "", means none; the module rejects a malformed subnet ID.
   availability = {
-    min_replicas             = local.prod_like ? 2 : 0
-    max_replicas             = 3
+    min_replicas             = local.prod_like ? local.prod_min_replicas : 0
+    max_replicas             = local.max_replicas
     zone_redundant           = local.prod_like
     deletion_protection      = local.prod_like
-    infrastructure_subnet_id = local.needs_network ? module.network[0].apps_subnet_resource_id : ""
+    infrastructure_subnet_id = local.needs_network ? module.network[0].apps_subnet_resource_id : null
   }
   container_image                              = var.container_image
-  target_port                                  = 8080
+  target_port                                  = local.container_port
   existing_identity_resource_id                = local.runtime_identity_id
   existing_log_analytics_workspace_resource_id = local.telemetry_workspace_id
 {%- if registry == 'acr' %}
@@ -252,7 +268,7 @@ module "notifications" {
   stage                             = var.stage
   container_app_resource_id         = {% if registry == 'acr' %}module.foundation[0].app_resource_id{% else %}module.foundation.app_resource_id{% endif %}
   email_receivers                   = var.alert_email_receivers
-  existing_action_group_resource_id = var.alert_action_group_resource_id
+  existing_action_group_resource_id = local.alert_action_group_id
   unmonitored                       = var.alerts_unmonitored
 }
 

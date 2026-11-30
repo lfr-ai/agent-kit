@@ -51,10 +51,24 @@ def test_isolated_stdlib_audit_needs_no_project_environment(tmp_path: Path) -> N
     assert _scan(tmp_path, files) == []
 
 
+def test_offline_interpreter_selection_needs_no_project_environment(
+    tmp_path: Path,
+) -> None:
+    command = (
+        'uv run --no-project --no-python-downloads --offline --python ">=3.13" '
+        "python scripts/check_workspace.py"
+    )
+    files = {"Taskfile.yml": f"tasks:\n  check:\n    cmds:\n      - {command}\n"}
+
+    assert _scan(tmp_path, files) == []
+
+
 @pytest.mark.parametrize(
     "command",
     [
         "uv run --no-project --with ruff python scripts/audit_dependencies.py",
+        "uv run --no-project --offline --with ruff python scripts/audit_dependencies.py",
+        "uv run --no-project --offline ruff check",
         "uv run --no-project ruff check",
         "uv sync --no-project",
         "uv run --no-project python scripts/audit_dependencies.py && uv sync",

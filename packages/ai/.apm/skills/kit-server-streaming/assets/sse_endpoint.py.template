@@ -9,7 +9,9 @@ applies if you switch.
 Routes:
 
 - ``GET /streams/{stream_id}/events``: SSE. Honors ``Last-Event-ID``.
-  401/403 before any streaming, 404 unknown stream, 409 replay gap (client
+  401 before any streaming (raised by the authorizer), 404 for a stream that
+  is unknown or not readable by the caller, so stream IDs cannot be probed,
+  409 replay gap (client
   must restart), 204 when the stream already ended and nothing is left to
   replay (this also tells a browser ``EventSource`` to stop reconnecting).
 - ``DELETE /streams/{stream_id}``: cancel the producer; 202.
@@ -153,10 +155,10 @@ def build_router(
     router = APIRouter()
 
     async def guard(request: Request, stream_id: str) -> None:
-        if not hub.exists(stream_id):
+        # Authorize first and answer both failures with the same 404.
+        allowed = await authorize(request, stream_id)
+        if not allowed or not hub.exists(stream_id):
             raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown stream")
-        if not await authorize(request, stream_id):
-            raise HTTPException(status.HTTP_403_FORBIDDEN, "forbidden")
 
     @router.get("/streams/{stream_id}/events", response_model=None)
     async def stream_events(

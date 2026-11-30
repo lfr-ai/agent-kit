@@ -11,10 +11,9 @@
   compiler, component runner and browser environment; missing tools are limits,
   not permission to install or create a new application.
 
-  The strict-JSON [TypeScript template](../assets/tsconfig.json.template) uses
-  `skipLibCheck` to avoid rechecking declaration files, not application
-  implementations. The `kit-frontend-build` skill explains strict compiler
-  options; declaration incompatibilities still need investigation when
+  The `kit-frontend-build` skill owns the strict compiler templates; their
+  `skipLibCheck` avoids rechecking declaration files, not application
+  implementations; declaration incompatibilities still need investigation when
   upgrading dependencies.
 
 ## Design and implementation gates

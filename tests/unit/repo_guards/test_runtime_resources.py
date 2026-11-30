@@ -124,6 +124,19 @@ def test_template_policy_decisions(
     assert _GUARD["evaluate"](policy, call).decision == expected
 
 
+def test_allow_decision_has_no_reason_and_renders_nothing() -> None:
+    policy = _GUARD["load_policy"](_POLICY)
+    call = _GUARD["ToolCall"](tool_name="Bash", commands=("npm ci",), paths=())
+    decision = _GUARD["evaluate"](policy, call)
+
+    assert (decision.decision, decision.rule_ids, decision.reason) == (
+        "allow",
+        (),
+        None,
+    )
+    assert _GUARD["render"](decision, "claude-code") is None
+
+
 def test_template_policy_is_valid() -> None:
     stdout = io.StringIO()
     assert _GUARD["run_check"](_POLICY, stdout) == 0
@@ -775,6 +788,41 @@ def test_review_package_rejects_outside_paths(
 @pytest.mark.parametrize("path", ["src", "src/file.py", "src/nested/file.py"])
 def test_review_package_accepts_contained_paths(path: str) -> None:
     assert _REVIEW["_inside"](path, ("src",))
+
+
+def test_review_package_keeps_absent_optional_text_apart_from_blank_text() -> None:
+    absent = _REVIEW["parse_evidence"](
+        json.dumps(
+            {
+                "task": "t",
+                "commands": [{"command": "c", "exit_code": 0}],
+                "acceptance": [{"criterion": "k", "status": "met"}],
+            }
+        )
+    )
+    blank = _REVIEW["parse_evidence"](
+        json.dumps(
+            {
+                "task": "t",
+                "summary": " ",
+                "commands": [{"command": "c", "exit_code": 0, "summary": ""}],
+                "acceptance": [{"criterion": "k", "status": "met", "evidence": ""}],
+            }
+        )
+    )
+
+    assert (absent.summary, absent.commands[0].summary) == (None, None)
+    assert absent.acceptance[0].evidence is None
+    assert (blank.summary, blank.commands[0].summary) == ("", "")
+    assert blank.acceptance[0].evidence == ""
+    rendered = [
+        _REVIEW["render"](changes=[], evidence=evidence, findings=[], diff_sha256="0")
+        for evidence in (absent, blank)
+    ]
+    assert rendered[0] == rendered[1]
+    assert "No summary was provided." in rendered[0]
+    assert "| `c` | 0 | - |" in rendered[0]
+    assert "| k | met | - |" in rendered[0]
 
 
 @pytest.mark.parametrize(

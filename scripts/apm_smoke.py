@@ -25,10 +25,12 @@ from agent_kit.infrastructure import apm as apm_module
 from scripts.apm_native_smoke import smoke_native_profiles
 from scripts.checks.source import write_findings
 from scripts.render_native import AGENT_PREFIXES
+from scripts.workload import WorkloadError, hold_workload
 
 _ROOT = Path(__file__).resolve().parents[1]
 _TIMEOUT_SECONDS = 120
 _CLEANUP_TIMEOUT_SECONDS = 30
+_GROUP_POLL_SECONDS = 0.05
 _GIT_GUARD = "git_guard.py"
 _RUNTIMES = ",".join(NativeRuntime)
 # Each selection must fit the profile description budget; together they cover
@@ -172,12 +174,14 @@ def executable_failures(package: Path, *, servers: set[str]) -> list[str]:
         list[str]: One message per missing hook registration, altered script, or server mismatch.
     """
     source = _ROOT / "packages/shared/.apm/hooks/scripts"
+    # APM installs the composed copy; the live checkout may change during a run.
+    composed = package / ".apm/hooks/scripts"
     name = json.loads((package / "apm.yml").read_text(encoding="utf-8"))["name"]
     failures: list[str] = []
     registration = package / f".github/hooks/{name}-git-guard.json"
-    if _GIT_GUARD not in _read(registration):
+    if not _registers_git_guard(registration):
         failures.append("Copilot Git-guard hook registration is missing")
-    if _GIT_GUARD not in _read(package / ".claude/settings.json"):
+    if not _registers_git_guard(package / ".claude/settings.json"):
         failures.append("Claude Git-guard hook registration is missing")
     for root in (
         package / f".github/hooks/scripts/{name}/scripts",
@@ -187,7 +191,8 @@ def executable_failures(package: Path, *, servers: set[str]) -> list[str]:
             f"{root.relative_to(package).as_posix()}: {item.name} is missing or altered"
             for item in sorted(source.iterdir())
             if not (root / item.name).is_file()
-            or (root / item.name).read_bytes() != item.read_bytes()
+            or not (composed / item.name).is_file()
+            or (root / item.name).read_bytes() != (composed / item.name).read_bytes()
         )
     for manifest, key in (
         (".mcp.json", "mcpServers"),
@@ -201,9 +206,15 @@ def executable_failures(package: Path, *, servers: set[str]) -> list[str]:
     return failures
 
 
-def _read(path: Path) -> str:
-    """Return a file's text, or an empty string when it is absent."""
-    return path.read_text(encoding="utf-8") if path.is_file() else ""
+def _read(path: Path) -> str | None:
+    """Return a file's text, or None when it is absent."""
+    return path.read_text(encoding="utf-8") if path.is_file() else None
+
+
+def _registers_git_guard(path: Path) -> bool:
+    """Return whether the file at ``path`` exists and names the Git-guard script."""
+    text = _read(path)
+    return text is not None and _GIT_GUARD in text
 
 
 def _stop_process_tree(process: subprocess.Popen[bytes]) -> None:
@@ -240,6 +251,22 @@ def _stop_process_tree(process: subprocess.Popen[bytes]) -> None:
     with suppress(ProcessLookupError):
         process.kill()
     process.wait(timeout=_CLEANUP_TIMEOUT_SECONDS)
+    if not _group_exited(process.pid):
+        sys.stderr.write(f"Process group {process.pid} outlived cleanup\n")
+
+
+def _group_exited(group: int) -> bool:
+    """Wait until every SIGKILLed member of ``group`` is gone; delivery is async."""
+    if sys.platform == "win32":
+        return True
+    deadline = time.monotonic() + _CLEANUP_TIMEOUT_SECONDS
+    while time.monotonic() < deadline:
+        try:
+            os.killpg(group, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(_GROUP_POLL_SECONDS)
+    return False
 
 
 def run(
@@ -636,6 +663,17 @@ def main() -> int:
     if arguments.timeout_seconds <= 0:
         parser.error("--timeout-seconds must be positive")
     session_skills = _session_selection(arguments, parser)
+    try:
+        with hold_workload():
+            return _run_smoke(arguments, session_skills=session_skills)
+    except WorkloadError as error:
+        sys.stderr.write(f"{error}\n")
+        return 1
+
+
+def _run_smoke(
+    arguments: argparse.Namespace, *, session_skills: tuple[str, ...]
+) -> int:
     apm = _smoke_apm_executable()
     if apm is None:
         return 1

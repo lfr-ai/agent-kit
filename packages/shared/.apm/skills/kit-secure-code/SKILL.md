@@ -23,7 +23,7 @@ license: MIT
    timeouts ([subprocess helper](assets/safe_subprocess.py.template)),
    contained paths ([path helper](assets/safe_paths.py.template)), SSRF
    allow-lists, safe deserialization, `defusedxml`, secrets, password hashing
-   with Argon2id or bcrypt, the `secrets` module for tokens, safe temporary
+   in OWASP order (Argon2id, scrypt, bcrypt, PBKDF2), the `secrets` module for tokens, safe temporary
    files, bounded regular expressions, and redacted logs.
 6. Enable the security linters from the
    [static analysis reference](references/static-analysis.md): Ruff `S` rules
@@ -51,5 +51,5 @@ license: MIT
   timeout.
 - Every external input is validated at the boundary, and negative tests prove
   rejection of malformed, oversized and traversal input.
-- Passwords are hashed with Argon2id, scrypt or bcrypt; tokens come from
+- Passwords are hashed with Argon2id, else scrypt, bcrypt or PBKDF2; tokens come from
   `secrets`; no secret or personal data reaches logs or error responses.

@@ -1,9 +1,13 @@
 # Freeze revisions to commit SHAs; the toolkit-static hook (verify.py pins)
 # enforces this. Tool settings live in their own files.
+# Local hooks use `language: unsupported`, added in pre-commit 4.4.
 minimum_pre_commit_version: "4.4"
+# Also install the commit-message and push hooks (default: pre-commit only).
 default_install_hook_types: [pre-commit, commit-msg, pre-push]
+# Hook environments use the .python-version interpreter, not whichever runs pre-commit.
 default_language_version:
   python: python3.13
+# Hooks without `stages` run on commit only, not again at commit-msg and pre-push.
 default_stages: [pre-commit]
 
 repos:
@@ -40,28 +44,32 @@ repos:
       - id: check-added-large-files
       - id: check-case-conflict
       - id: check-illegal-windows-names
-      - id: check-symlinks
       - id: destroyed-symlinks
-      - id: check-executables-have-shebangs
       - id: check-shebang-scripts-are-executable
       - id: detect-private-key
       - id: debug-statements
       - id: no-commit-to-branch
       - id: name-tests-test
         args: [--pytest-test-first]
-        files: ^tests/.+\.py$
-        # The shared delivery IaC harness is imported by test modules, not collected.
-        exclude: ^tests/integration/delivery/infra/iac\.py$
+        # Shared harnesses are imported by test modules, not collected.
+        exclude: |
+          (?x)^tests/(
+            integration/(delivery/infra/iac|runtime/probes|starter/rendering)|
+            unit/runtime/openai_fakes
+          )\.py$
 
   # Configuration schemas: workflows, Dependabot, Taskfile and hosted-app files.
   - repo: https://github.com/python-jsonschema/check-jsonschema
-    rev: 0494aa7fa1314e98913a41227d8f0a515b2c1049 # frozen: 0.38.2
+    rev: a76b92851fc9eede9f9bc4073eb55202f34eb0df # frozen: 0.39.0
     hooks:
       - id: check-github-workflows
       - id: check-github-actions
+        # Upstream matches root and .github/actions only; include packaged actions.
         files: (^|/)action\.ya?ml$
       - id: check-dependabot
       - id: check-taskfile
+        # Upstream matches only the root Taskfile; include package Taskfiles.
+        files: (^|/)Taskfile\.ya?ml$
       - id: check-jsonschema
         alias: check-coderabbit
         name: Validate CodeRabbit configuration
@@ -74,31 +82,31 @@ repos:
         files: ^\.codecov\.yml$
         args: [--schemafile, "https://json.schemastore.org/codecov.json"]
 
-  # Secrets, then prose, shell and link quality.
+  # Secrets, then prose and link quality.
   - repo: https://github.com/Yelp/detect-secrets
     rev: 01886c8a910c64595c47f186ca1ffc0b77fa5458 # frozen: v1.5.0
     hooks:
       - id: detect-secrets
+        # Compare against the reviewed baseline instead of flagging known values.
         args: [--baseline, .secrets.baseline]
+        # All batches update the same baseline.
+        require_serial: true
 
   - repo: https://github.com/adrienverge/yamllint
     rev: cba56bcde1fdd01c1deb3f945e69764c291a6530 # frozen: v1.38.0
     hooks:
       - id: yamllint
 
-  - repo: https://github.com/shellcheck-py/shellcheck-py
-    rev: 745eface02aef23e168a8afb6b5737818efbea95 # frozen: v0.11.0.1
-    hooks:
-      - id: shellcheck
-        args: [--severity=warning]
-
   - repo: https://github.com/DavidAnson/markdownlint-cli2
-    rev: 916ad0aaa108c64d294101002066f530ea170b10 # frozen: v0.23.3
+    rev: 341e2a331ba578029e66c2e01183e7a6b5ca9ab4 # frozen: v0.24.0
     hooks:
       - id: markdownlint-cli2
+        # Lint only the files pre-commit passes; config globs would re-lint the
+        # whole repository once per batch.
+        args: [--no-globs]
 
   - repo: https://github.com/streetsidesoftware/cspell-cli
-    rev: f5c5d72342f35643988a9ffa0705c05bd3ff8383 # frozen: v10.3.0
+    rev: f6467e1f1ebecf5020560405c7b26e01786a43c8 # frozen: v10.4.0
     hooks:
       - id: cspell
 
@@ -108,6 +116,7 @@ repos:
       - id: lychee-docker
         # Tag for readability; the digest makes the executed image immutable.
         entry: lycheeverse/lychee:0.24.2@sha256:e2d19e57cf6ab037026f20b8e449a1f30d9d7f81eef4194763aab2eab20bd28d
+        # Markdown only (default: every text file).
         types_or: [markdown]
         # Network and Docker: before push, not on every commit.
         stages: [pre-push]
@@ -147,7 +156,7 @@ repos:
   # only `dependency-licenses` syncs a changed lock, after `dependency-audit`.
   - repo: local
     hooks:
-      # Supply chain
+      # Supply chain: lock freshness, vulnerabilities and licenses.
       - id: uv-lock
         name: uv.lock is current
         entry: uv lock --check
@@ -162,11 +171,20 @@ repos:
         files: ^(pyproject\.toml|uv\.lock|package\.json|bun\.lock)$
       - id: dependency-licenses
         name: Installed dependency licenses
-        entry: uv run --locked python packages/shared/.apm/skills/kit-agent-runtime/assets/license_guard.py --allowlist license-allowlist.json
+        entry: >-
+          uv run --locked python packages/shared/.apm/skills/kit-agent-runtime/assets/license_guard.py
+          --allowlist license-allowlist.json
         language: unsupported
         pass_filenames: false
         files: ^(pyproject\.toml|uv\.lock|license-allowlist\.json)$
-      # Python quality and commit messages
+      # Upstream check-executables-have-shebangs selects by the working-tree
+      # executable bit: every file on Windows, none on Linux. Index modes are portable.
+      - id: executables-have-shebangs
+        name: Git-executable files have shebangs
+        entry: uv run --locked --no-sync python -m scripts.checks.executables
+        language: unsupported
+        types: [text]
+      # Python quality and commit messages.
       - id: ruff-check
         name: Ruff check (read-only; `task format` fixes)
         entry: uv run --locked --no-sync ruff check
@@ -192,7 +210,7 @@ repos:
         pass_filenames: false
         always_run: true
         stages: [pre-push]
-      # Duplication
+      # Duplication across authored languages.
       - id: jscpd
         name: jscpd copy-paste detection
         entry: bun run --bun jscpd
@@ -203,4 +221,5 @@ repos:
 
   - repo: meta
     hooks:
+      - id: check-hooks-apply
       - id: check-useless-excludes

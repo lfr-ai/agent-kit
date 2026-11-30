@@ -14,7 +14,10 @@ const meta = {
     onClick: fn(),
   },
   argTypes: {
-    intent: { control: "inline-radio", options: ["primary", "secondary", "danger", "ghost"] },
+    intent: {
+      control: "inline-radio",
+      options: ["primary", "secondary", "danger", "ghost"],
+    },
     size: { control: "inline-radio", options: ["sm", "md", "lg"] },
   },
   parameters: {

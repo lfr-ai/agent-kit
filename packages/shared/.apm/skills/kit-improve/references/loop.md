@@ -30,7 +30,8 @@ source, and every project gets it on its next update.
    [owning procedure](../SKILL.md).
    Commit on a branch only when requested and permitted; otherwise return the
    unstaged source diff and results.
-5. After approval, push the branch and open a pull request with auto-merge.
+5. After approval, push the branch; the operator opens the pull request and
+   enables auto-merge.
 6. After merge and release, change each consumer's pinned profile to the
    reviewed release and run `apm install` (or its user-scope equivalent).
    Review the lock and installed diff, audit, then rerun the reproduction.

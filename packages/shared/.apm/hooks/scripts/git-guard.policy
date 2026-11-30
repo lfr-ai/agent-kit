@@ -1,9 +1,6 @@
 {
   "schema_version": 1,
-  "description": "Agent safety guard, not a sandbox. Git is read-only outside AGENT_KIT_DIR; inside it, local changes, fetch, pull and explicit non-default-branch pushes reach native approval. Credential access, dangerous operations and unaudited installation are denied. Unmatched calls keep the host's approval rules.",
-  "fail_mode": "closed",
-  "mode": "enforce",
-  "max_input_bytes": 2097152,
+  "description": "Agent safety guard, not a sandbox. Git is read-only outside AGENT_KIT_DIR; inside it, local changes, fetch, pull and explicit non-default-branch pushes reach native approval. Named tooling and metadata changes require explicit authorization and approval. Credential access, dangerous operations and unaudited installation are denied. Unmatched calls keep the host's approval rules.",
   "rules": [
     {
       "id": "git-readonly",
@@ -25,28 +22,35 @@
       "id": "git-bypass-hooks",
       "decision": "deny",
       "match": "command",
-      "pattern": "\\bgit(?:\\.exe)?(?![\\w.]).*\\s(?:commit|push)\\b.*(?:\\s--no-v[\\w-]*|\\s-[a-z]*n[a-z]*)(?:\\s|$)",
+      "pattern": "(?:^|(?<=\\n))(?>[^\\n]*?\\bgit(?:\\.exe)?(?![\\w.]))(?>[^\\n]*?\\s(?:commit|push)\\b)[^\\n]*(?:\\s--no-v[\\w-]*|\\s-[a-z]*n[a-z]*)(?:\\s|$)",
       "reason": "commit and push hooks must run; bypassing them is an operator decision"
     },
     {
       "id": "git-push-target",
       "decision": "deny",
       "match": "command",
-      "pattern": "\\bgit(?:\\.exe)?\\s+(?:(?:--no-pager|--no-optional-locks)\\s+)*push\\b(?!\\s+[a-z0-9][a-z0-9_-]*\\s+(?!(?:main|master|trunk|head)(?:\\s|$))[a-z0-9][a-z0-9_./-]*\\s*$)",
-      "reason": "push needs an explicit remote and branch other than main/master/trunk/HEAD, with no force, deletion, wildcard, tag, refspec or hook-bypass options; confirm the actual default branch and obtain native approval"
+      "pattern": "\\bgit(?:\\.exe)?\\s+(?:(?:--no-pager|--no-optional-locks)\\s+)*push\\b(?!\\s+[a-z0-9][a-z0-9_-]*\\s+(?!(?:main|master|trunk|head)(?:\\s|$))(?!(?:refs|heads|tags)/)(?!v?[0-9]+(?:\\.[0-9]+)+)[a-z0-9][a-z0-9_./-]*\\s*$)",
+      "reason": "push needs an explicit remote and branch other than main/master/trunk/HEAD, with no force, deletion, wildcard, tag, version-like name, refspec or hook-bypass options; confirm the actual default branch and obtain native approval"
+    },
+    {
+      "id": "git-fetch-refspec",
+      "decision": "deny",
+      "match": "command",
+      "pattern": "\\bgit(?:\\.exe)?\\s+(?:(?:--no-pager|--no-optional-locks)\\s+)*(?:fetch|pull)\\b(?!(?:\\s+(?:--(?!(?:refmap|upload-pack|force)(?![\\w-]))\\S*|-[^-\\sf][^\\sf]*)(?:\\s+[0-9]+)?)*+(?:\\s+[a-z0-9][a-z0-9_-]*(?:\\s+(?!tag(?:\\s|$))[a-z0-9][a-z0-9_./-]*)?)?(?:\\s+(?:--(?!(?:refmap|upload-pack|force)(?![\\w-]))\\S*|-[^-\\sf][^\\sf]*)(?:\\s+[0-9]+)?)*+\\s*$)|(?:^|(?<=\\n))(?>[^\\n]*?\\bgit(?:\\.exe)?\\s+(?:(?:--no-pager|--no-optional-locks)\\s+)*(?:fetch|pull)\\b)[^\\n]*?\\s--(?:f|fo|for|forc|force|r|re|ref|refm|refma|refmap|u|up|upl|uplo|uploa|upload|upload-|upload-p|upload-pa|upload-pac|upload-pack|prune-t|prune-ta|prune-tag|prune-tags)(?:=|\\s|$)",
+      "reason": "fetch and pull take only options, a named remote and one branch; refspecs, URLs, paths, tags, force, refmap, upload-pack and tag-pruning options, including abbreviations, are operator decisions"
     },
     {
       "id": "git-unsafe-options",
       "decision": "deny",
       "match": "command",
-      "pattern": "\\bgit(?:\\.exe)?(?![\\w.]).*\\s(?:-[co]|--(?:out[\\w-]*|config-env|ext-diff|textconv|open-files-in-pager|git-dir|work-tree|exec-path))|\\bgit_(?:index_file|dir|work_tree|config|ssh_command|pager|external_diff)\\s*=",
-      "reason": "Git commands must not redirect output, run configured helpers or select a different Git state"
+      "pattern": "(?:^|(?<=\\n))(?>[^\\n]*?\\bgit(?:\\.exe)?(?![\\w.]))[^\\n]*\\s(?:-[co]|--(?:out[\\w-]*|config-env|ext-diff|textconv|open-files-in-pager|git-dir|work-tree|exec\\b|upload-pack|receive-pack))|(?:^|[\\n;&|(]|\\benv\\s)\\s*(?:[a-z_]\\w*=[^\\s;&|(]*+\\s+)*(?:git_\\w+|pre_commit_\\w*)\\s*=|(?:^|(?<=\\n))(?>[^\\n]*?(?<![\\w$.:-])(?:git_\\w+|skip|pre_commit_\\w*)\\s*=)[^\\n]*?(?<![\\w.-])git(?:\\.exe)?(?![\\w.-])|\\$\\{?env:(?:git_\\w+|skip|pre_commit_\\w*)\\}?\\s*[^\\s\\w]{0,2}=|(?:^|(?<=[\\n;&|(]))[^\\S\\n]*(?:(?:builtin|command|then|do|else|\\{|!)[^\\S\\n]+)*(?:export|declare|typeset|readonly|local|set)(?![\\w-])(?:[^\\S\\n]+-\\w+)*+(?:[^\\S\\n]+(?!(?:export|declare|typeset|readonly|local|set)(?![\\w-]))[^\\s;&|()]+)*?[^\\S\\n]+['\\\"]?(?:git_\\w+|skip|pre_commit_\\w*)(?![\\w-])|(?:^|(?<=\\n))(?>[^\\n]*?(?<![\\w$.-])(?:set-item|new-item|set-content|add-content|copy-item|move-item|rename-item|si|ni|sc|ac|cpi|copy|cp|mi|move|mv|rni|ren)(?![\\w.-]))(?=[^\\n]*?(?<![\\w${])env:)[^\\n]*?(?<=[\\s'\\\":\\\\/=])(?:git_\\w+|skip|pre_commit_\\w*)(?![\\w-])|\\bsetenvironmentvariable\\s*\\(\\s*['\\\"](?:git_|skip['\\\"]|pre_commit_)|\\bsetx(?:\\.exe)?\\s+(?:/\\w+\\s+)*['\\\"]?(?:git_|skip['\\\"\\s]|pre_commit_)",
+      "reason": "Git commands must not redirect output, run configured helpers or transport programs, select a different Git state, or change Git and hook settings through environment variables"
     },
     {
       "id": "git-shell-composition",
       "decision": "deny",
       "match": "command",
-      "pattern": "\\bgit(?:\\.exe)?(?![\\w.]).*(?:[\\r\\n;&|<>]|\\$\\()|(?:[\\r\\n;&|<>]|\\$\\().*\\bgit(?:\\.exe)?(?![\\w.])",
+      "pattern": "(?:^|(?<=\\n))(?>[^\\n]*?\\bgit(?:\\.exe)?(?![\\w.]))[^\\n]*?(?:[\\r\\n;&|<>]|\\$\\()|(?:\\n|(?:^|(?<=\\n))(?>[^\\n]*?(?:[\\r;&|<>]|\\$\\()))[^\\n]*?\\bgit(?:\\.exe)?(?![\\w.])",
       "reason": "run each Git command on its own, without chaining, pipes, redirection or command substitution"
     },
     {
@@ -74,27 +78,94 @@
     {
       "id": "git-metadata-writes",
       "decision": "deny",
-      "match": "path",
-      "tools": "edit|multiedit|write|notebookedit|create|apply_patch|str_replace_editor|str_replace_based_edit_tool|create_file|replace_string_in_file|multi_replace_string_in_file|insert_edit_into_file|edit_notebook_file|edit_file",
+      "match": "write-path",
       "pattern": "(^|/)\\.git(/|$)",
-      "reason": "agents must not edit Git metadata through file tools"
+      "reason": "agents must not edit Git metadata through file tools or literal shell writes"
     },
     {
       "id": "guard-installed-writes",
       "decision": "deny",
-      "match": "path",
-      "tools": "edit|multiedit|write|notebookedit|create|apply_patch|str_replace_editor|str_replace_based_edit_tool|create_file|replace_string_in_file|multi_replace_string_in_file|insert_edit_into_file|edit_notebook_file|edit_file",
-      "pattern": "(^|/)(\\.agents/hooks/|\\.github/(hooks/|copilot/settings)|\\.claude/(hooks/|settings)|\\.copilot/(hooks/|settings))",
+      "match": "write-path",
+      "pattern": "(^|/)(?:\\.agents(?:/hooks(?:/|$)|$)|\\.github(?:/(?:hooks(?:/|$)|copilot/settings)|$)|\\.claude(?:/(?:hooks(?:/|$)|settings)|$)|\\.copilot(?:/(?:hooks(?:/|$)|settings)|$))",
       "reason": "an agent cannot change the hook registrations that restrict it"
     },
     {
       "id": "guard-source-writes",
       "decision": "deny",
-      "match": "path",
+      "match": "write-path",
       "except_in": "AGENT_KIT_DIR",
-      "tools": "edit|multiedit|write|notebookedit|create|apply_patch|str_replace_editor|str_replace_based_edit_tool|create_file|replace_string_in_file|multi_replace_string_in_file|insert_edit_into_file|edit_notebook_file|edit_file",
       "pattern": "(^|/)(git-guard\\.policy|git_guard\\.py|tool_guard\\.py)$",
       "reason": "an agent cannot change the guard that restricts it, except while maintaining the agent-kit checkout"
+    },
+    {
+      "id": "guard-scope-registration",
+      "decision": "deny",
+      "match": "command",
+      "pattern": "(?:^|(?<=\\n))(?>[^\\n]*?(?<![\\w$-])(?:setx|setenvironmentvariable|setvalue|reg(?:\\.exe)?\\s+add|(?:set|new|copy|move|rename)-itemproperty|sp|cpp|mp|rnp|export|declare|typeset|set|setenv|launchctl\\s+setenv)(?![\\w-]))[^\\n]*?\\bagent_kit_dir\\b|\\breg(?:\\.exe)?\\s+(?:import|restore|load|copy)\\b|(?:^|(?<=\\n))(?>[^\\n]*?\\bregedit(?:\\.exe)?(?![\\w.-]))[^\\n]*?\\s[/-]s(?![\\w-])|\\$\\{?env:agent_kit_dir\\}?\\s*[^\\s\\w]{0,2}=",
+      "reason": "registering or widening the kit checkout scope that relaxes the guard, or importing registry state that could do so, is an operator decision"
+    },
+    {
+      "id": "git-hook-install",
+      "decision": "deny",
+      "match": "segment",
+      "pattern": "\\bpre-commit(?:\\.exe)?\\s+install(?:-hooks)?\\b",
+      "reason": "installing Git hooks changes Git metadata and remains operator-only"
+    },
+    {
+      "id": "apm-user-scope",
+      "decision": "deny",
+      "match": "literal-segment",
+      "pattern": "(?:^|(?<=\\n))(?>[^\\n]*?\\bapm(?:\\.exe)?\\s+(?:install|update|uninstall|compile|lock)\\b)(?![^\\n]*\\s--dry-run(?:\\s|$))[^\\n]*\\s(?:--global|-[a-z]*g[a-z]*)(?:\\s|$)|(?:^|(?<=\\n))(?>[^\\n]*?\\bapm(?:\\.exe)?\\s+(?:approve|deny)\\b)[^\\n]*\\s--user(?:\\s|$)",
+      "reason": "user-scope APM installation and trust changes remain operator-only"
+    },
+    {
+      "id": "agent-config-writes",
+      "decision": "ask",
+      "match": "write-path",
+      "pattern": "(^|/)(?:\\.github|\\{%(?>[^/]*?%\\}(?=\\.github\\{%))\\.github(?>(?:\\{%[-\\s]*(?:if|elif|else)\\b(?>(?:(?!%\\})[^/])*)%\\}(?>(?:(?!\\{%)[^/])*)|\\{%(?>(?:(?!%\\})[^/])*)%\\})+)|\\.azuredevops|\\.gitlab|\\.vscode|\\.devcontainer|\\.claude|\\.copilot|\\.cursor|\\.agents|\\.apm|\\.apm-local|\\.cspell|\\.circleci|\\.husky)(?:/|$)|^(?!/|[a-z]:/)(?>(?:[^/]+/)*?azure-devops(?=/|$))/(?>[^/]+/)*(?:[^/]+\\.ya?ml(?:\\.jinja)?|(?=[^/]*\\.ya?ml)[^/]*\\.jinja)$|(^|/)(?:agents\\.md|claude\\.md|gemini\\.md|skill\\.md|[^/]+\\.(?:instructions|agent|prompt)\\.md|\\.mcp\\.json)$",
+      "reason": "development tooling and repository metadata changes need explicit user authorization and native approval"
+    },
+    {
+      "id": "azure-pipeline-directory-writes",
+      "decision": "ask",
+      "match": "directory-write-path",
+      "pattern": "^(?!/|[a-z]:/)(?>(?:[^/]+/)*?azure-devops(?=/|$))(?:$|/(?>[^/]+/)*[^/]+)$",
+      "reason": "development tooling and repository metadata changes need explicit user authorization and native approval"
+    },
+    {
+      "id": "repository-metadata-writes",
+      "decision": "ask",
+      "match": "write-path",
+      "pattern": "(^|/)(?:project\\.md|llms\\.txt|ownership\\.md|governance\\.md|contributing\\.md|code_of_conduct\\.md|support\\.md|security\\.md|changelog\\.md|license|codeowners|\\.editorconfig|\\.gitattributes|\\.gitignore|\\.gitmodules|\\.python-version|catalog\\.json|copier\\.ya?ml|license-allowlist\\.json)$",
+      "reason": "development tooling and repository metadata changes need explicit user authorization and native approval"
+    },
+    {
+      "id": "dependency-config-writes",
+      "decision": "ask",
+      "match": "write-path",
+      "pattern": "(^|/)(?:pyproject\\.toml|uv\\.lock|poetry\\.lock|pdm\\.(?:lock|toml)|pipfile(?:\\.lock)?|requirements(?:[-_.][^/]*)?\\.(?:txt|in)|setup\\.(?:py|cfg)|package\\.json|package-lock\\.json|npm-shrinkwrap\\.json|pnpm-lock\\.ya?ml|pnpm-workspace\\.ya?ml|yarn\\.lock|bun\\.lockb?|bunfig\\.toml|\\.npmrc|\\.yarnrc(?:\\.yml)?|cargo\\.(?:toml|lock)|go\\.(?:mod|sum|work|work\\.sum)|gemfile(?:\\.lock)?|composer\\.(?:json|lock)|mix\\.(?:exs|lock)|pom\\.xml|(?:build|settings)\\.gradle(?:\\.kts)?|gradle(?:-wrapper)?\\.properties|global\\.json|[^/]+\\.(?:csproj|fsproj|vbproj|sln|slnx|props|targets)|\\.terraform\\.lock\\.hcl|chart\\.lock|apm(?:-policy|\\.lock)?\\.ya?ml)$",
+      "reason": "development tooling and repository metadata changes need explicit user authorization and native approval"
+    },
+    {
+      "id": "devtool-config-writes",
+      "decision": "ask",
+      "match": "write-path",
+      "pattern": "(^|/)(?:\\.importlinter|\\.coveragerc|\\.secrets\\.baseline|\\.pre-commit-config\\.ya?ml|\\.coderabbit\\.ya?ml|\\.codecov\\.ya?ml|\\.cz\\.toml|\\.tool-versions|\\.?(?:eslint|prettier|stylelint)ignore|\\.babelrc(?:\\.json)?|\\.env\\.(?:example|sample|template|dist|defaults)|uv\\.toml|\\.mise\\.toml|mise\\.toml|tox\\.ini|pytest\\.ini|mypy\\.ini|noxfile\\.py|conftest\\.py|pyrightconfig\\.json|basedpyrightconfig\\.json|tsconfig(?:\\.[^/]+)?\\.json|[^/]+\\.code-workspace|(?:vitest|vite|jest|playwright|cypress|webpack|rollup|babel|postcss|tailwind|next|astro|svelte|nuxt|tsup)\\.config\\.(?:[cm]?[jt]sx?|json)|taskfile(?:\\.dist)?\\.ya?ml|makefile|justfile|dockerfile(?:\\.[^/]+)?|(?:docker-)?compose(?:\\.[^/]+)?\\.ya?ml|azure-pipelines[^/]*\\.ya?ml(?:\\.jinja)?|\\.?(?:eslint|prettier|stylelint|markdownlint|jscpd|yamllint|cspell|lychee|ruff|mypy|pyright|ty|biome|commitlint)(?:rc|[-_.][^/]*)?\\.(?:jsonc?|ya?ml|toml|ini|[cm]?js)|\\.(?:eslintrc|prettierrc|stylelintrc))$|(^|/)\\{%(?>[^/]*?%\\}(?=azure-pipelines))azure-pipelines(?=[^/]*\\.ya?ml)[^/]*\\.jinja$",
+      "reason": "development tooling and repository metadata changes need explicit user authorization and native approval"
+    },
+    {
+      "id": "tooling-script-writes",
+      "decision": "ask",
+      "match": "write-path",
+      "pattern": "(^|/)(?:scripts|tools)(?:/|$)",
+      "reason": "development tooling and repository metadata changes need explicit user authorization and native approval"
+    },
+    {
+      "id": "metadata-generators",
+      "decision": "ask",
+      "match": "literal-segment",
+      "pattern": "(?:^|(?<=\\n))(?>[^\\n]*?\\buv(?:\\.exe)?(?:\\s+(?:--(?:allow-insecure-host|cache-dir|color|config-file|directory|project)\\s+[^-\\s]\\S*|-\\S+(?:\\s+(?!(?:pip|tool|add|remove|init|lock|sync|run)\\b)[^-\\s]\\S*)?)){0,20}+\\s+(?:add|remove)\\b)[^\\n]*?\\s--no-sync(?:\\s|$)|\\buv(?:\\.exe)?(?:\\s+(?:--(?:allow-insecure-host|cache-dir|color|config-file|directory|project)\\s+[^-\\s]\\S*|-\\S+(?:\\s+(?!(?:pip|tool|add|remove|init|lock|sync|run)\\b)[^-\\s]\\S*)?)){0,20}+\\s+init\\b|(?:^|(?<=\\n))(?>[^\\n]*?\\buv(?:\\.exe)?(?:\\s+(?:--(?:allow-insecure-host|cache-dir|color|config-file|directory|project)\\s+[^-\\s]\\S*|-\\S+(?:\\s+(?!(?:pip|tool|add|remove|init|lock|sync|run)\\b)[^-\\s]\\S*)?)){0,20}+\\s+lock\\b)(?![^\\n]*\\s--check(?:\\s|$))|\\bpre-commit(?:\\.exe)?\\s+autoupdate\\b|\\b(?:npm|pnpm|yarn|bun)(?:\\.exe)?\\s+(?:init\\b|version\\s+(?:major|minor|patch|premajor|preminor|prepatch|prerelease|from-git|v?\\d[^\\s]*)(?:\\s|$))|\\bnpm(?:\\.exe)?\\s+pkg\\s+(?:set|delete|fix)\\b|(?:^|(?<=\\n))(?>[^\\n]*\\bapm(?:\\.exe)?\\s+(?:install|update)\\b)(?![^\\n]*\\s--dry-run(?:\\s|$))|\\bapm(?:\\.exe)?\\s+(?:compile|lock)\\b|\\bcargo(?:\\.exe)?\\s+(?:add|remove|update|generate-lockfile)\\b|\\bgo(?:\\.exe)?\\s+(?:get\\b|mod\\s+(?:edit|tidy|vendor)\\b)|\\b(?:terraform|tofu)(?:\\.exe)?\\s+providers\\s+lock\\b",
+      "reason": "development tooling and repository metadata changes need explicit user authorization and native approval"
     },
     {
       "id": "repository-write-tools",
@@ -113,15 +184,15 @@
     {
       "id": "dependency-install",
       "decision": "deny",
-      "match": "segment",
-      "pattern": "\\b(?:pip3?|pipx)(?:\\.exe)?\\s+(?:install|run|inject)\\b|\\bpython[0-9.]*(?:\\.exe)?\\s+-m\\s+pip\\s+install\\b|\\buv(?:\\.exe)?\\s+(?:pip\\s+(?:install|sync)|tool\\s+(?:install|run)|add\\b(?![^\\n]*--no-sync\\b))|\\b(?:uvx|npx|bunx)(?:\\.exe)?\\b|\\b(?:npm|pnpm|yarn|bun)(?:\\.exe)?\\s+(?:add|i|install|ci|exec|dlx|x)\\b",
+      "match": "literal-segment",
+      "pattern": "\\b(?:pip[0-9.]*|pipx)(?:\\.exe)?(?:\\s+-\\S+(?:\\s+(?!(?:install|uninstall|run|inject|upgrade(?:-all)?|reinstall(?:-all)?)\\b)[^-\\s]\\S*)?){0,20}+\\s+(?:install|uninstall|run|inject|upgrade(?:-all)?|reinstall(?:-all)?)\\b|(?:^|(?<=\\n))(?>[^\\n]*?\\buv(?:\\.exe)?(?:\\s+(?:--(?:allow-insecure-host|cache-dir|color|config-file|directory|project)\\s+[^-\\s]\\S*|-\\S+(?:\\s+(?!(?:pip|tool|add|remove|init|lock|sync|run)\\b)[^-\\s]\\S*)?)){0,20}+\\s+run\\b)[^\\n]*?\\s--with(?:-editable|-requirements)?(?:[\\s=]|$)|\\buv(?:\\.exe)?(?:\\s+(?:--(?:allow-insecure-host|cache-dir|color|config-file|directory|project)\\s+[^-\\s]\\S*|-\\S+(?:\\s+(?!(?:pip|tool|add|remove|init|lock|sync|run)\\b)[^-\\s]\\S*)?)){0,20}+\\s+run(?:\\s+(?!-[a-z]*w)(?:(?:-[a-z]*[cfip]|--(?:allow-insecure-host|cache-dir|color|config-file|config-setting|config-settings-package|default-index|directory|env-file|exclude-newer|exclude-newer-package|extra|extra-index-url|find-links|fork-strategy|group|index|index-strategy|index-url|keyring-provider|link-mode|no-binary-package|no-build-isolation-package|no-build-package|no-editable-package|no-extra|no-group|no-sources-package|only-group|package|prerelease|prerelease-package|project|python|python-platform|refresh-package|reinstall-package|resolution|upgrade-group|upgrade-package))\\s+[^-\\s]\\S*|-\\S+)){0,20}+\\s+-[a-z]*w|\\b(?:python[0-9.]*|py)(?:\\.exe)?(?:\\s+-(?!m(?:\\s|pip))\\S+(?:\\s+[^-\\s]\\S*)?){0,20}+\\s+-m\\s*pipx?\\b(?:\\s+-\\S+(?:\\s+(?!(?:install|uninstall|run|inject|upgrade(?:-all)?|reinstall(?:-all)?)\\b)[^-\\s]\\S*)?){0,20}+\\s+(?:install|uninstall|run|inject|upgrade(?:-all)?|reinstall(?:-all)?)\\b|\\buv(?:\\.exe)?(?:\\s+(?:--(?:allow-insecure-host|cache-dir|color|config-file|directory|project)\\s+[^-\\s]\\S*|-\\S+(?:\\s+(?!(?:pip|tool|add|remove|init|lock|sync|run)\\b)[^-\\s]\\S*)?)){0,20}+\\s+(?:pip(?:\\s+-\\S+(?:\\s+(?!(?:install|sync|uninstall)\\b)[^-\\s]\\S*)?){0,20}+\\s+(?:install|sync|uninstall)\\b|tool(?:\\s+-\\S+(?:\\s+(?!(?:install|run|upgrade|uninstall)\\b)[^-\\s]\\S*)?){0,20}+\\s+(?:install|run|upgrade|uninstall)\\b|(?:add|remove)\\b(?![^\\n;&|]*?\\s--no-sync(?:\\s|$)))|\\b(?:uvx|npx|bunx)(?:\\.exe)?\\b|\\b(?:npm|pnpm|yarn|bun)(?:\\.exe)?(?:\\s+-\\S+(?:\\s+(?!(?:add|i|install|ci|exec|dlx|x|update|up|upgrade|uninstall|remove|rm)\\b)[^-\\s]\\S*)?){0,20}+\\s+(?:add|i|install|ci|exec|dlx|x|update|up|upgrade|uninstall|remove|rm)\\b|(?:\\buv(?:\\.exe)?(?:\\s+(?:--(?:allow-insecure-host|cache-dir|color|config-file|directory|project)\\s+[^-\\s]\\S*|-\\S+(?:\\s+(?!(?:pip|tool|add|remove|init|lock|sync|run)\\b)[^-\\s]\\S*)?)){0,20}+\\s+(?:run|pip|tool)|\\b(?:uv|pipx|pip[0-9.]*|npm|pnpm|yarn|bun|python[0-9.]*|py)(?:\\.exe)?(?:\\s+(?:run|pip|tool))?)(?:\\s+-\\S+(?:\\s+[^-\\s]\\S*)?){20}",
       "reason": "package installation and downloading runners are operator-only; change the manifest without syncing, audit the lock, then let the operator run the locked install"
     },
     {
       "id": "dependency-sync",
       "decision": "deny",
-      "match": "segment",
-      "pattern": "\\buv(?:\\.exe)?\\s+sync\\b|\\buv(?:\\.exe)?\\s+run\\b(?![^\\n]*--no-sync\\b)",
+      "match": "literal-segment",
+      "pattern": "\\buv(?:\\.exe)?(?:\\s+(?:--(?:allow-insecure-host|cache-dir|color|config-file|directory|project)\\s+[^-\\s]\\S*|-\\S+(?:\\s+(?!(?:pip|tool|add|remove|init|lock|sync|run)\\b)[^-\\s]\\S*)?)){0,20}+\\s+sync\\b|\\buv(?:\\.exe)?(?:\\s+(?:--(?:allow-insecure-host|cache-dir|color|config-file|directory|project)\\s+[^-\\s]\\S*|-\\S+(?:\\s+(?!(?:pip|tool|add|remove|init|lock|sync|run)\\b)[^-\\s]\\S*)?)){0,20}+\\s+run\\b(?!(?:\\s+(?!--no-sync(?:\\s|$))(?:(?:-[a-z]*[cfip]|--(?:allow-insecure-host|cache-dir|color|config-file|config-setting|config-settings-package|default-index|directory|env-file|exclude-newer|exclude-newer-package|extra|extra-index-url|find-links|fork-strategy|group|index|index-strategy|index-url|keyring-provider|link-mode|no-binary-package|no-build-isolation-package|no-build-package|no-editable-package|no-extra|no-group|no-sources-package|only-group|package|prerelease|prerelease-package|project|python|python-platform|refresh-package|reinstall-package|resolution|upgrade-group|upgrade-package))\\s+[^-\\s]\\S*|-\\S+)){0,20}+\\s+--no-sync(?:\\s|$))",
       "reason": "syncing can install dependencies and run builds; audit first, then use an operator-controlled locked sync; agent execution uses uv run --locked --no-sync"
     },
     {

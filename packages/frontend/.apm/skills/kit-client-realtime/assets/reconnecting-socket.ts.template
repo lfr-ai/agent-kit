@@ -74,7 +74,11 @@ export type ReconnectingSocketOptions = Readonly<{
 }>;
 
 /** Full jitter: uniform in [0, min(cap, base * 2^attempt)). */
-export function backoffDelay(attempt: number, policy: ReconnectPolicy, random: () => number): number {
+export function backoffDelay(
+  attempt: number,
+  policy: ReconnectPolicy,
+  random: () => number,
+): number {
   const ceiling = Math.min(policy.maxDelayMs, policy.baseDelayMs * 2 ** attempt);
   return Math.floor(random() * ceiling);
 }
@@ -177,7 +181,10 @@ export class ReconnectingSocket {
         this.#socket = null;
         this.#clearTimers();
         if (this.#policy.terminalCloseCodes.has(code)) {
-          this.#setStatus({ kind: "failed", reason: reason || `closed with code ${code}` });
+          this.#setStatus({
+            kind: "failed",
+            reason: reason || `closed with code ${code}`,
+          });
           return;
         }
         this.#scheduleReconnect();
@@ -193,7 +200,11 @@ export class ReconnectingSocket {
       this.#setStatus({ kind: "failed", reason: "retry budget exhausted" });
       return;
     }
-    const delayMs = backoffDelay(this.#attempt, this.#policy, this.#options.random ?? Math.random);
+    const delayMs = backoffDelay(
+      this.#attempt,
+      this.#policy,
+      this.#options.random ?? Math.random,
+    );
     this.#attempt += 1;
     this.#setStatus({ kind: "reconnecting", attempt: this.#attempt, delayMs });
     this.#retryTimer = setTimeout(() => this.#connect(), delayMs);

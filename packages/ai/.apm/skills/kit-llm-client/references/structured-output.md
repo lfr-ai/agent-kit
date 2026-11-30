@@ -7,8 +7,9 @@ domain. Validate every structured result in code.
 ## Layers of defense
 
 1. Ask for a schema. Pass a JSON Schema derived from the validation model
-   (`json_schema` on the request). Providers that support strict schema
-   decoding follow it closely; others treat it as a hint.
+   (`json_schema` on the request). Azure OpenAI deployments that support
+   structured outputs (`strict: true`) follow a supported schema subset
+   closely; other models and API versions treat it as a hint.
 2. Parse defensively. Strip a single surrounding code fence, then parse. Do not
    search arbitrary text for the first brace; that accepts partial output.
 3. Validate with a typed model. Pydantic validates types, required fields,
@@ -23,7 +24,10 @@ domain. Validate every structured result in code.
    decide whether to show a fallback, queue for review, or abort.
 
 [structured_output.py.template](../assets/structured_output.py.template)
-implements these steps; the tests cover valid output, fences, one repair,
+copies to `chat/infrastructure/structured_output.py`: it is the Pydantic-specific
+parsing and bounded schema-repair adapter. Wire it in the composition root;
+application modules must not import it or Pydantic.
+The tests cover valid output, fences, one repair,
 repeated failure, truncation and filtering.
 
 ## Schema design
@@ -59,8 +63,7 @@ Tool calls are structured output that triggers actions:
 
 ## Sources
 
-- [OpenAI structured outputs](https://platform.openai.com/docs/guides/structured-outputs)
-- [LiteLLM JSON mode and response_format](https://docs.litellm.ai/docs/completion/json_mode)
+- [Microsoft: structured outputs with Azure OpenAI](https://learn.microsoft.com/azure/foundry/openai/how-to/structured-outputs)
 - [Pydantic JSON Schema](https://docs.pydantic.dev/latest/concepts/json_schema/)
 - [Pydantic validation errors](https://docs.pydantic.dev/latest/errors/validation_errors/)
 - [JSON Schema specification](https://json-schema.org/specification)

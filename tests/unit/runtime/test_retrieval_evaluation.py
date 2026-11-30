@@ -14,8 +14,6 @@ from platform_kit_runtime.retrieval import (
     reciprocal_rank,
 )
 
-pytestmark = pytest.mark.unit
-
 IDS: Final[st.SearchStrategy[str]] = st.sampled_from(["a", "b", "c", "d", "e"])
 
 
@@ -93,7 +91,6 @@ def test_incomplete_or_ambiguous_datasets_are_rejected(
         evaluate_retrieval(dataset=dataset, results=results, k=1)
 
 
-@pytest.mark.property
 @given(
     retrieved=st.lists(IDS, max_size=8),
     relevant=st.frozensets(IDS, min_size=1),

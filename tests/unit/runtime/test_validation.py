@@ -4,17 +4,19 @@ import pytest
 
 from platform_kit_runtime.core.validation import (
     LOCALHOST,
+    AzureModelRoute,
     URLScheme,
     has_query_or_fragment,
+    is_azure_model_selector,
     is_bounded_seconds,
+    is_gateway_model_selector,
+    is_gateway_v1_base,
     is_int_in_range,
     is_loopback_host,
     is_nonblank,
     is_openai_v1_deployment,
     is_service_endpoint,
 )
-
-pytestmark = pytest.mark.unit
 
 
 class _Integer(int):
@@ -24,6 +26,93 @@ class _Integer(int):
 def test_url_schemes_are_lowercase_wire_values() -> None:
     assert tuple(URLScheme) == ("http", "https", "redis", "rediss")
     assert LOCALHOST == "localhost"
+
+
+def test_azure_model_routes_are_selector_prefixes() -> None:
+    assert tuple(AzureModelRoute) == ("azure", "azure_ai", "openai")
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["azure/deployment", "azure_ai/phi-4", "openai/deployment", "azure/chat/v1"],
+)
+def test_azure_model_selector_accepts_named_azure_routes(value: str) -> None:
+    assert is_azure_model_selector(value)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param("gateway/review-job", id="gateway-is-not-an-azure-route"),
+        "bedrock/anthropic.claude-v2",
+        "vertex_ai/gemini-pro",
+        "gemini/gemini-pro",
+        "sagemaker/endpoint",
+        "anthropic/claude",
+        "mistral/mistral-large",
+        "ollama/llama3",
+        "gpt-4o",
+        "azure",
+        "azure/",
+        "azure/ ",
+        "Azure/deployment",
+        " azure/deployment",
+        "azure/line\nbreak",
+        "",
+        None,
+        7,
+    ],
+)
+def test_azure_model_selector_rejects_other_providers_and_shapes(
+    value: object,
+) -> None:
+    assert not is_azure_model_selector(value)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("gateway/review-job", True),
+        ("gateway/future-reviewed-model", True),
+        ("gateway/team/job", True),
+        ("gateway/", False),
+        ("gateway/ ", False),
+        ("gateway/job\n", False),
+        ("Gateway/job", False),
+        ("openai/job", False),
+        (None, False),
+        (1, False),
+    ],
+)
+def test_gateway_selector_is_a_job_alias_not_a_vendor_registry(
+    value: object, expected: bool
+) -> None:
+    assert is_gateway_model_selector(value) is expected
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("https://gateway.invalid/team-a/v1", True),
+        ("https://gateway.invalid/team-a/v1/", True),
+        ("http://127.0.0.1:4000/v1", True),
+        ("http://[::1]:4000/team/v1/", True),
+        ("http://gateway.invalid/v1", False),
+        ("https://gateway.invalid/team-av1", False),
+        ("https://gateway.invalid/v1//", False),
+        ("https://gateway.invalid/v1?", False),
+        ("https://gateway.invalid/v1#", False),
+        ("https://user:secret@gateway.invalid/v1", False),
+        ("https://gateway.invalid:0/v1", False),
+        ("https://gateway.invalid:bad/v1", False),
+        (None, False),
+        (1, False),
+    ],
+)
+def test_gateway_base_requires_safe_transport_and_exact_v1_suffix(
+    value: object, expected: bool
+) -> None:
+    assert is_gateway_v1_base(value) is expected
 
 
 @pytest.mark.parametrize(
@@ -165,6 +254,9 @@ V1_BASE: Final[str] = "https://resource.openai.azure.com/openai/v1/"
         ("openai/deployment", V1_BASE, True),
         ("openai/deployment", "https://hub.services.ai.azure.com/openai/v1/", True),
         ("azure/deployment", V1_BASE, False),
+        pytest.param(
+            "gateway/review-job", V1_BASE, False, id="gateway-is-not-an-entra-route"
+        ),
         ("openai/", V1_BASE, False),
         ("openai/ ", V1_BASE, False),
         (None, V1_BASE, False),

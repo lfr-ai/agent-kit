@@ -1,9 +1,13 @@
 from pathlib import Path
+import sys
 import tokenize
 
 import pytest
 from scripts.checks import suppressions
 from scripts.checks.suppressions import inspect_text
+
+if sys.platform == "win32":
+    import _winapi
 
 _TRAILING_CASES = (
     "noqa: S603, B010",
@@ -31,8 +35,8 @@ _TRAILING_CASES = (
     "eslint-disable-next-line no-console",
     "biome-ignore lint/suspicious/noExplicitAny",
     "tflint-ignore: terraform_unused_declarations",
-    "checkov:skip=CKV_AWS_1",
-    "trivy:ignore:AVD-AWS-0001",
+    "checkov:skip=CKV_AZURE_44",
+    "trivy:ignore:AVD-AZU-0011",
     "shellcheck disable=SC1091,SC2086",
     "prettier-ignore",
     "pylint: disable=invalid-name,too-many-arguments",
@@ -425,6 +429,26 @@ def test_scan_excludes_dependencies_generated_outputs_and_research(
         encoding="utf-8",
     )
     assert suppressions.run(tmp_path) == 0
+    assert capsys.readouterr().err == ""
+
+
+def test_scan_does_not_follow_directory_links_out_of_the_root(
+    tmp_path_factory: pytest.TempPathFactory, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = tmp_path_factory.mktemp("root")
+    outside = tmp_path_factory.mktemp("outside")
+    (outside / "check.py").write_text("# noqa: S603\n", encoding="utf-8")
+    (root / "scripts").mkdir()
+    link = root / "scripts" / "linked"
+    try:
+        if sys.platform == "win32":
+            _winapi.CreateJunction(str(outside), str(link))
+        else:
+            link.symlink_to(outside, target_is_directory=True)
+    except OSError as error:
+        pytest.skip(f"cannot create a directory link: {error}")
+
+    assert suppressions.run(root) == 0
     assert capsys.readouterr().err == ""
 
 

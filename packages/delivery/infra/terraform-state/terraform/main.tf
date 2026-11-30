@@ -10,9 +10,11 @@ locals {
 }
 
 # Only non-defaults are declared, plus anonymous blob access pinned off. HTTPS only and
-# no cross-tenant replication are defaults. Shared keys are allowed and an unset minimum
-# TLS version accepts TLS 1.0 by default, so both are declared. The firewall denies
-# every public client outside allowed_ip_ranges; a private endpoint disables public access.
+# no cross-tenant replication are defaults. Shared keys are allowed by default, so they
+# are declared off. Blob Storage has refused TLS 1.0/1.1 since 3 February 2026, but ARM
+# leaves minimumTlsVersion unset; TLS1_2 is declared so Azure Policy audits see it. The
+# firewall denies every public client outside allowed_ip_ranges; a private endpoint
+# disables public access.
 resource "azapi_resource" "account" {
   type      = "Microsoft.Storage/storageAccounts@2025-06-01"
   name      = var.name

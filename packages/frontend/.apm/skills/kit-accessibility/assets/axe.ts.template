@@ -18,15 +18,24 @@ function describeViolation(violation: Result): string {
   return `${violation.id} [${violation.impact ?? "unknown"}] ${violation.help} -> ${targets}`;
 }
 
-export async function axeScan(container: Element, options: RunOptions = {}): Promise<AxeResults> {
+export async function axeScan(
+  container: Element,
+  options: RunOptions = {},
+): Promise<AxeResults> {
   return axe.run(container, {
-    runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"] },
+    runOnly: {
+      type: "tag",
+      values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"],
+    },
     ...options,
     rules: { ...jsdomUnsupportedRules, ...options.rules },
   });
 }
 
-export async function expectNoAxeViolations(container: Element, options: RunOptions = {}): Promise<void> {
+export async function expectNoAxeViolations(
+  container: Element,
+  options: RunOptions = {},
+): Promise<void> {
   const results = await axeScan(container, options);
   expect(results.violations.map(describeViolation)).toEqual([]);
 }

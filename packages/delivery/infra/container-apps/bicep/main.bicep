@@ -143,10 +143,12 @@ var probeSettings = {
   liveness: { initialDelaySeconds: 10, periodSeconds: 10, timeoutSeconds: 2, failureThreshold: 3 }
   readiness: { initialDelaySeconds: 5, periodSeconds: 5, timeoutSeconds: 2, failureThreshold: 3 }
 }
+// Concurrent HTTP requests per replica before the scaler adds another replica.
+var httpScaleConcurrentRequests = '100'
 
 // Plain values only: the connection string is an identifier, not a credential.
 // OTLP headers are credentials and arrive through secretReferences instead.
-var telemetryVariables = concat(
+var platformVariables = concat(
   telemetry
     ? [
         { name: 'OTEL_SERVICE_NAME', value: checkedAppName }
@@ -157,7 +159,11 @@ var telemetryVariables = concat(
     ? []
     : [
         { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: applicationInsightsConnectionString }
-        // Selects the user-assigned identity for Entra ID authenticated ingestion.
+      ],
+  existingIdentityResourceId == null
+    ? []
+    : [
+        // Select the runtime identity even when telemetry is disabled.
         { name: 'AZURE_CLIENT_ID', value: reference(checkedIdentityId!, '2024-11-30').clientId }
       ],
   otlpEndpoint == null
@@ -319,7 +325,7 @@ resource app 'Microsoft.App/containerApps@2025-07-01' = {
           env: concat(
             map(checkedSecrets, secret => { name: secret.environmentVariable, secretRef: secret.name }),
             map(items(checkedEnvironment), entry => { name: entry.key, value: entry.value }),
-            telemetryVariables
+            platformVariables
           )
           probes: [
             {
@@ -354,7 +360,7 @@ resource app 'Microsoft.App/containerApps@2025-07-01' = {
         rules: [
           {
             name: 'http'
-            http: { metadata: { concurrentRequests: '100' } }
+            http: { metadata: { concurrentRequests: httpScaleConcurrentRequests } }
           }
         ]
       }

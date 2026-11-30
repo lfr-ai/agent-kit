@@ -1,15 +1,16 @@
 import asyncio
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
-import subprocess
 import sys
-from types import ModuleType, TracebackType
+from types import TracebackType
 from typing import Final, override
 
 from azure.core.credentials import AccessToken, AzureKeyCredential
 from azure.core.credentials_async import AsyncTokenCredential
 from azure.search.documents.indexes.models import SearchIndex
 import pytest
+from tests.integration.runtime.probes import run_isolated
+from tests.unit.runtime.openai_fakes import FakeOpenAI, FakeResponse
 
 from platform_kit_runtime.documents import (
     ExtractedPage,
@@ -36,12 +37,10 @@ from platform_kit_runtime.retrieval import (
     SearchQuery,
     SourceDocument,
     azure_search_index_definition,
-    create_litellm_embedder,
+    create_azure_openai_embedder,
     evaluate_retrieval,
     open_azure_search,
 )
-
-pytestmark = pytest.mark.integration
 
 SEARCH: Final[AzureSearchConfig] = AzureSearchConfig(
     endpoint="https://search.example.net", index_name="chunks"
@@ -52,8 +51,6 @@ OCR_MODULE: Final[str] = "platform_kit_runtime.infrastructure.retrieval.ocr"
 POLICY: Final[str] = (
     "# Refunds\n\nRefunds take five days.\n\n# Travel\n\nBook trains early."
 )
-# Cold interpreter start-up with coverage can be slow on synced or scanned disks.
-PROBE_TIMEOUT_SECONDS: Final[int] = 240
 
 
 class FakeCredential(AsyncTokenCredential):
@@ -80,7 +77,7 @@ def test_facades_import_and_fail_safely_without_optional_dependencies() -> None:
 import asyncio
 import importlib.abc
 import sys
-BLOCKED = {'azure', 'litellm', 'aiohttp', 'httpx', 'openai'}
+BLOCKED = {'azure', 'aiohttp', 'httpx', 'openai'}
 class BlockSDK(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, path=None, target=None):
         if fullname.split('.')[0] in BLOCKED:
@@ -89,7 +86,7 @@ sys.meta_path.insert(0, BlockSDK())
 from platform_kit_runtime.documents import OCRConfig, OCRDependencyError, open_document_intelligence
 from platform_kit_runtime.retrieval import (
     AzureSearchConfig, ChunkingConfig, EmbeddingConfig, RetrievalDependencyError,
-    azure_search_index_definition, chunk_markdown, create_litellm_embedder, open_azure_search,
+    azure_search_index_definition, chunk_markdown, create_azure_openai_embedder, open_azure_search,
 )
 assert not BLOCKED & {name.split('.')[0] for name in sys.modules}
 assert chunk_markdown(text='# A\\n\\nbody', config=ChunkingConfig())
@@ -106,7 +103,9 @@ asyncio.run(enter(
 ))
 for call in (
     lambda: azure_search_index_definition(config=search, dimensions=3),
-    lambda: create_litellm_embedder(config=EmbeddingConfig(model='m', api_key='k')),
+    lambda: create_azure_openai_embedder(config=EmbeddingConfig(
+        model='azure/m', api_key='k', api_base='https://resource.openai.azure.com'
+    )),
 ):
     try:
         call()
@@ -114,13 +113,7 @@ for call in (
         continue
     raise AssertionError('created without SDK')
 """
-    result = subprocess.run(  # noqa: S603 - fixed offline interpreter probe
-        [sys.executable, "-I", "-c", script],
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=PROBE_TIMEOUT_SECONDS,
-    )
+    result = run_isolated(script)
     assert result.returncode == 0, result.stderr
 
 
@@ -201,22 +194,14 @@ class PolicyExtractor:
         )
 
 
-class EmbeddingResponse:
-    def __init__(self, data: list[dict[str, object]]) -> None:
-        self.data = data
-
-    def model_dump(self) -> object:
-        return {"data": self.data}
-
-
-async def aembedding(**kwargs: object) -> object:
+async def embeddings(**kwargs: object) -> object:
     texts = kwargs["input"]
     assert isinstance(texts, list)
     data: list[dict[str, object]] = [
         {"index": index, "embedding": [float("refund" in str(text).lower()), 1.0]}
         for index, text in enumerate(texts)
     ]
-    return EmbeddingResponse(data)
+    return FakeResponse(payload={"data": data})
 
 
 class MemoryIndex:
@@ -256,11 +241,13 @@ class MemoryIndex:
 def test_public_api_ingests_retrieves_with_citations_and_evaluates(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    sdk = ModuleType("litellm")
-    vars(sdk).update(EmbeddingResponse=EmbeddingResponse, aembedding=aembedding)
-    monkeypatch.setitem(sys.modules, "litellm", sdk)
-    embedder = create_litellm_embedder(
-        config=EmbeddingConfig(model="azure/embeddings", api_key="test-key")
+    monkeypatch.setitem(sys.modules, "openai", FakeOpenAI(embeddings=embeddings).module)
+    embedder = create_azure_openai_embedder(
+        config=EmbeddingConfig(
+            model="azure/embeddings",
+            api_key="test-key",
+            api_base="https://resource.openai.azure.com",
+        )
     )
     index = MemoryIndex()
     ingestion = IngestionService(

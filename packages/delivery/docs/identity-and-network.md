@@ -61,9 +61,10 @@ not cover their grants:
 Keys and local authentication are disabled where the service allows it: Foundry,
 AI Search, Document Intelligence and Cosmos DB set `disableLocalAuth`; storage
 disables shared keys; Managed Redis disables access keys; PostgreSQL disables
-passwords; Key Vault uses the RBAC permission model; Container Registry keeps the
-service default with the admin user disabled; Application Insights disables
-local authentication outside `dev`. The deploy identity can turn each of these
+passwords and requires TLS 1.2 or later; Key Vault uses the RBAC permission
+model; Container Registry keeps the service default with the admin user
+disabled; Application Insights disables local authentication outside `dev`, and
+in `dev` with `allowLocalAuth = false`. The deploy identity can turn each of these
 back on; see [deploy identity limits](#deploy-identity-limits).
 
 A consumer that only reads, such as a second application reading blobs, needs the
@@ -87,10 +88,59 @@ therefore cannot grant Owner, User Access Administrator, Contributor or any role
 outside that list, and cannot grant anything to a person or group. It can still
 grant itself every role in the list and gain other rights through Contributor;
 see [deploy identity limits](#deploy-identity-limits). The condition, version
-`2.0`, with the role IDs sorted:
+`2.0`, with the role IDs sorted and line breaks added for reading (bootstrap
+submits the same expression on one line):
 
 ```text
-((!(ActionMatches{'Microsoft.Authorization/roleAssignments/write'})) OR (@Request[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals {1407120a-92aa-4202-b7e9-c0e197c71c8f, 3913510d-42f4-4e42-8a64-420c390055eb, 4633458b-17de-408a-b874-0445c86b69e6, 53ca6127-db72-4b80-b1b0-d745d6d5456d, 5e0bd9bd-7b93-4f28-af87-19fc36ad61bd, 7f951dda-4ed3-4680-a7ca-43fe172d538d, 8311e382-0749-4cb8-b61a-304f252e45ec, 8ebe5a00-799e-43f5-93ac-243d3dce84a7, a97b65f3-24c7-4388-baec-2e87135dc908, ba92f5b4-2d11-453d-a403-e96b0029c9fe} AND @Request[Microsoft.Authorization/roleAssignments:PrincipalType] ForAnyOfAnyValues:StringEqualsIgnoreCase {'ServicePrincipal'})) AND ((!(ActionMatches{'Microsoft.Authorization/roleAssignments/delete'})) OR (@Resource[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals {1407120a-92aa-4202-b7e9-c0e197c71c8f, 3913510d-42f4-4e42-8a64-420c390055eb, 4633458b-17de-408a-b874-0445c86b69e6, 53ca6127-db72-4b80-b1b0-d745d6d5456d, 5e0bd9bd-7b93-4f28-af87-19fc36ad61bd, 7f951dda-4ed3-4680-a7ca-43fe172d538d, 8311e382-0749-4cb8-b61a-304f252e45ec, 8ebe5a00-799e-43f5-93ac-243d3dce84a7, a97b65f3-24c7-4388-baec-2e87135dc908, ba92f5b4-2d11-453d-a403-e96b0029c9fe} AND @Resource[Microsoft.Authorization/roleAssignments:PrincipalType] ForAnyOfAnyValues:StringEqualsIgnoreCase {'ServicePrincipal'}))
+(
+  (
+    !(ActionMatches{'Microsoft.Authorization/roleAssignments/write'})
+  )
+  OR
+  (
+    @Request[Microsoft.Authorization/roleAssignments:RoleDefinitionId]
+    ForAnyOfAnyValues:GuidEquals {
+      1407120a-92aa-4202-b7e9-c0e197c71c8f,
+      3913510d-42f4-4e42-8a64-420c390055eb,
+      4633458b-17de-408a-b874-0445c86b69e6,
+      53ca6127-db72-4b80-b1b0-d745d6d5456d,
+      5e0bd9bd-7b93-4f28-af87-19fc36ad61bd,
+      7f951dda-4ed3-4680-a7ca-43fe172d538d,
+      8311e382-0749-4cb8-b61a-304f252e45ec,
+      8ebe5a00-799e-43f5-93ac-243d3dce84a7,
+      a97b65f3-24c7-4388-baec-2e87135dc908,
+      ba92f5b4-2d11-453d-a403-e96b0029c9fe
+    }
+    AND
+    @Request[Microsoft.Authorization/roleAssignments:PrincipalType]
+    ForAnyOfAnyValues:StringEqualsIgnoreCase {'ServicePrincipal'}
+  )
+)
+AND
+(
+  (
+    !(ActionMatches{'Microsoft.Authorization/roleAssignments/delete'})
+  )
+  OR
+  (
+    @Resource[Microsoft.Authorization/roleAssignments:RoleDefinitionId]
+    ForAnyOfAnyValues:GuidEquals {
+      1407120a-92aa-4202-b7e9-c0e197c71c8f,
+      3913510d-42f4-4e42-8a64-420c390055eb,
+      4633458b-17de-408a-b874-0445c86b69e6,
+      53ca6127-db72-4b80-b1b0-d745d6d5456d,
+      5e0bd9bd-7b93-4f28-af87-19fc36ad61bd,
+      7f951dda-4ed3-4680-a7ca-43fe172d538d,
+      8311e382-0749-4cb8-b61a-304f252e45ec,
+      8ebe5a00-799e-43f5-93ac-243d3dce84a7,
+      a97b65f3-24c7-4388-baec-2e87135dc908,
+      ba92f5b4-2d11-453d-a403-e96b0029c9fe
+    }
+    AND
+    @Resource[Microsoft.Authorization/roleAssignments:PrincipalType]
+    ForAnyOfAnyValues:StringEqualsIgnoreCase {'ServicePrincipal'}
+  )
+)
 ```
 
 [Bootstrap](bootstrap.md) with `--access deploy` creates exactly these two
@@ -131,12 +181,14 @@ in its environment, can therefore:
   Contributor can add a federated credential that trusts another repository,
   branch or issuer.
 
-The condition does not exclude the identity's own principal ID. The starter
-grants its deploy identity AcrPush on the registry it creates (`deployer()` in
-Bicep, the client configuration in Terraform), and a self-exclusion would deny
-that assignment. Moving that grant to an operator is the prerequisite for adding
-`@Request[Microsoft.Authorization/roleAssignments:PrincipalId] StringNotEquals <principal ID>`
-to the condition.
+The condition does not exclude the identity's own principal ID. The starter no
+longer grants its deploy identity AcrPush: the registry grants push only to the
+separate image identity named by `imagePushPrincipalId`/`image_push_principal_id`.
+Starters generated before that change still grant the deploy identity AcrPush
+(`deployer()` in Bicep, the client configuration in Terraform), and a
+self-exclusion would deny that assignment. Once every consumer uses the image
+identity, the condition can add
+`@Request[Microsoft.Authorization/roleAssignments:PrincipalId] StringNotEquals <principal ID>`.
 
 Bound the identity with controls it cannot change. Contributor excludes
 `Microsoft.Authorization/*/Write`, so it cannot create, change or exempt Azure
@@ -160,11 +212,14 @@ Policy assignments:
   definition whose effect is `deny`. Add the equivalent definitions for AI Search,
   Managed Redis and Application Insights from the
   [built-in policy reference](https://learn.microsoft.com/en-us/azure/governance/policy/samples/built-in-policies)
-  where you use them; Application Insights keeps local authentication in `dev`.
+  where you use them; Application Insights keeps local authentication in `dev`
+  unless `allowLocalAuth` is `false`.
 - **Keep the identity out of its own resource group.** Create the deploy identity
   in a separate identity resource group where CI has no role, so Contributor on
   the deploy group cannot add federated credentials to it. [Bootstrap](bootstrap.md)
-  creates the identity in the deploy group, so this is a platform-team step.
+  requires an explicit, distinct `--identity-resource-group` with `--access deploy`.
+  Moving an existing co-located identity and removing unsafe grants remain
+  operator-reviewed migrations.
 - **Alert on grants.** Raise Activity Log alerts on writes to
   `Microsoft.Authorization/roleAssignments`,
   `Microsoft.DocumentDB/databaseAccounts/sqlRoleAssignments`,
@@ -256,7 +311,8 @@ flowchart LR
   edge -->|Private Link| env[Container Apps environment<br/>public access disabled]
   subgraph spoke[Spoke virtual network]
     env --> app[App with runtime identity]
-    app -->|private endpoint, Entra token| data[(Key Vault, Redis, PostgreSQL,<br/>Storage, Search, Foundry,<br/>Document Intelligence)]
+    data[(Key Vault, Redis, PostgreSQL,<br/>Storage, Search, Foundry,<br/>Document Intelligence)]
+    app -->|private endpoint, Entra token| data
     env -->|private endpoint, AcrPull| acr[(Container Registry)]
   end
   app -->|Entra-authenticated ingestion| ai[Application Insights]
@@ -315,7 +371,7 @@ flowchart LR
 | Private endpoints for data, AI and the environment | Private by default; explicit public opt-in | Private by default; explicit public opt-in | Required | Required |
 | Public edge (WAF, gateway) | Operator-owned, not shipped | Operator-owned, not shipped | Operator-owned, not shipped | Operator-owned, not shipped |
 | API Management | Basic v2 | Basic v2 | Basic v2 | Standard v2 |
-| Local authentication | Disabled except Application Insights | Disabled | Disabled | Disabled |
+| Local authentication | Disabled except Application Insights (default; `allowLocalAuth`) | Disabled | Disabled | Disabled |
 | Deletion locks | None | None | None | `CanNotDelete` |
 | Diagnostics workspace | Optional | Optional | Required | Required |
 | Deploy approval | None | Required reviewers when `protected` | Required reviewers when `protected` | Required reviewers |

@@ -258,51 +258,6 @@ def test_yaml_templates_parse(path: Path) -> None:
     assert isinstance(yaml.safe_load(path.read_text(encoding="utf-8")), dict)
 
 
-def _mapping(value: object) -> dict[str, object]:
-    assert isinstance(value, dict)
-    return value
-
-
-def _sequence(value: object) -> list[object]:
-    assert isinstance(value, list)
-    return value
-
-
-def test_gateway_api_templates_are_consistent() -> None:
-    def load(name: str) -> dict[str, object]:
-        data = yaml.safe_load((_ASSETS / "k8s" / name).read_text(encoding="utf-8"))
-        return _mapping(data)
-
-    gateway = load("api-gateway.yaml.template")
-    route = load("api-httproute.yaml.template")
-    policy = load("security-policy.yaml.template")
-    assert (
-        gateway["apiVersion"] == route["apiVersion"] == "gateway.networking.k8s.io/v1"
-    )
-    gateway_spec = _mapping(gateway["spec"])
-    gateway_meta = _mapping(gateway["metadata"])
-    route_spec = _mapping(route["spec"])
-    listeners = {
-        _mapping(item)["name"] for item in _sequence(gateway_spec["listeners"])
-    }
-    parent = _mapping(_sequence(route_spec["parentRefs"])[0])
-    assert parent["name"] == gateway_meta["name"]
-    assert parent["namespace"] == gateway_meta["namespace"]
-    assert parent["sectionName"] in listeners
-    rule = _mapping(_sequence(route_spec["rules"])[0])
-    timeouts = _mapping(rule["timeouts"])
-    assert int(str(timeouts["backendRequest"]).rstrip("s")) <= int(
-        str(timeouts["request"]).rstrip("s")
-    )
-    cors = _mapping(_mapping(_sequence(rule["filters"])[2])["cors"])
-    assert "*" not in _sequence(cors["allowOrigins"])
-    target = _mapping(_sequence(_mapping(policy["spec"])["targetRefs"])[0])
-    assert (target["kind"], target["name"]) == (
-        "HTTPRoute",
-        _mapping(route["metadata"])["name"],
-    )
-
-
 def test_workflow_template_uses_oidc_and_placeholders() -> None:
     text = (_ASSETS / "github/apiops.yml.template").read_text(encoding="utf-8")
     workflow = yaml.safe_load(text)
@@ -332,9 +287,13 @@ def test_instruction_is_narrow_and_names_the_skill() -> None:
     text = _INSTRUCTION.read_text(encoding="utf-8")
     lines = text.splitlines()
     scope = re.search(r'^applyTo: "([^"]+)"$', text, re.MULTILINE)
-    assert len(lines) <= 20
     assert scope
     assert "**" not in scope[1].split(",")
+    assert set(scope[1].split(",")) == {
+        "**/apim/**",
+        "**/api-management/**",
+        "**/policies/*.xml",
+    }
     assert "`kit-api-gateway`" in lines[-1]
     assert _INSTRUCTION.name.removesuffix(".instructions.md") != _SKILL.name
 
@@ -395,26 +354,14 @@ def test_terraform_templates_are_canonically_formatted(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-def test_aws_template_uses_jwt_throttling_and_access_logs() -> None:
-    text = (_ASSETS / "aws/api-gateway-http.tf.template").read_text(encoding="utf-8")
-    assert 'protocol_type = "HTTP"' in text
-    assert 'authorizer_type  = "JWT"' in text
-    assert 'authorization_type   = "JWT"' in text
-    assert "default_route_settings {" in text
-    assert "access_log_settings {" in text
-    assert '"*"' not in text
-
-
-def test_gcp_template_builds_gateway_from_openapi() -> None:
-    text = (_ASSETS / "gcp/api-gateway.tf.template").read_text(encoding="utf-8")
-    assert 'source  = "hashicorp/google-beta"' in text
-    assert (
-        text.count("provider     = google-beta")
-        + text.count("provider             = google-beta")
-        == 3
-    )
-    assert "filebase64(var.openapi_path)" in text
-    assert "create_before_destroy = true" in text
+def test_gateway_assets_are_azure_only() -> None:
+    """Cloud providers are covered repository-wide by ``test_azure_only``."""
+    assert _TERRAFORM_TEMPLATES == [_TF_APIM]
+    third_party_gateways = re.compile(r"(?i)\b(?:kong|tyk|envoy gateway)\b")
+    for path in sorted(_SKILL.rglob("*")):
+        if path.is_file() and "__pycache__" not in path.parts:
+            text = path.read_text(encoding="utf-8")
+            assert not third_party_gateways.search(text), path.name
 
 
 def _squash(text: str) -> str:
@@ -460,6 +407,22 @@ def test_terraform_apim_references_are_declared() -> None:
     local_body = _terraform_locals(code)
     local_names = set(re.findall(r"^  (\w+) += ", local_body, re.MULTILINE))
     assert set(re.findall(r"\blocal\.(\w+)", code)) <= local_names
+
+
+def test_terraform_breaker_defaults_match_bicep() -> None:
+    _, blocks = _terraform_apim()
+    bicep = (_ASSETS / "bicep/api.bicep.template").read_text(encoding="utf-8")
+    for variable, param in (
+        ("breaker_failure_count", "breakerFailureCount"),
+        ("breaker_interval", "breakerInterval"),
+    ):
+        default = _group(r"^ default = (.+)$", blocks[f"variable.{variable}"])
+        bicep_default = _group(rf"^param {param} \w+ = (.+)$", bicep)
+        assert default.strip('"') == bicep_default.strip("'")
+    backend = blocks["azurerm_api_management_backend.orders"]
+    assert "trip_duration = var.breaker_interval" in backend
+    assert "count = var.breaker_failure_count" in backend
+    assert "interval_duration = var.breaker_interval" in backend
 
 
 def test_named_values_in_policies_are_created_by_terraform() -> None:

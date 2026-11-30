@@ -12,11 +12,11 @@ import subprocess
 from typing import TYPE_CHECKING, Final
 
 import pytest
+from tests.integration.delivery.infra import iac
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-pytestmark = pytest.mark.integration
 SOURCE: Final[Path] = (
     Path(__file__).resolve().parents[4] / "packages/delivery/infra/managed-redis"
 )
@@ -165,16 +165,6 @@ WORKSPACE_CASES: Final[tuple[_WorkspaceCase, ...]] = (
 )
 
 
-def _executable(name: str) -> str:
-    fallback = Path.home() / ".azure/bin/bicep.exe"
-    found = shutil.which(name) or (
-        str(fallback) if name == "bicep" and fallback.is_file() else None
-    )
-    if found is None:
-        pytest.skip(f"{name} is not installed; nothing is downloaded or installed")
-    return found
-
-
 def _run(name: str, workdir: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
     offline = {
         "ARM_ENABLE_PREFLIGHT": "false",
@@ -183,7 +173,7 @@ def _run(name: str, workdir: Path, *arguments: str) -> subprocess.CompletedProce
         "TF_DATA_DIR": str(workdir / ".terraform"),
         "TF_IN_AUTOMATION": "1",
     }
-    command = [_executable(name), *arguments]
+    command = [iac.executable(name), *arguments]
     return subprocess.run(  # noqa: S603 - installed tools on synthetic offline inputs
         command,
         cwd=workdir,
@@ -334,7 +324,7 @@ def test_sources_are_self_contained_and_never_expose_keys(relocated: Path) -> No
     assert not list(relocated.rglob("*.tfstate*"))
     assert "module " not in bicep
     assert 'module "' not in terraform
-    assert 'version = "= 2.13.0"' in terraform
+    assert 'version = ">= 2.13.0, < 3.0.0"' in terraform
     for forbidden in ("listKeys", "listSecrets"):
         assert forbidden not in bicep
     for forbidden in ("azapi_resource_action", 'response_export_values = ["*"]'):
@@ -361,10 +351,13 @@ def _assert_diagnostics(resources: Mapping[str, Mapping[str, object]]) -> None:
     assert metrics["type"] == logs["type"] == "Microsoft.Insights/diagnosticSettings"
     assert metrics["dependsOn"] == ["cluster"]
     assert logs["dependsOn"] == ["database"]
-    assert str(metrics["scope"]).startswith(
-        "[format('Microsoft.Cache/redisEnterprise/{0}'"
+    assert metrics["scope"] == (
+        "[resourceId('Microsoft.Cache/redisEnterprise', variables('checkedName'))]"
     )
-    assert "/databases/{1}'" in str(logs["scope"])
+    assert logs["scope"] == (
+        "[resourceId('Microsoft.Cache/redisEnterprise/databases', "
+        "variables('checkedName'), 'default')]"
+    )
     for setting, entries, category in (
         (metrics, "metrics", "AllMetrics"),
         (logs, "logs", "ConnectionEvents"),
@@ -444,8 +437,7 @@ def test_bicep_format_lint_build_and_examples(relocated: Path) -> None:
         "publicAccess",
         "workspaceId",
     }
-    for example in ("tests/dev.bicepparam", "tests/prod.bicepparam"):
-        _ok(_run("bicep", folder, "build-params", example, "--no-restore", "--stdout"))
+    iac.build_examples(folder, _run)
 
 
 @pytest.mark.parametrize(
@@ -453,10 +445,14 @@ def test_bicep_format_lint_build_and_examples(relocated: Path) -> None:
     [
         ("'Balanced_B3'", "'Balanced_B1'", "prod_sku"),
         ("'Balanced_B3'", "'Balanced_B0'", "prod_sku"),
-        (r"\(stage, \{.*?\}\)", "(stage, null)", "prod_network"),
         (
-            r"requireWorkspace\(\s*stage,\s*'[^']*'\s*\)",
-            "requireWorkspace(stage, null)",
+            r"param privateEndpoint = \{.*?\n\}",
+            "param privateEndpoint = null",
+            "prod_network",
+        ),
+        (
+            r"param logAnalyticsWorkspaceId = '[^']*'",
+            "param logAnalyticsWorkspaceId = null",
             "prod_workspace",
         ),
         ("/workspaces/example'", "/workspaces/'", "workspace"),
@@ -465,61 +461,23 @@ def test_bicep_format_lint_build_and_examples(relocated: Path) -> None:
 def test_bicep_production_example_rejects_unsafe_values(
     relocated: Path, pattern: str, replacement: str, error: str
 ) -> None:
-    folder = relocated / "bicep/tests"
-    example = (folder / "prod.bicepparam").read_text(encoding="utf-8")
-    unsafe_text, replaced = re.subn(
-        pattern, replacement, example, count=1, flags=re.DOTALL
-    )
-    assert replaced == 1
-    unsafe = folder / "unsafe.bicepparam"
-    unsafe.write_text(unsafe_text, encoding="utf-8")
-    result = _run(
-        "bicep", folder, "build-params", unsafe.name, "--no-restore", "--stdout"
-    )
-    assert result.returncode != 0
-    assert MESSAGES[error] in result.stderr, result.stderr
+    example = relocated / "bicep/tests/prod.bicepparam"
+    stderr = iac.rejected_example(example, _run, pattern, replacement, flags=re.DOTALL)
+    assert MESSAGES[error] in stderr, stderr
 
 
 def test_bicep_guards_accept_and_reject_shared_cases(relocated: Path) -> None:
-    folder = relocated / "bicep"
-    header = (
-        "using none\n"
-        "import { requireName, requirePrincipalId, requireSku, requirePrivateEndpoint,"
-        " requirePublicAccess, requireWorkspace } from './main.bicep'\n"
+    imports = (
+        "requireName",
+        "requirePrincipalId",
+        "requireSku",
+        "requirePrivateEndpoint",
+        "requirePublicAccess",
+        "requireWorkspace",
     )
-    cases = _bicep_cases()
-    accepted = folder / "accepted.bicepparam"
-    accepted.write_text(
-        header
-        + "".join(
-            f"param case{index} = {expression}\n"
-            for index, (expression, error) in enumerate(cases)
-            if error is None
-        ),
-        encoding="utf-8",
+    iac.assert_bicep_guards(
+        relocated / "bicep", _run, imports, _bicep_cases(), MESSAGES
     )
-    _ok(
-        _run("bicep", folder, "build-params", accepted.name, "--no-restore", "--stdout")
-    )
-    rejected = [
-        (index, expression, MESSAGES[error])
-        for index, (expression, error) in enumerate(cases)
-        if error is not None
-    ]
-    fixture = folder / "rejected.bicepparam"
-    fixture.write_text(
-        header
-        + "".join(f"param case{i} = {expression}\n" for i, expression, _ in rejected),
-        encoding="utf-8",
-    )
-    result = _run(
-        "bicep", folder, "build-params", fixture.name, "--no-restore", "--stdout"
-    )
-    assert result.returncode != 0
-    assert result.stderr.count("Error BCP") == len(rejected), result.stderr
-    for index, _, message in rejected:
-        expected = f'Failed to evaluate parameter "case{index}": {message}'
-        assert expected in result.stderr, expected
 
 
 def test_terraform_sources_are_canonically_formatted(relocated: Path) -> None:

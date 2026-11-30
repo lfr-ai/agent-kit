@@ -14,7 +14,6 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
     import subprocess
 
-pytestmark = pytest.mark.integration
 SOURCE: Final[Path] = (
     Path(__file__).resolve().parents[4] / "packages/delivery/infra/ai-search"
 )
@@ -226,7 +225,9 @@ def _terraform_cases() -> list[tuple[Mapping[str, object], str | None]]:
         # Bicep enforces these with native types and decorators at compile time.
         ({"indexing_principal_id": PRINCIPAL}, None),
         ({"indexing_principal_id": "app"}, "indexing_principal_id"),
+        ({"indexing_principal_id": "z" * 36}, "indexing_principal_id"),
         ({"principal_id": "app"}, "principal_id"),
+        ({"principal_id": "z" * 36}, "principal_id"),
         ({"replica_count": 0}, "replica_count"),
         ({"replica_count": 13}, "replica_count"),
         ({"name": "s"}, "name"),
@@ -369,16 +370,16 @@ def test_bicep_network_operations_and_contract(relocated: Path) -> None:
 @pytest.mark.parametrize(
     ("pattern", "replacement", "error"),
     [
-        (r"requireReplicas\(stage, 3\)", "requireReplicas(stage, 1)", "prod_replicas"),
+        (r"param replicaCount = 3", "param replicaCount = 1", "prod_replicas"),
         (
-            r"requirePrivateEndpoint\(stage, \{.*?\}\)",
-            "requirePrivateEndpoint(stage, null)",
+            r"param privateEndpoint = \{.*?\n\}",
+            "param privateEndpoint = null",
             "prod_network",
         ),
         ("search.windows.net'", "blob.core.windows.net'", "network"),
         (
-            r"requireWorkspace\(\s*stage,\s*'[^']*'\s*\)",
-            "requireWorkspace(stage, null)",
+            r"param logAnalyticsWorkspaceId = '[^']*'",
+            "param logAnalyticsWorkspaceId = null",
             "prod_workspace",
         ),
     ],

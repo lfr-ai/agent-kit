@@ -15,7 +15,8 @@ export function createStore<T>(initial: T): Store<T> {
   const listeners = new Set<() => void>();
 
   function set(update: T | ((current: T) => T)): void {
-    const next = typeof update === "function" ? (update as (current: T) => T)(state) : update;
+    const next =
+      typeof update === "function" ? (update as (current: T) => T)(state) : update;
     if (Object.is(next, state)) {
       return;
     }

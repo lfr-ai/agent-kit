@@ -16,7 +16,9 @@ function scan(page: Page): AxeBuilder {
   );
 }
 
-function summarize(violations: Awaited<ReturnType<AxeBuilder["analyze"]>>["violations"]): string[] {
+function summarize(
+  violations: Awaited<ReturnType<AxeBuilder["analyze"]>>["violations"],
+): string[] {
   return violations.map(
     (violation) =>
       `${violation.id} (${violation.impact ?? "unknown"}): ${violation.nodes
@@ -45,14 +47,19 @@ for (const { name, path } of pages) {
 test("form error state has no detectable violations", async ({ page }) => {
   await page.goto("/invoices/new");
   await page.getByRole("button", { name: "Save invoice" }).click();
-  await expect(page.getByLabel("Customer email")).toHaveAttribute("aria-invalid", "true");
+  await expect(page.getByLabel("Customer email")).toHaveAttribute(
+    "aria-invalid",
+    "true",
+  );
 
   const results = await scan(page).include("form").analyze();
 
   expect(summarize(results.violations)).toEqual([]);
 });
 
-test("keyboard focus is always visible and never trapped on the orders page", async ({ page }) => {
+test("keyboard focus is always visible and never trapped on the orders page", async ({
+  page,
+}) => {
   await page.goto("/orders");
   const seen = new Set<string>();
 
@@ -64,17 +71,24 @@ test("keyboard focus is always visible and never trapped on the orders page", as
       const style = getComputedStyle(element);
       return `${style.outlineStyle}|${style.outlineWidth}|${style.boxShadow}`;
     });
-    expect(outline, "focused element needs a visible focus indicator").not.toBe("none|0px|none");
+    expect(outline, "focused element needs a visible focus indicator").not.toBe(
+      "none|0px|none",
+    );
     seen.add(await focused.evaluate((element) => element.outerHTML.slice(0, 80)));
   }
 
-  expect(seen.size, "focus should move through several distinct elements").toBeGreaterThan(3);
+  expect(
+    seen.size,
+    "focus should move through several distinct elements",
+  ).toBeGreaterThan(3);
 });
 
 test.describe("reduced motion", () => {
   test.use({ colorScheme: "dark", reducedMotion: "reduce" });
 
-  test("orders page stays accessible in dark mode with reduced motion", async ({ page }) => {
+  test("orders page stays accessible in dark mode with reduced motion", async ({
+    page,
+  }) => {
     await page.goto("/orders");
     const results = await scan(page).analyze();
     expect(summarize(results.violations)).toEqual([]);

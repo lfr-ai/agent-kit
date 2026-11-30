@@ -1,0 +1,370 @@
+"""Tests for ``chat.infrastructure.azure_openai``; copy to ``tests/chat/test_azure_openai.py``.
+
+An injected fake replaces 'client.chat.completions.create', and SDK exceptions
+are built from synthetic 'httpx' responses, so no model request leaves the
+process and no credentials are needed.
+"""
+
+import asyncio
+import traceback
+
+from chat.core import (
+    ChatMessage,
+    CompletionRequest,
+    LLMAuthError,
+    LLMContentFilteredError,
+    LLMContextTooLongError,
+    LLMError,
+    LLMInvalidRequestError,
+    LLMRateLimitedError,
+    LLMTimeoutError,
+    LLMUnavailableError,
+    Role,
+)
+from chat.infrastructure.azure_openai import (
+    AzureOpenAIChatClient,
+    Deployment,
+    create_azure_openai_client,
+    map_service_error,
+)
+import httpx
+import openai
+from openai.types.chat import ChatCompletion
+import pytest
+
+_BASE_URL = "https://resource.openai.azure.com/openai/v1/"
+_URL = _BASE_URL + "chat/completions"
+_ECHO = "echoed prompt text"
+_REQUEST = CompletionRequest(
+    operation="summarize-invoice",
+    model="summarizer",
+    messages=(ChatMessage(role=Role.USER, content="Summarize invoice 42."),),
+    max_output_tokens=50,
+)
+_DEPLOYMENTS = {
+    "summarizer": Deployment(name="summarizer-deployment"),
+    "reasoner": Deployment(name="reasoner-deployment", reasoning=True),
+}
+
+
+def _completion(text: str = "Invoice 42 is paid.") -> ChatCompletion:
+    return ChatCompletion.model_validate(
+        {
+            "id": "chatcmpl-synthetic",
+            "object": "chat.completion",
+            "created": 0,
+            "model": "gpt-4.1-2025-04-14",
+            "choices": [
+                {
+                    "index": 0,
+                    "finish_reason": "stop",
+                    "message": {"role": "assistant", "content": text},
+                }
+            ],
+            "usage": {"prompt_tokens": 12, "completion_tokens": 6, "total_tokens": 18},
+        }
+    )
+
+
+class FakeCreate:
+    """Records keyword arguments and returns a canned completion or raises."""
+
+    def __init__(self, *, error: Exception | None = None) -> None:
+        self.calls: list[dict[str, object]] = []
+        self._error = error
+
+    async def __call__(self, **kwargs: object) -> ChatCompletion:
+        self.calls.append(kwargs)
+        if self._error is not None:
+            raise self._error
+        return _completion()
+
+
+def _status_error(
+    error_type: type[openai.APIStatusError],
+    status: int,
+    *,
+    code: str | None = None,
+    headers: dict[str, str] | None = None,
+) -> openai.APIStatusError:
+    response = httpx.Response(
+        status, headers=headers or {}, request=httpx.Request("POST", _URL)
+    )
+    return error_type(_ECHO, response=response, body={"code": code, "message": _ECHO})
+
+
+def test_successful_call_maps_text_usage_and_served_model() -> None:
+    adapter = AzureOpenAIChatClient(deployments=_DEPLOYMENTS, create=FakeCreate())
+
+    result = asyncio.run(adapter.complete(_REQUEST))
+
+    assert result.text == "Invoice 42 is paid."
+    assert result.finish_reason == "stop"
+    assert result.model == "gpt-4.1-2025-04-14"
+    assert (result.usage.input_tokens, result.usage.output_tokens) == (12, 6)
+    assert result.cost_usd is None
+
+
+def test_request_shape_targets_the_deployment_and_sends_schema() -> None:
+    fake = FakeCreate()
+    adapter = AzureOpenAIChatClient(deployments=_DEPLOYMENTS, create=fake)
+    request = CompletionRequest(
+        operation="summarize-invoice",
+        model="summarizer",
+        messages=_REQUEST.messages,
+        json_schema={"type": "object"},
+    )
+
+    asyncio.run(adapter.complete(request))
+
+    (call,) = fake.calls
+    assert call["model"] == "summarizer-deployment"
+    assert call["max_completion_tokens"] == request.max_output_tokens
+    assert "max_tokens" not in call
+    assert call["temperature"] == request.temperature
+    assert call["timeout"] == request.timeout_s
+    assert call["response_format"] == {
+        "type": "json_schema",
+        "json_schema": {
+            "name": "summarize_invoice",
+            "schema": {"type": "object"},
+            "strict": True,
+        },
+    }
+
+
+def test_reasoning_deployment_omits_temperature() -> None:
+    fake = FakeCreate()
+    adapter = AzureOpenAIChatClient(deployments=_DEPLOYMENTS, create=fake)
+    request = CompletionRequest(
+        operation="plan", model="reasoner", messages=_REQUEST.messages
+    )
+
+    asyncio.run(adapter.complete(request))
+
+    (call,) = fake.calls
+    assert call["max_completion_tokens"] == request.max_output_tokens
+    assert "max_tokens" not in call
+    assert "temperature" not in call
+
+
+def test_unknown_alias_is_rejected_before_any_call() -> None:
+    fake = FakeCreate()
+    adapter = AzureOpenAIChatClient(deployments=_DEPLOYMENTS, create=fake)
+    request = CompletionRequest(
+        operation="x", model="unknown", messages=_REQUEST.messages
+    )
+
+    with pytest.raises(LLMInvalidRequestError, match="unknown model alias"):
+        asyncio.run(adapter.complete(request))
+    assert fake.calls == []
+
+
+def test_repeated_calls_do_not_accumulate_messages() -> None:
+    fake = FakeCreate()
+    client = AzureOpenAIChatClient(deployments=_DEPLOYMENTS, create=fake)
+
+    asyncio.run(client.complete(_REQUEST))
+    asyncio.run(client.complete(_REQUEST))
+
+    expected = [{"role": "user", "content": "Summarize invoice 42."}]
+    assert [call["messages"] for call in fake.calls] == [expected, expected]
+
+
+def test_empty_choices_are_rejected() -> None:
+    async def create(**kwargs: object) -> ChatCompletion:
+        return ChatCompletion.model_validate(
+            {
+                "id": "chatcmpl-empty",
+                "object": "chat.completion",
+                "created": 0,
+                "model": "synthetic",
+                "choices": [],
+            }
+        )
+
+    client = AzureOpenAIChatClient(deployments=_DEPLOYMENTS, create=create)
+    with pytest.raises(LLMInvalidRequestError, match="service returned no choices"):
+        asyncio.run(client.complete(_REQUEST))
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (openai.APITimeoutError(httpx.Request("POST", _URL)), LLMTimeoutError),
+        (
+            openai.APIConnectionError(
+                message=_ECHO, request=httpx.Request("POST", _URL)
+            ),
+            LLMUnavailableError,
+        ),
+        (_status_error(openai.InternalServerError, 500), LLMUnavailableError),
+        (_status_error(openai.APIStatusError, 503), LLMUnavailableError),
+        (_status_error(openai.RateLimitError, 429), LLMRateLimitedError),
+        (_status_error(openai.AuthenticationError, 401), LLMAuthError),
+        (_status_error(openai.PermissionDeniedError, 403), LLMAuthError),
+        (
+            _status_error(openai.BadRequestError, 400, code="content_filter"),
+            LLMContentFilteredError,
+        ),
+        (
+            _status_error(openai.BadRequestError, 400, code="context_length_exceeded"),
+            LLMContextTooLongError,
+        ),
+        (_status_error(openai.BadRequestError, 400), LLMInvalidRequestError),
+        (_status_error(openai.NotFoundError, 404), LLMInvalidRequestError),
+    ],
+)
+def test_service_errors_map_to_typed_content_free_errors(
+    error: Exception, expected: type[LLMError]
+) -> None:
+    adapter = AzureOpenAIChatClient(
+        deployments=_DEPLOYMENTS, create=FakeCreate(error=error)
+    )
+
+    with pytest.raises(expected) as raised:
+        asyncio.run(adapter.complete(_REQUEST))
+    assert type(raised.value) is expected
+    assert _ECHO not in str(raised.value)
+    assert _ECHO not in "".join(traceback.format_exception(raised.value))
+    assert raised.value.__cause__ is None
+    assert raised.value.__context__ is None
+
+
+@pytest.mark.parametrize(
+    ("finish_reason", "message", "expected"),
+    [
+        ("content_filter", {"content": None}, LLMContentFilteredError),
+        ("stop", {"content": None, "refusal": _ECHO}, LLMContentFilteredError),
+        ("stop", {"content": "partial", "refusal": _ECHO}, LLMContentFilteredError),
+        ("stop", {"content": None, "refusal": ""}, LLMContentFilteredError),
+        ("tool_calls", {"content": None}, LLMInvalidRequestError),
+        (
+            "stop",
+            {
+                "content": "partial",
+                "function_call": {"name": "synthetic", "arguments": "{}"},
+            },
+            LLMInvalidRequestError,
+        ),
+        ("stop", {"content": None}, LLMInvalidRequestError),
+    ],
+)
+def test_refusals_and_non_text_are_not_successful(
+    finish_reason: str, message: dict[str, object], expected: type[LLMError]
+) -> None:
+    async def create(**kwargs: object) -> ChatCompletion:
+        return ChatCompletion.model_validate(
+            {
+                "id": "synthetic",
+                "object": "chat.completion",
+                "created": 0,
+                "model": "synthetic",
+                "choices": [
+                    {
+                        "index": 0,
+                        "finish_reason": finish_reason,
+                        "message": {"role": "assistant", **message},
+                    }
+                ],
+            }
+        )
+
+    client = AzureOpenAIChatClient(deployments=_DEPLOYMENTS, create=create)
+    with pytest.raises(expected) as raised:
+        asyncio.run(client.complete(_REQUEST))
+    assert _ECHO not in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    ("headers", "seconds"),
+    [
+        ({"retry-after": "7"}, 7.0),
+        ({"retry-after-ms": "1500", "retry-after": "2"}, 1.5),
+        ({"retry-after": "soon"}, None),
+        ({}, None),
+    ],
+)
+def test_rate_limit_keeps_the_retry_after_hint(
+    headers: dict[str, str], seconds: float | None
+) -> None:
+    mapped = map_service_error(
+        _status_error(openai.RateLimitError, 429, headers=headers)
+    )
+
+    assert isinstance(mapped, LLMRateLimitedError)
+    assert mapped.retry_after_s == seconds
+
+
+def test_client_factory_disables_sdk_retries_and_accepts_a_token_provider() -> None:
+    async def token() -> str:
+        return "synthetic-token"
+
+    client = create_azure_openai_client(base_url=_BASE_URL, api_key=token)
+
+    assert client.max_retries == 0
+    assert str(client.base_url) == _BASE_URL
+
+
+@pytest.mark.parametrize(
+    "base_url",
+    [
+        "http://resource.openai.azure.com/openai/v1/",
+        "https://resource.openai.azure.com/openai/deployments/x",
+        "https://gateway.example/v1",
+    ],
+)
+def test_client_factory_rejects_non_v1_or_plaintext_endpoints(base_url: str) -> None:
+    with pytest.raises(ValueError, match="/openai/v1/"):
+        create_azure_openai_client(base_url=base_url, api_key="synthetic-key")
+
+
+@pytest.mark.parametrize(
+    "base_url",
+    [
+        "https://resource.openai.azure.com/openai/v1/?",
+        "https://resource.openai.azure.com/openai/v1/#",
+        "https://resource.openai.azure.com/?next=/openai/v1/",
+        "https://resource.openai.azure.com/#/openai/v1/",
+        "https://@resource.openai.azure.com/openai/v1/",
+        "https://resource.openai.azure.com:bad/openai/v1/",
+        "https://resource.openai.azure.com:65536/openai/v1/",
+        "https://resource.openai.azure.com:/openai/v1/",
+        " https://resource.openai.azure.com/openai/v1/",
+        "https://res\tource.openai.azure.com/openai/v1/",
+        "https://resource.openai.azure.com/openai/v1/v1/",
+        "https://resource.openai.azure.com.example.net/openai/v1/",
+        "https://[invalid/openai/v1/",
+    ],
+)
+def test_azure_factory_rejects_unsafe_parsed_urls(base_url: str) -> None:
+    with pytest.raises(ValueError):
+        create_azure_openai_client(base_url=base_url, api_key="synthetic-key")
+
+
+def test_injected_sdk_supports_gateway_v1_without_azure_url_assumptions() -> None:
+    calls: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(200, json=_completion().model_dump())
+
+    async def run() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+            async with openai.AsyncOpenAI(
+                base_url="https://gateway.internal/v1",
+                api_key="synthetic-key",
+                max_retries=0,
+                http_client=http,
+            ) as sdk:
+                client = AzureOpenAIChatClient(
+                    deployments={"summarizer": Deployment(name="chat-default")},
+                    create=sdk.chat.completions.create,
+                )
+                result = await client.complete(_REQUEST)
+                assert result.text == "Invoice 42 is paid."
+                assert result.usage.total_tokens == 18
+
+    asyncio.run(run())
+    (call,) = calls
+    assert str(call.url) == "https://gateway.internal/v1/chat/completions"

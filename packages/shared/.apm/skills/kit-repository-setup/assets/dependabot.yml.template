@@ -1,7 +1,7 @@
 # Dependabot configuration template. Copy to '.github/dependabot.yml'.
 # Dependabot owns version and security updates for every ecosystem below;
 # do not let another bot update the same manifests.
-# Keep only the ecosystems the repository uses; replace the timezone.
+# Keep only the ecosystems the repository uses.
 # Reference: https://docs.github.com/en/code-security/dependabot/working-with-dependabot/dependabot-options-reference
 version: 2
 
@@ -11,17 +11,12 @@ updates:
     directory: /
     schedule:
       interval: weekly
-      day: monday
       time: "06:00"
-      timezone: Etc/UTC
-    open-pull-requests-limit: 5
-    # New releases wait a week; security updates are not delayed.
+    # New releases wait two weeks; security updates are not delayed.
     cooldown:
-      default-days: 7
-      semver-major-days: 14
+      default-days: 14
     commit-message:
       prefix: build
-      prefix-development: build
       include: scope
     labels: [dependencies]
     groups:
@@ -42,12 +37,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
-      day: monday
       time: "06:00"
-      timezone: Etc/UTC
-    open-pull-requests-limit: 5
     cooldown:
-      default-days: 7
+      default-days: 14
     commit-message:
       prefix: ci
       include: scope
@@ -61,12 +53,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
-      day: monday
       time: "06:00"
-      timezone: Etc/UTC
-    open-pull-requests-limit: 5
     cooldown:
-      default-days: 7
+      default-days: 14
     commit-message:
       prefix: build
       include: scope
@@ -80,12 +69,9 @@ updates:
     directory: /.devcontainer
     schedule:
       interval: weekly
-      day: monday
       time: "06:00"
-      timezone: Etc/UTC
-    open-pull-requests-limit: 5
     cooldown:
-      default-days: 7
+      default-days: 14
     commit-message:
       prefix: build
       include: scope
@@ -96,12 +82,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
-      day: monday
       time: "06:00"
-      timezone: Etc/UTC
-    open-pull-requests-limit: 5
     cooldown:
-      default-days: 7
+      default-days: 14
     commit-message:
       prefix: build
       include: scope

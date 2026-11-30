@@ -5,11 +5,20 @@ func requireWorkspaceId(value string) string =>
     ? value
     : fail('logAnalyticsWorkspaceId must be a Log Analytics workspace ARM ID.')
 
+func onlyChars(value string, alphabet string) bool =>
+  empty(filter(range(0, length(value)), i => !contains(alphabet, substring(value, i, 1))))
+
 @export()
 func requirePrincipalId(value string) string =>
-  length(value) == 36 && length(split(value, '-')) == 5
+  map(split(value, '-'), part => length(part)) == [8, 4, 4, 4, 12] && onlyChars(value, '0123456789abcdefABCDEF-')
     ? value
     : fail('principalId must be the object (principal) ID GUID of the existing app identity.')
+
+@export()
+func requireLocalAuth(stage string, allow bool) bool =>
+  allow && stage != 'dev'
+    ? fail('allowLocalAuth is only for dev; test, staging and prod accept Entra ID authenticated ingestion only.')
+    : allow
 
 @description('Azure region; normally the workspace region.')
 @minLength(1)
@@ -28,8 +37,12 @@ param logAnalyticsWorkspaceId string
 @description('Object (principal) ID of the existing app identity that publishes telemetry.')
 param principalId string
 
+@description('Also accept telemetry sent with the connection string alone, without an Entra ID token. Defaults to false in every stage; only dev may opt in with true.')
+param allowLocalAuth bool = false
+
 var workspaceId = requireWorkspaceId(logAnalyticsWorkspaceId)
 var objectId = requirePrincipalId(principalId)
+var localAuth = requireLocalAuth(stage, allowLocalAuth)
 // Monitoring Metrics Publisher: the built-in role for Entra ID authenticated ingestion.
 var publisherRoleId = '3913510d-42f4-4e42-8a64-420c390055eb'
 
@@ -45,8 +58,9 @@ resource component 'Microsoft.Insights/components@2020-02-02' = {
     // Required by this API version.
     Application_Type: 'web'
     WorkspaceResourceId: workspaceId
-    // dev keeps instrumentation-key ingestion for local runs; test, staging and prod accept Entra ID only.
-    DisableLocalAuth: stage != 'dev'
+    // Declared in every stage so a redeployment reverts drift. Entra ID only by
+    // default; only dev may opt in to connection-string ingestion for local runs.
+    DisableLocalAuth: !localAuth
   }
 }
 
@@ -62,5 +76,6 @@ resource publisher 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
 }
 
 output applicationInsightsResourceId string = component.id
-// An identifier, not a credential: test and prod ingestion still needs an Entra ID token.
+// An identifier, not a credential, unless a dev deployment opts in with
+// allowLocalAuth: then it alone can ingest. Otherwise an Entra ID token is required.
 output connectionString string = component.properties.ConnectionString

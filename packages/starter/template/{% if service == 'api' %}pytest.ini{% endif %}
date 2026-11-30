@@ -1,4 +1,0 @@
-[pytest]
-strict = true
-filterwarnings = error
-testpaths = tests

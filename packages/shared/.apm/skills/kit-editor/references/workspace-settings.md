@@ -42,12 +42,14 @@ see**, so every contributor and agent gets the same result:
   source of truth; the editor only points to it).
 - `files.exclude`, `search.exclude` and `files.watcherExclude` for virtual
   environments, dependency folders, build output and caches.
-- `files.eol`, `files.insertFinalNewline`, `files.trimTrailingWhitespace` and
-  `files.encoding` when the repository has a line-ending or encoding rule.
+- `files.eol`, `files.insertFinalNewline` and `files.trimTrailingWhitespace`
+  when the repository has a line-ending rule.
 - Test discovery settings (for example the Python test framework and its
   arguments) that mirror the declared test runner.
 - Agent features that read repository instruction files, kept consistent with
-  the repository's chosen entry files.
+  the repository's chosen entry files. AGENTS.md and skill discovery are on by
+  default in VS Code, so do not repeat them; only set a discovery key to turn
+  something off.
 
 Keep out of the workspace file:
 
@@ -61,12 +63,38 @@ The starting point is the [settings template](../assets/settings.json.template).
 Merge it into an existing file key by key; never overwrite a contributor's
 workspace file wholesale.
 
+The template excludes dependency trees, `.tox`, Terraform providers, coverage
+and test caches from watching and search. `files.exclude` only hides Explorer
+entries; it is not a substitute for watcher exclusions. Extensions may own
+additional watchers, and none of these settings stops cloud sync or antivirus
+scanning. Keep active checkouts on local, non-synced storage. Diagnose recurring
+load with [Process Explorer and extension bisect](https://github.com/microsoft/vscode/wiki/Performance-Issues)
+before disabling an extension. Do not disable Defender or change organizational
+sync policy as part of editor setup.
+
 The Python example uses the repository environment for Ruff and ty, with
 `python.languageServer: "None"` to avoid a second Python language server.
 Keep rules in `ruff.toml` and `ty.toml`, not duplicated editor arguments.
 Remove the Python-specific keys and language block for non-Python projects.
 The commit-message example drafts Conventional Commits from the staged diff;
 it does not authorize staging or committing.
+
+The template keeps one block per group, in this order, and a repository adds
+its own keys inside the matching group:
+
+| Group | Template keys | Purpose |
+| --- | --- | --- |
+| Python | `python.languageServer`, `python.defaultInterpreterPath` | Repository environment, no second language server |
+| Ruff and ty | `ruff.*`, `ty.*` | `ruff.toml` wins over editor options; ty checks the whole workspace |
+| Editor | `editor.formatOnSave` | Run deterministic formatters on save |
+| Language blocks | `[python]`, `[json]`, `[jsonc]`, `[yaml]`, `[toml]`, `[markdown]` | One recommended formatter per language, overriding personal choices; Markdown keeps trailing spaces because they are hard line breaks |
+| Files | `files.watcherExclude` | Bound file watching |
+| Agents | `chat.*`, `github.copilot.*` | Claude entry file off, MCP servers start manually, commit drafts |
+| Search | `search.exclude` | Text search skips generated trees |
+
+Do not commit values that equal the VS Code or extension default; Ruff and ty
+already load the environment's binaries by default (`importStrategy`
+`fromEnvironment`). Indentation and encoding belong to EditorConfig.
 
 ## JSON with comments
 

@@ -24,15 +24,17 @@ from delivery_tools.documents import read_yaml
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-pytestmark = pytest.mark.integration
 WORKFLOW_ROOT: Final[Path] = ROOT.parents[1] / ".github/workflows"
 DEPLOY: Final[str] = "workflows/delivery-azure-deploy.yml"
 ADO_DEPLOY: Final[str] = "azure-devops/steps/azure-deploy.yml"
 DIGEST: Final[str] = "registry.example/app@sha256:" + "a" * 64
 GUID: Final[str] = "00000000-0000-4000-8000-000000000001"
+# Git Bash or Python start-up under Defender scanning and CPU load can exceed 30 s;
+# the three launches of the longest case still fit pytest.ini's 300 s test timeout.
+_PROCESS_TIMEOUT_SECONDS = 90
 
 
-@pytest.fixture
+@pytest.fixture(scope="session")
 def bash() -> str:
     if os.name == "nt":
         path = Path(os.environ["PROGRAMFILES"]) / "Git/bin/bash.exe"
@@ -73,8 +75,95 @@ def run(
         env={**os.environ, "BASH_ENV": "", **(env or {})},
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=_PROCESS_TIMEOUT_SECONDS,
         check=False,
+    )
+
+
+@pytest.mark.parametrize(
+    ("workflow", "step"),
+    [
+        (
+            "reusable-deploy",
+            "Smoke check the candidate through its label URL",
+        ),
+        ("reusable-deploy", "Smoke check the production URL"),
+        ("cd-container-apps", "Smoke check the candidate before it takes traffic"),
+        ("cd-container-apps", "Canary by traffic weight"),
+        ("cd-app-service-slots", "Smoke check the staging slot"),
+        ("cd-app-service-slots", "Smoke check production"),
+    ],
+    ids=[
+        "reusable-candidate",
+        "reusable-production",
+        "canary-candidate",
+        "canary-weight",
+        "app-service-staging",
+        "app-service-production",
+    ],
+)
+@pytest.mark.parametrize("status", ["200", "302"], ids=["healthy", "redirect"])
+def test_deployment_smoke_rejects_redirects(
+    bash: str, tmp_path: Path, workflow: str, step: str, status: str
+) -> None:
+    body = script(
+        f"../iac/.apm/skills/kit-delivery-pipelines/assets/workflows/{workflow}.yml.template",
+        step,
+    )
+    # Curl --fail returns zero for both 200 and 302. Model its response rather
+    # than asserting flags: a fixed script must inspect the HTTP status itself.
+    stub = r"""
+az() { :; }
+sleep() { :; }
+curl() {
+  printf 'synthetic readiness request\n' >&2
+  local write_out="" headers=false
+  while (( $# )); do
+    case "$1" in
+      --write-out|-w) write_out="$2"; shift ;;
+      --write-out=*) write_out="${1#*=}" ;;
+      --head|-I|--include|-i) headers=true ;;
+    esac
+    shift
+  done
+  if [[ "${headers}" == true ]]; then
+    printf 'HTTP/1.1 %s Synthetic\r\n\r\n' "${STATUS}"
+  fi
+  write_out="${write_out//\%\{http_code\}/${STATUS}}"
+  write_out="${write_out//\%\{response_code\}/${STATUS}}"
+  printf '%b' "${write_out}"
+  return 0
+}
+"""
+    result = run(
+        bash,
+        stub + body,
+        tmp_path,
+        {
+            "STATUS": status,
+            "URL": "https://synthetic.example.invalid",
+            "HEALTH_PATH": "/health/ready",
+            "CURL_MAX_TIME_SECONDS": "1",
+            "SMOKE_RETRIES": "0",
+            "SLOT_SMOKE_RETRIES": "0",
+            "SLOT_SMOKE_RETRY_DELAY_SECONDS": "0",
+            "POST_SWITCH_SMOKE_RETRIES": "0",
+            "SMOKE_RETRY_DELAY_SECONDS": "0",
+            "CANARY_WEIGHTS": "10",
+            "BAKE_SECONDS": "0",
+            "PROBES_PER_STEP": "1",
+            "PROBE_MAX_TIME_SECONDS": "1",
+            "APP": "synthetic",
+            "RG": "synthetic",
+            "NEW": "synthetic--new",
+            "STABLE": "synthetic--stable",
+        },
+    )
+    assert "synthetic readiness request" in result.stderr, "Smoke must probe readiness"
+    assert (result.returncode == 0) is (status == "200"), (
+        f"{workflow} / {step}: HTTP {status} must "
+        f"{'pass' if status == '200' else 'fail'}, got exit {result.returncode}\n"
+        f"{result.stdout}{result.stderr}"
     )
 
 
@@ -219,6 +308,7 @@ def test_terraform_installer_checks_archive_without_network(
     stub = """curl() {
       local output=""
       while (($#)); do
+        if [[ "$1" == --retry ]]; then echo "RETRY=$2"; fi
         if [[ "$1" == --output ]]; then output="$2"; shift; fi
         shift
       done
@@ -236,11 +326,13 @@ def test_terraform_installer_checks_archive_without_network(
             "TERRAFORM_VERSION": "1.16.5",
             "TERRAFORM_SHA256": digest,
             "TERRAFORM_DIR": (tmp_path / "tool").as_posix(),
+            "DOWNLOAD_RETRIES": "3",
             "FIXTURE_ARCHIVE": archive.as_posix(),
         },
     )
     assert (result.returncode == 0) is success, result.stdout + result.stderr
     assert (tmp_path / "tool/bin/terraform").exists() is success
+    assert ("RETRY=3" in result.stdout) is (digest_kind != "bad")
 
 
 @pytest.mark.parametrize(
@@ -291,6 +383,7 @@ def test_bun_installer_verifies_downloaded_and_cached_archives(
             "BUN_EXTRACT_DIR": (tmp_path / "extract").as_posix(),
             "BUN_VERSION": "1.3.5",
             "BUN_SHA256": digest,
+            "DOWNLOAD_RETRIES": "3",
             "FIXTURE_ARCHIVE": fixture.as_posix(),
         },
     )
@@ -692,7 +785,9 @@ def test_deploy_inputs_fail_closed_before_any_output(
         pytest.param({"TFSTATE_STORAGE_ACCOUNT": ""}, None, id="bicep-needs-no-state"),
         pytest.param({"IAC": "terraform"}, None, id="terraform"),
         pytest.param({"PREVIEWED_SUBSCRIPTION": GUID}, None, id="same-subscription"),
-        pytest.param({"ARM_CLIENT_ID": ""}, "AZURE_CLIENT_ID", id="missing-client"),
+        pytest.param(
+            {"ARM_CLIENT_ID": ""}, "AZURE_DEPLOY_CLIENT_ID", id="missing-client"
+        ),
         pytest.param({"ARM_TENANT_ID": "tenant"}, "AZURE_TENANT_ID", id="bad-tenant"),
         pytest.param(
             {"ARM_SUBSCRIPTION_ID": ""},
@@ -982,8 +1077,8 @@ def test_ado_terraform_uses_the_service_connection_identity(
 class FakeGitHub:
     """One canned GitHub REST response and the requests that reached it.
 
-    A mutable test double, not a record: each test sets the canned response after
-    the loopback server has started.
+    A mutable test double, not a record: one loopback server serves it for the
+    module, and each test resets it before setting its canned response.
     """
 
     url: str = ""
@@ -991,9 +1086,16 @@ class FakeGitHub:
     body: bytes = b"{}"
     requests: list[tuple[str, str]] = field(default_factory=list)
 
+    def reset(self) -> None:
+        """Restore the default response and forget every recorded request."""
+        default = FakeGitHub()
+        self.status = default.status
+        self.body = default.body
+        self.requests.clear()
 
-@pytest.fixture
-def github_api() -> Iterator[FakeGitHub]:
+
+@pytest.fixture(scope="module")
+def github_server() -> Iterator[FakeGitHub]:
     api = FakeGitHub()
 
     class Environment(BaseHTTPRequestHandler):
@@ -1019,6 +1121,13 @@ def github_api() -> Iterator[FakeGitHub]:
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
+
+
+@pytest.fixture
+def github_api(github_server: FakeGitHub) -> FakeGitHub:
+    """Return the module's stub with the default response and no recorded requests."""
+    github_server.reset()
+    return github_server
 
 
 _REVIEWERS = {"type": "User", "reviewer": {"login": "approver"}}
@@ -1238,6 +1347,173 @@ def reviewer_check(
         },
         capture_output=True,
         text=True,
-        timeout=60,
+        timeout=_PROCESS_TIMEOUT_SECONDS,
         check=False,
+    )
+
+
+def existing_app_ado_env(**changes: str) -> dict[str, str]:
+    return {
+        "BUILD_SOURCEBRANCH": "refs/heads/main",
+        "BUILD_REASON": "Manual",
+        # Azure Pipelines leaves undefined macros unexpanded on non-PR runs.
+        "PULL_REQUEST_ID": "$(System.PullRequest.PullRequestId)",
+        "DEPLOY_BRANCH": "refs/heads/main",
+        "ENVIRONMENT": "dev",
+        "SERVICE_CONNECTION_NAMING": "azure-deploy-{environment}",
+        "SERVICE_CONNECTION": "azure-deploy-dev",
+        "REGISTRY": "registry.azurecr.io",
+        "RESOURCE_GROUP": "rg-app-dev",
+        "CONTAINER_APP": "app-dev",
+        "IMAGE": "registry.azurecr.io/app@sha256:" + "a" * 64,
+        "HEALTH_URL": "https://app.example/health",
+        **changes,
+    }
+
+
+EXISTING_APP_ADO: Final[str] = "azure-devops/extends/azure-existing-container-app.yml"
+
+
+@pytest.mark.parametrize(
+    ("reason", "passes"),
+    [("Manual", True), ("PullRequest", False)],
+    ids=["manual-main", "pull-request"],
+)
+def test_existing_app_ado_validation_accepts_manual_main_only(
+    bash: str, tmp_path: Path, reason: str, *, passes: bool
+) -> None:
+    body = script(EXISTING_APP_ADO, "Validate deployment inputs")
+    result = run(bash, body, tmp_path, existing_app_ado_env(BUILD_REASON=reason))
+    assert (result.returncode == 0) is passes, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize(
+    ("changes", "error"),
+    [
+        pytest.param({}, None, id="default"),
+        pytest.param(
+            {
+                "SERVICE_CONNECTION_NAMING": "sc-billing-{environment}-deploy",
+                "SERVICE_CONNECTION": "sc-billing-dev-deploy",
+            },
+            None,
+            id="org-pattern",
+        ),
+        pytest.param(
+            {
+                "SERVICE_CONNECTION_NAMING": "azure-deploy-dev",
+                "SERVICE_CONNECTION": "azure-deploy-dev",
+            },
+            "serviceConnection must contain {environment}",
+            id="literal-name",
+        ),
+        pytest.param(
+            {"SERVICE_CONNECTION": "azure-deploy-prod"},
+            "must resolve to this environment's deploy connection",
+            id="other-environment",
+        ),
+        pytest.param(
+            {
+                "SERVICE_CONNECTION_NAMING": "sc-{environment}-deploy",
+                "SERVICE_CONNECTION": "azure-deploy-dev",
+            },
+            "must resolve to this environment's deploy connection",
+            id="pattern-mismatch",
+        ),
+        pytest.param(
+            {
+                "SERVICE_CONNECTION_NAMING": "sc;{environment}",
+                "SERVICE_CONNECTION": "sc;dev",
+            },
+            "must be a valid service connection name",
+            id="bad-characters",
+        ),
+    ],
+)
+def test_existing_app_ado_validation_uses_configured_connection_name(
+    bash: str, tmp_path: Path, changes: dict[str, str], error: str | None
+) -> None:
+    body = script(EXISTING_APP_ADO, "Validate deployment inputs")
+    result = run(bash, body, tmp_path, existing_app_ado_env(**changes))
+    output = result.stdout + result.stderr
+    if error is None:
+        assert result.returncode == 0, output
+    else:
+        assert result.returncode != 0, output
+        assert error in output
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [None, "CLIENT_ID", "AZURE_TENANT_ID", "AZURE_SUBSCRIPTION_ID"],
+    ids=["valid", "client-id", "tenant", "subscription"],
+)
+def test_existing_app_github_validation_requires_azure_guids(
+    bash: str, tmp_path: Path, invalid: str | None
+) -> None:
+    body = script("workflows/delivery-existing-container-app.yml", "Validate inputs")
+    github_env = tmp_path / "github.env"
+    github_env.write_text("", encoding="utf-8")
+    env = {
+        "ENVIRONMENT": "dev",
+        "IMAGE": "registry.azurecr.io/app@sha256:" + "a" * 64,
+        "RESOURCE_GROUP": "rg-app-dev",
+        "CONTAINER_APP": "app-dev",
+        "ACR_LOGIN_SERVER": "registry.azurecr.io",
+        "HEALTH_URL": "https://app.example/health",
+        "CLIENT_ID": GUID,
+        "AZURE_TENANT_ID": GUID,
+        "AZURE_SUBSCRIPTION_ID": GUID,
+        "EVENT_NAME": "workflow_dispatch",
+        "REF_NAME": "refs/heads/main",
+        "HEAD_REPOSITORY": "owner/app",
+        "GITHUB_REPOSITORY": "owner/app",
+        "RUNNER_TEMP": tmp_path.as_posix(),
+        "GITHUB_ENV": github_env.as_posix(),
+    }
+    if invalid is not None:
+        env[invalid] = "not-a-guid"
+    result = run(bash, body, tmp_path, env)
+    output = result.stdout + result.stderr
+    recorded = github_env.read_text(encoding="utf-8")
+    if invalid is None:
+        assert result.returncode == 0, output
+        # The Azure CLI profile is job-scoped, so no credential outlives the job.
+        assert recorded == f"AZURE_CONFIG_DIR={tmp_path.as_posix()}/azure-cli\n"
+    else:
+        assert result.returncode != 0, output
+        assert (
+            "::error::client-id, AZURE_TENANT_ID and AZURE_SUBSCRIPTION_ID "
+            "must be Azure GUIDs"
+        ) in output
+        assert recorded == ""
+
+
+def test_existing_app_github_validation_rejects_fork_runs(
+    bash: str, tmp_path: Path
+) -> None:
+    body = script("workflows/delivery-existing-container-app.yml", "Validate inputs")
+    env = {
+        "ENVIRONMENT": "dev",
+        "IMAGE": "registry.azurecr.io/app@sha256:" + "a" * 64,
+        "RESOURCE_GROUP": "rg-app-dev",
+        "CONTAINER_APP": "app-dev",
+        "ACR_LOGIN_SERVER": "registry.azurecr.io",
+        "HEALTH_URL": "https://app.example/health",
+        "CLIENT_ID": GUID,
+        "AZURE_TENANT_ID": GUID,
+        "AZURE_SUBSCRIPTION_ID": GUID,
+        "EVENT_NAME": "workflow_run",
+        # workflow_run executes on the default branch even when a fork triggered it.
+        "REF_NAME": "refs/heads/main",
+        "HEAD_REPOSITORY": "fork/app",
+        "GITHUB_REPOSITORY": "owner/app",
+        "RUNNER_TEMP": tmp_path.as_posix(),
+        "GITHUB_ENV": (tmp_path / "github.env").as_posix(),
+    }
+    result = run(bash, body, tmp_path, env)
+
+    assert result.returncode != 0
+    assert "Runs started from fork fork/app must not deploy" in (
+        result.stdout + result.stderr
     )

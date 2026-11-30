@@ -16,11 +16,12 @@ Every committed editor task that runs repository tooling should:
 2. Pass exactly the Taskfile target as an argument, for example
    `"args": ["verify"]`. Put flags and pass-through arguments in the Taskfile
    target, not in the editor task.
-3. Set `"options": {"cwd": "${workspaceFolder}"}` so the task runs where the
-   Taskfile lives, even when the active file is deep in the tree.
-4. Set `"problemMatcher": []` unless a matcher is known to parse the tool's
-   output; a wrong matcher creates false problems, and omitting the property
-   makes VS Code prompt every run.
+3. Leave `options.cwd` unset; VS Code then runs the task from the workspace
+   folder, where the Taskfile lives.
+4. Set the global `"problemMatcher": []` unless a task needs a matcher known
+   to parse its output; task-level matchers override the default. A wrong
+   matcher creates false problems, and no defined matcher can make VS Code
+   prompt every run.
 5. Use `group` only for the one default build task and the one default test
    task, so **Run Build Task** and **Run Test Task** are unambiguous.
 
@@ -37,11 +38,31 @@ terminal accepts input.
   "type": "process",
   "command": "task",
   "args": ["verify"],
-  "options": {"cwd": "${workspaceFolder}"},
   "problemMatcher": [],
   "group": {"kind": "build", "isDefault": true}
 }
 ```
+
+### Native defaults, not arbitrary inheritance
+
+The [VS Code task schema](https://github.com/microsoft/vscode/blob/main/src/vs/workbench/contrib/tasks/common/jsonSchema_v2.ts)
+supports global `problemMatcher`, `presentation`, `command`, `args` and `options`.
+It does **not** permit hoisting every repeated task field: global `type` accepts
+only `shell`, and the `process` task schema requires its own `type` and `command`.
+Keep these two properties on every process wrapper; never replace them with a
+global `"type": "process"`. These contracts were checked against the installed
+VS Code 1.144.1 schema and parser, not a live editor task execution.
+
+The templates share the empty matcher globally. User tasks also share
+`presentation.clear`; task-specific presentation fields merge with these defaults.
+The workspace template keeps presentation local because its silent tasks and
+dedicated terminals have different effective settings.
+
+OS overrides apply to their own global or task definition first, then missing
+task properties inherit global values. An explicit task command overrides even
+a global OS command; it does not inherit global arguments. With an inherited
+command, global arguments precede task arguments. Options inherit property by
+property, so an empty task `options` object does not erase a global `cwd`.
 
 ### Check the wiring
 
@@ -59,7 +80,15 @@ Behavior worth knowing:
 
 - Only tasks of type `process` or `shell` whose command is the `task`
   executable are checked; `npm`, extension-provided and other tasks are ignored.
-  Platform overrides (`windows`, `linux`, `osx`) are checked too.
+  Global command defaults and both global and task platform overrides
+  (`windows`, `linux`, `osx`) are resolved before checking.
+- Malformed explicit commands, arguments, options and platform objects are
+  input errors, not permission to fall back to a valid global value. Commands
+  and arguments must be strings; quoted-value objects are not supported by
+  this checker. It is a wiring check, not a complete VS Code schema validator.
+- Effective `options.cwd` must be unset or `${workspaceFolder}` for Task calls;
+  another directory selects a Taskfile this check cannot verify. Valid task
+  cwd overrides take precedence over global and global OS defaults.
 - Flags are skipped, including the values of `--dir`, `--taskfile` and similar
   options. `NAME=value` variables and everything after `--` are not targets.
 - A call without a target requires a `default` task, unless a listing flag such
@@ -99,13 +128,18 @@ in `kit-verify-change` applies these conventions:
   sections in order (`version`, `includes`, configuration, `vars`, `env`,
   `tasks`), blank lines between tasks, kebab-case names and `:` namespaces.
 - Give every public target a `desc`, and add a `default` target that runs
-  `{{.TASK_EXE}} --list`, so a bare `task` explains itself.
+  `'"{{.TASK_EXE}}" --list'`, so a bare `task` explains itself. Quote
+  `{{.TASK_EXE}}` inside the command because the executable path can contain
+  spaces.
 - Keep one command per check and forward arguments with `{{.CLI_ARGS}}` after
   `--`; prefer a script over a multi-line command.
 - Fail early with `preconditions` and a `msg` when a required tool is missing.
   Use `prompt` for destructive targets and `interactive: true` for targets
   that read from the terminal.
 - Mark helpers `internal: true` instead of exposing them in `task --list`.
+- Retain sequential `cmds` for audit-before-install and other ordered workflows;
+  `deps` run in parallel. Keep intentional `--no-sync` versus syncing commands
+  explicit rather than hiding the distinction behind a common command prefix.
 
 ## User-level tasks
 
@@ -138,8 +172,8 @@ debugger must own the process. Keep it close to the Taskfile instead:
   Taskfile target. If the target needs setup (generated code, a local
   database), call that setup through `"preLaunchTask"` naming an editor task
   that wraps the Taskfile target.
-- Use `${workspaceFolder}` for `cwd`; never commit absolute paths or
-  interpreter paths.
+- Leave `cwd` at its `${workspaceFolder}` default; never commit absolute paths
+  or interpreter paths.
 - Keep secrets out of `env`. Use `envFile` pointing to an ignored local file
   that each developer creates from a committed example without values.
 - Attach configurations should bind to `127.0.0.1`, not all interfaces, and
@@ -154,9 +188,9 @@ configuration. Replace `REPLACE_WITH_PACKAGE`, delete languages the repository
 does not use and keep `justMyCode` false only where stepping into dependencies
 is the point.
 
-The strict-JSON template's Node `skipFiles: ["<node_internals>/**"]` keeps
-single-stepping focused on application code instead of Node's runtime internals;
-remove that filter when investigating the runtime itself.
+The Node configuration keeps js-debug's default
+`skipFiles: ["<node_internals>/**"]`, which keeps single-stepping focused on
+application code; set `"skipFiles": []` when investigating the runtime itself.
 
 ### Inputs and variables
 
@@ -173,9 +207,9 @@ variables: `${workspaceFolder}`, `${file}`, `${relativeFile}`,
 - **`task` is not recognized**: the Task CLI is not on the `PATH` seen by the
   editor. Install it through the repository's bootstrap, then restart the
   editor so it inherits the new `PATH`.
-- **Runs in the wrong folder**: `options.cwd` is missing, or a multi-root
-  workspace resolves `${workspaceFolder}` to another folder; use
-  `${workspaceFolder:Name}`.
+- **Runs in the wrong folder**: an `options.cwd` override points elsewhere, or
+  a multi-root workspace resolves `${workspaceFolder}` to another folder; set
+  `options.cwd` to `${workspaceFolder:Name}`.
 - **Problems panel fills with noise**: remove a guessed `problemMatcher` and
   use `[]` until a matcher is tested against real output.
 - **Debugger starts before the build finishes**: the `preLaunchTask` is a

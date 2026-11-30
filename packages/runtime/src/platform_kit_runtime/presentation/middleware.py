@@ -1,10 +1,10 @@
-"""Pure ASGI request correlation and access logging around the error boundary."""
+"""Pure ASGI correlation, security headers and access logging around errors."""
 
 from enum import StrEnum, auto, unique
 from http import HTTPMethod, HTTPStatus
 import logging
 import time
-from typing import Final
+from typing import Final, override
 
 from fastapi import FastAPI
 from starlette.datastructures import Headers, MutableHeaders
@@ -22,6 +22,16 @@ from platform_kit_runtime.core.limits import MILLISECONDS_PER_SECOND
 ACCESS_LOGGER_NAME: Final[str] = "platform_kit_runtime.access"
 HEALTH_PATHS: Final[frozenset[str]] = frozenset({"/health/live", "/health/ready"})
 HTTP_RESPONSE_START: Final[str] = "http.response.start"
+# OWASP REST API baseline. Browsers ignore HSTS over plain HTTP, and TLS ends at
+# ingress, so the app cannot see the client scheme and always sends one year.
+SECURITY_HEADERS: Final[tuple[tuple[str, str], ...]] = (
+    ("Cache-Control", "no-store"),
+    ("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'"),
+    ("Referrer-Policy", "no-referrer"),
+    ("Strict-Transport-Security", "max-age=31536000"),
+    ("X-Content-Type-Options", "nosniff"),
+    ("X-Frame-Options", "DENY"),
+)
 
 _ACCESS_LOGGER = logging.getLogger(ACCESS_LOGGER_NAME)
 _DURATION_DIGITS = 3
@@ -130,13 +140,54 @@ class AccessLogMiddleware:
         _log_access(scope=scope, status=status, started=started)
 
 
-class RuntimeFastAPI(FastAPI):
-    """FastAPI whose correlation and access log wrap its error boundary."""
+class SecurityHeadersMiddleware:
+    """Add ``SECURITY_HEADERS`` to every HTTP response unless already set.
 
+    A route that sets one of these headers, for example a cacheable response
+    or an HTML page with its own policy, keeps its value.
+    """
+
+    def __init__(self, app: ASGIApp, /) -> None:
+        """Wrap ``app``; positional to match the ASGI middleware factory shape.
+
+        Args:
+            app (ASGIApp): Inner application.
+        """
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Run the inner app and add missing headers to its response start.
+
+        Args:
+            scope (Scope): ASGI connection scope.
+            receive (Receive): ASGI receive channel.
+            send (Send): ASGI send channel.
+        """
+        if scope["type"] != ScopeType.HTTP:
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_headers(message: Message) -> None:
+            if message["type"] == HTTP_RESPONSE_START:
+                message.setdefault("headers", [])
+                headers = MutableHeaders(scope=message)
+                for name, value in SECURITY_HEADERS:
+                    headers.setdefault(name, value)
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
+
+
+class RuntimeFastAPI(FastAPI):
+    """FastAPI whose correlation, security headers and access log wrap its errors."""
+
+    @override
     def build_middleware_stack(self) -> ASGIApp:
-        """Wrap FastAPI's stack so even generic 500 responses are correlated."""
+        """Wrap FastAPI's stack so even generic 500 responses are covered."""
         return RequestCorrelationMiddleware(
-            AccessLogMiddleware(super().build_middleware_stack())
+            SecurityHeadersMiddleware(
+                AccessLogMiddleware(super().build_middleware_stack())
+            )
         )
 
 

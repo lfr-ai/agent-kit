@@ -52,6 +52,6 @@ re-run the evaluation set, not proof of a regression by itself.
 
 ## Sources
 
-- [OpenAI evaluation best practices](https://platform.openai.com/docs/guides/evaluation-best-practices)
-- [Anthropic: define success criteria and build evaluations](https://docs.anthropic.com/en/docs/test-and-evaluate/develop-tests)
+- [Microsoft: evaluation in Microsoft Foundry](https://learn.microsoft.com/azure/foundry/concepts/evaluation-overview)
+- [Microsoft: observability and evaluation stages in generative AI](https://learn.microsoft.com/azure/foundry/concepts/observability)
 - [NIST AI Risk Management Framework](https://www.nist.gov/itl/ai-risk-management-framework)

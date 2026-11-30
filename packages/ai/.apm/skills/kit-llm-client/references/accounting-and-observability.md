@@ -2,16 +2,23 @@
 
 ## Token and cost accounting
 
-- Record input and output tokens from the provider's usage report for every
-  successful call (`Completion.usage`). Do not estimate when the provider
+- Record input and output tokens from the service's usage report for every
+  successful call (`Completion.usage`). Do not estimate when the service
   reports actual usage.
-- Record cost when the provider or gateway reports it; otherwise compute it
-  from a versioned price table keyed by model alias (`Price` in the policies
-  template). Leave cost unknown rather than guessing for unpriced models.
-- Enforce caps before dispatch: a per-request token cap (estimated input plus
-  the requested output cap) and a spend cap per scope such as tenant per day
-  or batch job (`SpendBudget`). The character-based estimate is pessimistic;
-  use the model tokenizer when a cap must be exact.
+- Azure OpenAI reports tokens, not prices. Record cost when a gateway reports
+  it; otherwise compute it from an explicit, versioned price table keyed by
+  model alias (`Price` in the policies template), reviewed against the Azure
+  pricing page for the deployment type and region. Leave cost unknown rather
+  than guessing for unpriced models, and reconcile with Azure Cost Management.
+- Before dispatch, check estimated input plus requested output against a
+  per-request token limit, and reject when recorded spend for the scope is
+  already exhausted (`SpendBudget`). Character estimates can undercount; use
+  the model tokenizer when an input token limit must be exact.
+- This in-process check does not reserve projected cost: a call, concurrent
+  or queued calls, retries, unknown prices, and unreported failed-call usage can
+  exceed or escape the recorded threshold. For a strict pre-dispatch spend
+  cap, implement coordinated reservations and reconcile actual usage, or use
+  an appropriate provider or gateway limit. Do not treat this template as one.
 - Aggregate tokens and cost by operation, alias, served model, prompt version
   and tenant. These dimensions explain most cost regressions.
 - Retries are billed. Report attempts per call next to cost.
@@ -103,7 +110,8 @@ No Langfuse/OTel vendor runtime was executed in this toolkit change.
 
 ## Sources
 
-- [LiteLLM token usage and cost](https://docs.litellm.ai/docs/completion/token_usage)
+- [Microsoft: Azure OpenAI pricing](https://azure.microsoft.com/en-us/pricing/details/azure-openai/)
+- [Microsoft: cost and FinOps in Microsoft Foundry](https://learn.microsoft.com/azure/foundry/concepts/manage-costs)
 - [OpenTelemetry semantic conventions for generative AI](https://opentelemetry.io/docs/specs/semconv/gen-ai/)
 - [Langfuse SDK and OTel masking contracts](https://langfuse.com/docs/observability/features/masking)
 - [Python logging filters](https://docs.python.org/3/library/logging.html#filter-objects)

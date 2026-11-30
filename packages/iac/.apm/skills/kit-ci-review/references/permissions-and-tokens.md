@@ -13,8 +13,8 @@ page, is the reviewed source of truth.
 2. Grant write scopes at the job level, not the workflow level, so a lint or test
    job never inherits a publishing job's privileges.
 3. Never use `permissions: write-all` or `read-all`. Name each scope.
-4. Grant `id-token: write` only to jobs that exchange an OIDC token with a cloud
-   provider or sign an attestation. The scope does not grant write access to
+4. Grant `id-token: write` only to jobs that exchange an OIDC token with
+   Microsoft Entra ID or sign an attestation. The scope does not grant write access to
    repository resources; it permits requesting a signed identity token.
 5. When a workflow declares any scope, every unlisted scope becomes `none`.
    Review additions carefully: a job that lists only `packages: write` loses
@@ -31,25 +31,27 @@ page, is the reviewed source of truth.
 | Upload SARIF to code scanning | `contents: read`, `security-events: write` |
 | Comment on a pull request | `contents: read`, `pull-requests: write` |
 | Push a container image to GHCR | `contents: read`, `packages: write` |
-| Cloud login with OIDC | `contents: read`, `id-token: write` |
+| Azure login with OIDC | `contents: read`, `id-token: write` |
 | Build provenance attestation | `contents: read`, `id-token: write`, `attestations: write` |
 | Create a release | `contents: write` |
 
-## OIDC instead of stored cloud secrets
+## OIDC instead of stored Azure secrets
 
-OpenID Connect replaces long-lived cloud credentials with a short-lived token
-that the cloud provider trusts only for a specific repository, branch,
-environment, or pull request subject.
+OpenID Connect replaces long-lived Azure credentials (client secrets or an
+`AZURE_CREDENTIALS` JSON secret) with a short-lived token that Microsoft Entra
+ID trusts only for a specific repository, branch, environment, or pull
+request subject.
 
-- Configure the cloud trust (for example an Entra ID federated credential or an
-  AWS IAM role trust policy) with the narrowest subject claim. Prefer
-  `repo:<owner>/<repo>:environment:<name>` for deployments so that only jobs
-  bound to that protected environment can assume the identity.
+- Configure a Microsoft Entra federated identity credential on a
+  user-assigned managed identity or app registration with the narrowest
+  subject claim. Prefer `repo:<owner>/<repo>:environment:<name>` for
+  deployments so that only jobs bound to that protected environment can
+  assume the identity. Log in with `azure/login` using `client-id`,
+  `tenant-id`, and `subscription-id`, and grant the job `id-token: write`.
 - Do not trust `pull_request` subjects for identities that can change
   production; fork pull requests cannot obtain OIDC tokens for the base
   repository, but same-repository branches can.
-- Use separate identities for plan (read) and apply (write) where the provider
-  supports it.
+- Use separate identities for plan (Reader) and apply (a scoped write role).
 - Customize the subject claim template only through the documented REST API and
   record the change in review evidence.
 
@@ -66,8 +68,9 @@ environment, or pull request subject.
 
 - [ ] Top-level `permissions:` present and minimal.
 - [ ] Every job that writes declares only the scopes it uses.
-- [ ] `id-token: write` appears only on jobs that log in to a cloud or attest.
-- [ ] Cloud trust subjects reference an environment or protected ref.
+- [ ] `id-token: write` appears only on jobs that log in to Azure or attest.
+- [ ] Entra federated credential subjects reference an environment or
+      protected ref.
 - [ ] Deploy jobs reference a protected environment.
 
 Run [the workflow checker](../assets/check_workflow_permissions.py) to find
@@ -79,3 +82,5 @@ missing top-level permissions and `write-all` grants mechanically.
 - <https://docs.github.com/en/actions/writing-workflows/choosing-what-your-workflow-does/controlling-permissions-for-github_token>
 - <https://docs.github.com/en/actions/security-for-github-actions/security-hardening-your-deployments/about-security-hardening-with-openid-connect>
 - <https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-deployments/managing-environments-for-deployment>
+- <https://learn.microsoft.com/azure/developer/github/connect-from-azure-openid-connect>
+- <https://learn.microsoft.com/entra/workload-id/workload-identity-federation-create-trust>

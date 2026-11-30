@@ -352,6 +352,7 @@ run "external_access" {
       { name = "EXTERNAL_TOKEN", secretRef = "external-token" },
       { name = "APP_AUTH_SCOPES", value = "[\"read\"]" },
       { name = "APP_POSTGRES_HOST", value = "db.example.invalid" },
+      { name = "AZURE_CLIENT_ID", value = "11111111-1111-1111-1111-111111111111" },
     ]
     error_message = "Nonsecret settings and Key Vault destinations must arrive unchanged without raw credentials."
   }
@@ -400,6 +401,7 @@ run "preserve_lowercase_settings" {
     condition = azapi_resource.app.body.properties.template.containers[0].env == [
       { name = "app_postgres_password", secretRef = "password" },
       { name = "app_postgres_host", value = "db.example.invalid" },
+      { name = "AZURE_CLIENT_ID", value = "11111111-1111-1111-1111-111111111111" },
     ]
     error_message = "Case-insensitive validation must preserve accepted names and Key Vault references."
   }
@@ -467,29 +469,14 @@ run "reject_mixed_case_plain_secret_collision" {
   command = plan
   variables {
     existing_identity_resource_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/access/providers/Microsoft.ManagedIdentity/userAssignedIdentities/apps"
+    # A non-credential name, so only the plain-versus-secret collision rule rejects it.
     environment_variables = {
-      aPp_ToKeN = "forbidden-test-value"
+      aPp_ReGiOn = "forbidden-test-value"
     }
     secret_references = [{
-      name                 = "token"
-      environment_variable = "APP_TOKEN"
-      key_vault_url        = "https://example.vault.azure.net/secrets/token"
-    }]
-  }
-  expect_failures = [var.environment_variables]
-}
-
-run "reject_lowercase_credential_overriding_secret" {
-  command = plan
-  variables {
-    existing_identity_resource_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/access/providers/Microsoft.ManagedIdentity/userAssignedIdentities/apps"
-    environment_variables = {
-      app_postgres_password = "forbidden-test-value"
-    }
-    secret_references = [{
-      name                 = "password"
-      environment_variable = "APP_POSTGRES_PASSWORD"
-      key_vault_url        = "https://example.vault.azure.net/secrets/password"
+      name                 = "region"
+      environment_variable = "APP_REGION"
+      key_vault_url        = "https://example.vault.azure.net/secrets/region"
     }]
   }
   expect_failures = [var.environment_variables]

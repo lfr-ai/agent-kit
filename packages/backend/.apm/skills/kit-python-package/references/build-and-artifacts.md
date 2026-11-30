@@ -11,8 +11,10 @@
 | uv build | `uv_build` | Fast pure-Python builds with a fixed `src/` layout convention |
 | scikit-build-core, meson-python, maturin | various | Compiled extensions (CMake, Meson, Rust) |
 
-Choose the simplest backend that supports the project. Pin its version range in
-`build-system.requires` so builds are reproducible.
+Choose the simplest backend that supports the project. Bound its version in
+`build-system.requires`: a floor for the features you use (hatchling 1.27 added
+PEP 639 license metadata) and an upper bound below the next major release.
+Exact build reproducibility needs a build constraints file or lockfile.
 
 ## Layout
 
@@ -51,7 +53,7 @@ Choose the simplest backend that supports the project. Pin its version range in
 - Inspect both artifacts before publishing:
 
   ```text
-  uv build --out-dir dist/
+  uv build
   python -m zipfile -l dist/order_tools-1.4.0-py3-none-any.whl
   tar -tzf dist/order_tools-1.4.0.tar.gz
   ```

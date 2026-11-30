@@ -1,0 +1,130 @@
+"""Django settings: the only module that maps the typed environment to Django.
+
+Copy into ``src/app/settings.py`` with ``DJANGO_SETTINGS_MODULE=app.settings``.
+Values come once from ``app.environment``; nothing else reads the environment.
+Secure behavior is the default, and only the ``local`` stage enables ``DEBUG``
+and plain HTTP. The project serves a JSON API only, so no templates, static
+files, sessions, auth, or admin are installed; add them deliberately.
+"""
+
+import secrets
+from typing import Final
+
+from app.environment import Environment, load_settings
+
+_ENVIRONMENT = load_settings()
+_LOCAL = _ENVIRONMENT.environment is Environment.LOCAL
+_HSTS_SECONDS = 31_536_000
+_GENERATED_KEY_BYTES = 64
+_CONN_MAX_AGE_SECONDS = 60
+_CONNECT_TIMEOUT_SECONDS = 5
+
+DEBUG: Final[bool] = _LOCAL
+# No installed app signs data, so a per-process key is safe; the app.E001
+# check requires APP_SECRET_KEY once sessions, auth or messages are added.
+SECRET_KEY_CONFIGURED: Final[bool] = _ENVIRONMENT.secret_key is not None
+SECRET_KEY: Final[str] = (
+    _ENVIRONMENT.secret_key.get_secret_value()
+    if _ENVIRONMENT.secret_key is not None
+    else secrets.token_urlsafe(_GENERATED_KEY_BYTES)
+)
+# Exactly the configured hosts. Empty in local: with DEBUG, Django then accepts
+# localhost addresses only. Deployed stages never gain localhost or testserver;
+# test settings set APP_ALLOWED_HOSTS explicitly.
+ALLOWED_HOSTS: Final[list[str]] = list(_ENVIRONMENT.allowed_hosts)
+
+# Django selects app.apps.ServiceConfig, the only AppConfig in the package.
+INSTALLED_APPS: Final[list[str]] = ["app"]
+MIDDLEWARE: Final[list[str]] = [
+    # First: every response, probes included, carries X-Request-ID.
+    "app.middleware.RequestContextMiddleware",
+    # Before security: platform probes call the replica address over plain HTTP.
+    "app.health.HealthMiddleware",
+    "django.middleware.security.SecurityMiddleware",
+    "django.middleware.common.CommonMiddleware",
+    # Keep CSRF: views authenticated by a bearer header opt out with csrf_exempt;
+    # cookie-authenticated views never do.
+    "django.middleware.csrf.CsrfViewMiddleware",
+    "django.middleware.clickjacking.XFrameOptionsMiddleware",
+]
+ROOT_URLCONF: Final[str] = "app.urls"
+WSGI_APPLICATION: Final[str] = "app.wsgi.application"
+# CSRF rejections answer with the JSON 403 problem, not Django's HTML page.
+CSRF_FAILURE_VIEW: Final[str] = "app.views.permission_denied"
+# An API never redirects to add a slash, which would drop POST bodies.
+APPEND_SLASH: Final[bool] = False
+DEFAULT_AUTO_FIELD: Final[str] = "django.db.models.BigAutoField"
+# Django's default is America/Chicago; stored datetimes are UTC either way.
+TIME_ZONE: Final[str] = "UTC"
+
+DATABASES: Final[dict[str, dict[str, object]]] = {
+    "default": {
+        # app.postgresql adds a fresh Microsoft Entra token per new connection.
+        "ENGINE": (
+            "app.postgresql"
+            if _ENVIRONMENT.postgres_entra_authentication
+            else "django.db.backends.postgresql"
+        ),
+        "HOST": _ENVIRONMENT.postgres_host,
+        "PORT": _ENVIRONMENT.postgres_port,
+        "NAME": _ENVIRONMENT.postgres_database,
+        "USER": _ENVIRONMENT.postgres_user,
+        "PASSWORD": (
+            _ENVIRONMENT.postgres_password.get_secret_value()
+            if _ENVIRONMENT.postgres_password is not None
+            else ""
+        ),
+        # Keep one connection per worker thread and test it before reuse.
+        "CONN_MAX_AGE": _CONN_MAX_AGE_SECONDS,
+        "CONN_HEALTH_CHECKS": True,
+        "OPTIONS": {
+            "sslmode": "require" if _ENVIRONMENT.postgres_require_tls else "prefer",
+            # Per-connect/statement limits, NOT a total readiness deadline.
+            # DNS, Entra acquisition and socket reads need separate qualification.
+            "connect_timeout": _CONNECT_TIMEOUT_SECONDS,
+            "options": (
+                f"-c statement_timeout={_ENVIRONMENT.postgres_statement_timeout_ms}"
+            ),
+        },
+        # Read by app.postgresql only; the environment requires it with Entra.
+        "MANAGED_IDENTITY_CLIENT_ID": _ENVIRONMENT.postgres_managed_identity_client_id,
+    }
+}
+
+# Container Apps ingress terminates TLS and sets X-Forwarded-Proto. Only local
+# serves plain HTTP, without HSTS or secure-only cookies.
+SECURE_PROXY_SSL_HEADER: Final[tuple[str, str]] = ("HTTP_X_FORWARDED_PROTO", "https")
+SECURE_SSL_REDIRECT: Final[bool] = not _LOCAL
+SECURE_HSTS_SECONDS: Final[int] = 0 if _LOCAL else _HSTS_SECONDS
+SECURE_HSTS_INCLUDE_SUBDOMAINS: Final[bool] = not _LOCAL
+CSRF_COOKIE_SECURE: Final[bool] = not _LOCAL
+# HSTS preload is a decision for the owner of a registrable custom domain.
+SILENCED_SYSTEM_CHECKS: Final[list[str]] = ["security.W021"]
+
+# One JSON stdout handler; the platform collects console output. Every record
+# carries request_id, and app.access writes one record per request with the
+# route template. Client errors (4xx) are not logged, and 5xx records name the
+# status instead of the path, because paths and headers can carry identifiers.
+LOGGING: Final[dict[str, object]] = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "filters": {"request": {"()": "app.logging.RequestContextFilter"}},
+    "formatters": {"json": {"()": "app.logging.JSONFormatter"}},
+    "handlers": {
+        "console": {
+            "class": "logging.StreamHandler",
+            "stream": "ext://sys.stdout",
+            "filters": ["request"],
+            "formatter": "json",
+        },
+    },
+    "root": {"handlers": ["console"], "level": "INFO"},
+    "loggers": {
+        # Replaces Django's default handlers, which would duplicate records.
+        "django": {"handlers": [], "level": "INFO"},
+        "django.request": {"level": "ERROR"},
+        # SuspiciousOperation records echo client input such as the Host header;
+        # the 400 or 403 response and its access record are the signal.
+        "django.security": {"level": "CRITICAL"},
+    },
+}

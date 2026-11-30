@@ -35,7 +35,9 @@ steps:
   - task: Cache@2
     displayName: Cache Terraform providers
     inputs:
-      key: '"terraform" | "$(Agent.OS)" | "${{ parameters.terraformVersion }}" | ${{ parameters.workingDirectory }}/.terraform.lock.hcl'
+      key: >-
+        "terraform" | "$(Agent.OS)" | "${{ parameters.terraformVersion }}"
+        | ${{ parameters.workingDirectory }}/.terraform.lock.hcl
       path: $(Pipeline.Workspace)/.terraform-plugin-cache
 
   - bash: |

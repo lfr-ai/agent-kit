@@ -40,8 +40,8 @@ always lands in the `AzureActivity` table.
   per role or policy change, and treat a burst during a planned deployment as
   normal.
 - Service Health covers Azure platform events, not application availability.
-  The separate container-apps-alerts module monitors restart and HTTP 5xx metrics;
-  it supplies no Resource Health coverage guarantee.
+  The separate container-apps-alerts module monitors restart, HTTP 5xx, CPU,
+  memory and latency metrics; it supplies no Resource Health coverage guarantee.
 
 ## Microsoft Entra ID sign-in and audit logs
 
@@ -66,8 +66,8 @@ setting that sends the same categories to the same workspace.
 ## Offline checks and pins
 
 Use the repository's installed pinned Bicep/Terraform toolchain. Terraform
-pins **Azure/azapi 2.13.0**. API versions: `Microsoft.Insights/activityLogAlerts`
-2020-10-01 (newest GA in the local Bicep type index) and
+allows **Azure/azapi 2.x from 2.13.0**. API versions: `Microsoft.Insights/activityLogAlerts`
+2020-10-01 (newest GA in the Bicep 0.39.26 type index) and
 `Microsoft.Insights/diagnosticSettings` 2021-05-01-preview (no GA version
 exists; the same version the other delivery compositions and AVM use). The
 Bicep source uses one local subscription-scope file, `activity-log.bicep`,
@@ -76,7 +76,7 @@ directly. No external modules, restore or provider download.
 
 The integration test relocates the source closure, then runs Bicep format,
 lint, `build` and `build-params` for the dev and prod examples, and evaluates
-every exported guard with Bicep's native parameter evaluator. Terraform runs
+every exported guard with `bicep snapshot`. Terraform runs
 `fmt -check` and a contract test against the **unchanged variables.tf alone**
 with the same positive and negative cases as Bicep.
 

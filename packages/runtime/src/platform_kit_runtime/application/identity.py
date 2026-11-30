@@ -37,6 +37,8 @@ from platform_kit_runtime.core.identity.ports import (
 )
 
 _LOCK_STRIPES = 64
+# Random bytes behind every session, login-binding and CSRF token. The base64url
+# text is 43 characters, which OPAQUE_PATTERN in core/identity/models.py enforces.
 _SECRET_BYTES = 32
 
 
@@ -184,6 +186,9 @@ class IdentityService:
     async def session(self, *, session_id: str | None, refresh: bool = True) -> Session:
         """Load a session and optionally refresh tokens using existing-only CAS.
 
+        A request that loses a concurrent refresh returns the winner's stored
+        session. Malformed stored data raises ``DependencyUnavailableError``.
+
         Args:
             session_id (str | None): Opaque browser session cookie, if present.
             refresh (bool): Whether near-expiry tokens may be refreshed.
@@ -193,9 +198,29 @@ class IdentityService:
 
         Raises:
             AuthenticationRequiredError: Missing, expired, revoked or concurrently removed.
-            DependencyUnavailableError: Stored session data is malformed.
         """
         key = _cookie_key(kind="session", value=session_id, namespace=self._namespace)
+        raw, session = await self._stored_session(key)
+        if not refresh or self._tokens_fresh(session):
+            return session
+        updated = replace(
+            session, tokens=await self.provider.refresh(tokens=session.tokens)
+        )
+        ttl = int(session.expires_at - self._clock())
+        if ttl <= 0:
+            raise AuthenticationRequiredError
+        if await self.store.replace(
+            key=key, expected=raw, value=encode_session(updated), ttl=ttl
+        ):
+            return updated
+        # Another request refreshed first; a logout in between leaves no session.
+        _, winner = await self._stored_session(key)
+        if not self._tokens_fresh(winner):
+            raise AuthenticationRequiredError
+        return winner
+
+    async def _stored_session(self, key: str) -> tuple[bytes, Session]:
+        """Return raw bytes and a live same-tenant session; otherwise raise."""
         raw = await self.store.get(key=key)
         if raw is None:
             raise AuthenticationRequiredError
@@ -208,20 +233,10 @@ class IdentityService:
             or session.tokens.principal.tenant_id != self.config.tenant_id
         ):
             raise AuthenticationRequiredError
-        if (
-            not refresh
-            or session.tokens.expires_at > self._clock() + REFRESH_MARGIN_SECONDS
-        ):
-            return session
-        updated = replace(
-            session, tokens=await self.provider.refresh(tokens=session.tokens)
-        )
-        ttl = int(session.expires_at - self._clock())
-        if ttl <= 0 or not await self.store.replace(
-            key=key, expected=raw, value=encode_session(updated), ttl=ttl
-        ):
-            raise AuthenticationRequiredError
-        return updated
+        return raw, session
+
+    def _tokens_fresh(self, session: Session) -> bool:
+        return session.tokens.expires_at > self._clock() + REFRESH_MARGIN_SECONDS
 
     async def logout(self, *, session_id: str) -> None:
         """Delete local state; the presentation caller must validate CSRF first."""

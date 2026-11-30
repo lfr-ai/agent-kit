@@ -1,13 +1,14 @@
 # Child module version constraints. Copy to infra/modules/storage/versions.tf.
-# Modules state the minimum versions they need and leave upper bounds and
-# provider configuration to the root module.
+# The module states the same Terraform floor as the root blueprint and the
+# provider's tested major range; the root module owns exact pins, the lock file,
+# and provider configuration.
 terraform {
-  required_version = ">= 1.9.0"
+  required_version = ">= 1.10.0, < 2.0.0"
 
   required_providers {
     azurerm = {
       source  = "hashicorp/azurerm"
-      version = ">= 4.0.0, < 5.0.0"
+      version = ">= 5.5.0, < 6.0.0"
     }
   }
 }

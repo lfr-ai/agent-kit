@@ -1,15 +1,15 @@
 # Test layers and component testing patterns
 
 Templates assume Vitest 3 or later, Testing Library for React, `user-event` 14,
-and MSW 2.
+and MSW 3.
 
 ## Building blocks
 
 | Piece | Template |
 | --- | --- |
-| Vitest config merged with Vite config, coverage thresholds | [vitest.config.ts](../assets/vitest.config.ts.template) |
+| Vitest config merged with Vite config, coverage thresholds | `kit-frontend-build` skill |
 | Setup: matchers, cleanup, runtime config, `matchMedia`, act guard | [setup.ts](../assets/test-setup.ts.template) |
-| Render helper with QueryClient, memory router, user-event | [render-with-providers.tsx](../assets/render-with-providers.tsx.template) |
+| Render helper with QueryClient, router on memory history, user-event | [render-with-providers.tsx](../assets/render-with-providers.tsx.template) |
 | MSW lifecycle and handler builders (held, slow, error) | [msw.ts](../assets/msw.ts.template) |
 | Test data builder | [order.factory.ts](../assets/order.factory.ts.template) |
 | Fake-timer example | [debounced-search.tsx](../assets/debounced-search.tsx.template), [test](../assets/debounced-search.test.tsx.template) |
@@ -23,7 +23,7 @@ Determinism rules are in [determinism](determinism.md).
 | Formatting, mapping, schema rules, reducers | unit | Vitest, no DOM |
 | Hook with cache or timers | hook test | `renderHook` with providers |
 | Component states, user interaction, accessible names, focus | component | Testing Library, `user-event`, MSW |
-| Route loaders, redirects, boundaries, URL state | route integration | memory router with real route objects |
+| Route loaders, redirects, boundaries, URL state | route integration | real route tree on `createMemoryHistory` |
 | Layout, real focus rings, scrolling, browser APIs, cross-browser | browser | Playwright |
 | Visual regressions | browser screenshots | Playwright `toHaveScreenshot` |
 | Contract with the real API | contract or end-to-end in a test environment | provider-verified contract or Playwright |
@@ -69,7 +69,7 @@ for appearance). Use `within(region)` to scope.
 
 - Fake HTTP with MSW, not by mocking the API module or `fetch`. The real client,
   schemas, and query options run, so contract drift shows up in tests.
-- `onUnhandledRequest: "error"` turns a missing handler into a failing test.
+- `onUnhandledFrame: "error"` turns a missing handler into a failing test.
 - One server per test file through `useMswServer`; override per test with
   `server.use(...)`; `resetHandlers` after each test.
 - Use `respond.held` to keep a request pending and assert loading UI or race

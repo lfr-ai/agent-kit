@@ -14,7 +14,7 @@ references and copyable assets of the skill.
 | Boundaries, sizing, normalization, chunk failure modes | [chunking.md](chunking.md) |
 | Golden sets, recall@k, MRR, nDCG, groundedness | [evaluation.md](evaluation.md) |
 | Keeping LangChain, LlamaIndex and drivers behind ports | [framework-adapters.md](framework-adapters.md) |
-| SQLite, PostgreSQL, FAISS, Neo4j, LightRAG, RAG-Anything and local models | [storage and multimodal selection](storage-and-multimodal.md) |
+| SQLite, PostgreSQL, FAISS, Neo4j, LightRAG, RAG-Anything and Azure model deployments | [storage and multimodal selection](storage-and-multimodal.md) |
 | Tenancy, access lists, deletion and permission propagation | [access-control-and-deletion.md](access-control-and-deletion.md) |
 
 ## Assets and copy targets

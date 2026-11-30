@@ -43,8 +43,8 @@ variable "principal_id" {
   description = "Object (principal) ID of the existing app identity that queries indexes, not its client ID."
   nullable    = false
   validation {
-    condition     = length(var.principal_id) == 36
-    error_message = "principalId must be a 36-character object (principal) ID."
+    condition     = can(regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", var.principal_id))
+    error_message = "principalId must be a GUID object (principal) ID."
   }
 }
 
@@ -53,8 +53,8 @@ variable "indexing_principal_id" {
   description = "Optional object (principal) ID of an existing workload identity that loads documents into indexes."
   default     = null
   validation {
-    condition     = var.indexing_principal_id == null ? true : length(var.indexing_principal_id) == 36
-    error_message = "indexingPrincipalId must be a 36-character object (principal) ID."
+    condition     = var.indexing_principal_id == null ? true : can(regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", var.indexing_principal_id))
+    error_message = "indexingPrincipalId must be a GUID object (principal) ID."
   }
 }
 

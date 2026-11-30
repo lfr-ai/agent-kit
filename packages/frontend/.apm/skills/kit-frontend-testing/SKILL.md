@@ -15,7 +15,7 @@ license: MIT
 - [Determinism](references/determinism.md): controlled inputs, async discipline,
   deliberate races, Strict Mode, order independence.
 - [Behavior-to-layer matrix](assets/test-layer-matrix.md) to fill per change.
-- Templates: [Vitest config](assets/vitest.config.ts.template),
+- Templates (the `kit-frontend-build` skill owns the Vitest config):
   [setup](assets/test-setup.ts.template),
   [render helper](assets/render-with-providers.tsx.template),
   [MSW helpers](assets/msw.ts.template),

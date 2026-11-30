@@ -43,8 +43,8 @@ variable "pull_principal_id" {
   description = "Object (principal) ID of the existing app identity that pulls images (AcrPull)."
   nullable    = false
   validation {
-    condition     = length(var.pull_principal_id) == 36
-    error_message = "pullPrincipalId must be a 36-character object (principal) ID."
+    condition     = can(regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", var.pull_principal_id))
+    error_message = "pullPrincipalId must be a GUID object (principal) ID."
   }
 }
 
@@ -53,8 +53,8 @@ variable "push_principal_id" {
   description = "Optional object (principal) ID of the CI identity that pushes images (AcrPush)."
   default     = null
   validation {
-    condition     = var.push_principal_id == null ? true : length(var.push_principal_id) == 36
-    error_message = "pushPrincipalId must be a 36-character object (principal) ID."
+    condition     = var.push_principal_id == null ? true : can(regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", var.push_principal_id))
+    error_message = "pushPrincipalId must be a GUID object (principal) ID."
   }
 }
 

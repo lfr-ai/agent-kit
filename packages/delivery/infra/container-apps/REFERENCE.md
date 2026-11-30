@@ -244,13 +244,16 @@ unsupported claim of azd lifecycle ownership is provided.
 
 The telemetry inputs only add environment variables (see the
 [README](README.md#telemetry-opt-in)); the app's own OpenTelemetry SDK exports.
-Omitting both inputs keeps the container `env` value unchanged, so
-upgrading this composition does not create a new revision. Setting or changing
-them creates one, like any configuration change.
+Omitting both inputs adds no telemetry variables. A supplied
+`existingIdentityResourceId` independently adds its client ID as `AZURE_CLIENT_ID`
+for Azure SDK authentication. Upgrading a caller that supplied that identity
+without Application Insights therefore creates a new revision to add the
+selector. Changing any emitted environment value also creates a revision.
 
 Nonsecret `environmentVariables` and Key Vault `secretReferences` are merged with
-these module-owned variables, not used to override them. All six telemetry names
-are reserved even before enabling export. This deliberately tightens validation
+these module-owned variables, not used to override them. The five telemetry names
+and the identity selector are reserved even before enabling export. This
+deliberately tightens validation
 for callers that previously used a telemetry name as a secret destination while
 telemetry was disabled; migrate to the module's telemetry inputs before upgrading.
 The credential-override names `AZURE_CLIENT_SECRET`,
@@ -262,7 +265,8 @@ case variants within either input or across both. Reserved-name and
 credential-slot checks also ignore case; accepted names retain their casing.
 This rejects ambiguities in applications with case-insensitive settings without
 rejecting single lowercase nonsecret names. The new
-empty map default preserves the old empty/default container environment.
+empty map default preserves the empty container environment when no existing
+identity or telemetry is supplied.
 Azure otherwise uses the last occurrence of a duplicate environment name; this
 module rejects that ambiguity.
 
@@ -289,8 +293,7 @@ module rejects that ambiguity.
 
 **Why not the managed OpenTelemetry agent.** The environment-level
 `appInsightsConfiguration`/`openTelemetryConfiguration` agent first appears in
-the stable `Microsoft.App` 2026-07-01 API; the 2025-07-01 API used here and the
-pinned Bicep 0.39.26 type index do not have it, and Microsoft's examples still
+the stable `Microsoft.App` 2026-07-01 API; the 2025-07-01 API used here does not have it, and Microsoft's examples still
 use preview API versions. Independent of API status, its documented
 limitations conflict with this toolkit: the Application Insights destination
 requires local authentication (test and prod disable it), the agent exports
@@ -303,32 +306,32 @@ lifted.
 
 Prefer **Langfuse Cloud** (OTLP endpoint
 `https://cloud.langfuse.com/api/public/otel` for the EU region; `us.`, `jp.` or
-`hipaa.` before `cloud` for the others) or the **official Azure self-hosting
-deployment**. Do not hand-build a Langfuse stack on Container Apps.
+`hipaa.` before `cloud` for the others), or an existing consumer-approved
+telemetry endpoint. Do not hand-build a Langfuse stack on Container Apps.
 
 Self-hosted Langfuse (current major version v4) runs a web and a worker
 container and needs four stateful dependencies: PostgreSQL (transactional
 data), ClickHouse (traces, observations and scores), Redis or Valkey (cache
-and queue) and S3-compatible or Azure Blob storage (events and attachments).
-Langfuse positions Docker Compose for local use and testing only. The official
-Azure path is the `langfuse-terraform-azure` module: it deploys AKS with the
-Helm chart, Azure Database for PostgreSQL flexible server, Azure Managed Redis,
-a storage account, Key Vault and Application Gateway, with ClickHouse in the
-cluster. It needs Owner or User Access Administrator on the target scope and a
-two-stage apply (cluster first). Running the same dependencies on Container
+and queue) and Azure Blob Storage (events and attachments).
+Langfuse positions Docker Compose for local use and testing only. Its official
+Azure self-hosting architecture requires Kubernetes, which this toolkit does
+not currently provide or enable. That deployment is intentionally excluded,
+not an alternative generated target. Running the same dependencies on Container
 Apps would leave ClickHouse durability, upgrades, backups and UTC time-zone
-requirements to you, without the vendor's tested deployment.
+requirements to the consumer, without the vendor's tested deployment.
 
-Sources: [OpenTelemetry endpoint](https://langfuse.com/integrations/native/opentelemetry),
-[self-hosting overview](https://langfuse.com/self-hosting),
-[Azure deployment](https://langfuse.com/self-hosting/deployment/azure),
-[Azure Terraform module](https://github.com/langfuse/langfuse-terraform-azure)
-and [Kubernetes Helm deployment](https://langfuse.com/self-hosting/deployment/kubernetes-helm).
+Sources: [OpenTelemetry endpoint](https://langfuse.com/integrations/native/opentelemetry)
+and [self-hosting overview](https://langfuse.com/self-hosting).
 
 ## Offline checks and pins
 
-Checked tool baseline: **Bicep 0.39.26**, **Terraform 1.11.3**.
-Terraform pins **Azure/azapi 2.13.0**; it uses no non-Azure providers.
+Checked tool pins: **Bicep 0.49.2**, **Terraform 1.17.2** (declared minimum **1.11.3**).
+Terraform allows **Azure/azapi 2.x from 2.13.0**; it uses no non-Azure providers.
+Every delivery infra module is deliberately `azapi`-only, an exemption from the
+kit's "azurerm first" Terraform rule: one provider and one mirror cover all
+modules, and the request bodies match the Bicep twins property for property.
+The range constraint fits a reusable module; the consumer's root module and
+lock file pin the exact provider version.
 No external Bicep modules or restore are needed. ARM API versions are explicit
 in both sources (the diagnostic-settings API is Microsoft's preview API).
 
@@ -337,7 +340,7 @@ root with existing tools only; it includes both native format checks.
 
 The tests ZIP and relocate the exact source closure; run Bicep format, lint,
 `build --no-restore --stdout` and `build-params --no-restore --stdout`; exercise
-exported production/input guards using Bicep's native parameter evaluator; and
+exported production/input guards using `bicep snapshot`; and
 run Terraform `validate -json` / `test -no-color` against the **unchanged
 variables.tf alone** for positive/negative inputs without any provider.
 Native Bicep guards remain in the deployed template too; normal compilation

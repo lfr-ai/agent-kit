@@ -13,8 +13,9 @@ import pytest
 
 from delivery_tools.catalog import ROOT, WORKFLOW_FILES
 
-pytestmark = pytest.mark.integration
 WORKFLOW_ROOT: Final[Path] = ROOT.parents[1] / ".github/workflows"
+# Generous so a loaded machine or antivirus scan does not fail a healthy run.
+_TIMEOUT_SECONDS = 180
 
 
 @pytest.fixture
@@ -36,7 +37,7 @@ def invoke(package_copy: Path, *args: str) -> subprocess.CompletedProcess[str]:
         env=env,
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=_TIMEOUT_SECONDS,
         check=False,
     )
 

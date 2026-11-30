@@ -8,7 +8,7 @@ _URL = "postgresql://127.0.0.1:5432/retrieval"
 
 
 def test_defaults_match_the_schema_and_policies() -> None:
-    settings = RetrievalSettings.from_env({"RETRIEVAL_DATABASE_URL": _URL})
+    settings = RetrievalSettings.from_environ({"RETRIEVAL_DATABASE_URL": _URL})
 
     assert settings.embedding_dimensions == 384
     assert settings.text_search_config == "english"
@@ -17,7 +17,7 @@ def test_defaults_match_the_schema_and_policies() -> None:
 
 
 def test_overrides_are_parsed() -> None:
-    settings = RetrievalSettings.from_env(
+    settings = RetrievalSettings.from_environ(
         {
             "RETRIEVAL_DATABASE_URL": _URL,
             "RETRIEVAL_TOP_K": "4",
@@ -30,7 +30,8 @@ def test_overrides_are_parsed() -> None:
 
 
 def test_database_url_is_never_rendered() -> None:
-    settings = RetrievalSettings.from_env({"RETRIEVAL_DATABASE_URL": _URL})
+    url = "postgresql://app:local-only@127.0.0.1:5432/retrieval"
+    settings = RetrievalSettings.from_environ({"RETRIEVAL_DATABASE_URL": url})
 
     assert "local-only" not in repr(settings)
 
@@ -49,4 +50,4 @@ def test_database_url_is_never_rendered() -> None:
 )
 def test_invalid_environment_fails_fast(environ: dict[str, str], message: str) -> None:
     with pytest.raises(ValueError, match=message):
-        RetrievalSettings.from_env(environ)
+        RetrievalSettings.from_environ(environ)

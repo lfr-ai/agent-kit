@@ -54,7 +54,7 @@ capacity/delegation and production approval checks remain
 [operator gates](REFERENCE.md).
 
 Staging is prod-like where this module decides: topology, zones and the replica
-floor, so staging rehearses the production network and failover behaviour.
+floor, so staging rehearses the production network and failover behavior.
 Cost toggles stay explicit inputs, never inferred from `stage`: `availability`
 has no defaults, `deletionProtection` is optional for staging, and
 `cpu`/`memory`/`logRetentionDays` keep their small defaults until set.
@@ -206,17 +206,25 @@ Names must match `[A-Za-z_][A-Za-z0-9_]*`. Secret names and environment destinat
 must be unique; a plain setting cannot duplicate a secret destination.
 Environment-name uniqueness, reserved-name and credential-slot checks ignore case
 across plain settings and secret destinations; accepted names keep their casing,
-including single lowercase nonsecret settings. The six
-telemetry names below are reserved in **both** inputs, even with telemetry off.
+including single lowercase nonsecret settings. The platform-owned names in the
+table below are reserved in **both** inputs, even with telemetry off.
 `AZURE_CLIENT_SECRET`, `AZURE_CLIENT_CERTIFICATE_PATH` and
 `AZURE_FEDERATED_TOKEN_FILE` are reserved too: `DefaultAzureCredential` would
 pick them before the managed identity, so neither input may set them.
 `APP_POSTGRES_PASSWORD`, `APP_REDIS_URL`, `APP_AI_API_KEY` and
-`OTEL_EXPORTER_OTLP_HEADERS` are secret-reference-only destinations. Unknown
-credential names cannot be detected automatically: the caller must keep all
+`OTEL_EXPORTER_OTLP_HEADERS` are secret-reference-only destinations. Plain
+settings are also rejected, ignoring case, when the name is credential-shaped:
+a whole-word `KEY`, `SECRET`, `PASSWORD`, `PASSWD`, `PWD` or `TOKEN` suffix
+(for example `STORAGE_ACCOUNT_KEY` or `PASSWORD`), or any name containing
+`CONNECTION_STRING` / `CONNECTIONSTRING`. Other credential names cannot be
+detected automatically: the caller must keep all
 credentials out of the plain map, source and preview artifacts.
 
-Defaults remain empty; no settings, credentials or backing services are inferred.
+Input defaults remain empty; no credentials or backing services are inferred.
+Supplying `existingIdentityResourceId` always adds its client ID as
+`AZURE_CLIENT_ID`, so Azure SDK credentials can select the user-assigned identity
+without enabling telemetry. The default, newly created identity remains
+unconfigured for data access and adds no environment variable.
 Generated starter roots expose both inputs in their per-environment files.
 See [Azure bootstrap](../../docs/bootstrap.md)
 for the separate operator-owned identity setup: its **Reader grant is not
@@ -227,15 +235,15 @@ or read Key Vault secret values.
 
 Setting either telemetry input adds plain environment variables that the
 OpenTelemetry SDKs and the Azure Monitor OpenTelemetry distro read, so routing
-needs no image change. Omitting both keeps the app configuration exactly
-as before.
+needs no image change. Omitting both adds no telemetry variables; the
+managed-identity selector remains independent.
 
 | Variable | Set when | Value |
 | --- | --- | --- |
 | `OTEL_SERVICE_NAME` | Either input | `appName` |
 | `OTEL_RESOURCE_ATTRIBUTES` | Either input | `deployment.environment.name=<stage>` |
 | `APPLICATIONINSIGHTS_CONNECTION_STRING` | `applicationInsightsConnectionString` | The input, for example the [application-insights](../application-insights/README.md) output |
-| `AZURE_CLIENT_ID` | `applicationInsightsConnectionString` | Client ID of `existingIdentityResourceId`, for Entra ID authenticated ingestion |
+| `AZURE_CLIENT_ID` | `existingIdentityResourceId` | Client ID of the supplied runtime identity, whether or not telemetry is enabled |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | `otlpEndpoint` | The input, an `https://` OTLP/HTTP base URL such as Langfuse's `/api/public/otel` |
 | `OTEL_EXPORTER_OTLP_PROTOCOL` | `otlpEndpoint` | `http/protobuf` |
 
@@ -297,8 +305,8 @@ From the repository root using installed tools:
 uv run --locked pytest tests\integration\delivery\infra\test_container_apps.py -q
 ```
 
-Bicep 0.39.26 / Terraform 1.11.3 are the checked compiler baseline;
-Azure/azapi is pinned to **2.13.0**. No installers or remote Bicep modules.
+Bicep 0.49.2 / Terraform 1.17.2 are the checked compiler pins (Terraform 1.11.3 is the declared minimum);
+Azure/azapi allows **2.x from 2.13.0**. No installers or remote Bicep modules.
 Full Terraform validation needs the reviewed provider mirror and native
 consumer lock described in [validation](REFERENCE.md#offline-checks-and-pins).
 Missing tools/providers are skips, not live validation.

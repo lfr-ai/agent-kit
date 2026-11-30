@@ -1,35 +1,25 @@
 extends: default
 
 ignore: |
-  # Dependencies and generated build output are validated by their owning tools.
-  .venv/
   .tox/
+  .venv/
+  apm_modules/
   build/
   dist/
-  apm_modules/
   node_modules/
-  # APM-deployed projections are generated from .apm/ sources.
   .agents/skills/
-  .claude/skills/
   .claude/rules/
-  # Lockfiles are tool-written.
+  .claude/skills/
   apm.lock.yaml
-  uv.lock
 
 rules:
   line-length:
     max: 120
-    level: warning
-  indentation:
-    indent-sequences: consistent
   comments:
-    min-spaces-from-content: 1
-  # GitHub Actions uses the bare `on:` key.
-  truthy:
-    allowed-values: ["true", "false"]
-    check-keys: false
-  document-start: disable # Host configuration and templates do not require ---.
-  new-lines:
-    type: unix
+    min-spaces-from-content: 1 # Require at least one space before an inline comment.
   empty-lines:
     max: 1
+  # Require explicit booleans; to avoid YAML truthy aliases.
+  truthy:
+    check-keys: false # Don't check keys; GitHub Actions require the `on:` key.
+  document-start: disable # Don't require YAML document-start marker `---`.

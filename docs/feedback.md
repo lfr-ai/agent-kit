@@ -83,12 +83,14 @@ Git rules are in [AGENTS.md](../AGENTS.md). Host enforcement is a speed bump:
 
 | Host | Enforcement | Limit |
 | --- | --- | --- |
-| Claude Code | `ask` and `deny` rules in `.claude/settings.json` | Prefix rules miss spellings such as `git -C . push` |
-| VS Code | `false` rules in `chat.tools.terminal.autoApprove` | Require approval but cannot block; `/yolo` bypasses them |
+| Claude Code | `ask` and `deny` rules in `.claude/settings.json` | Path rules cover built-in file tools and some recognized shell operations, not arbitrary scripts |
+| VS Code Copilot harness | Manual approvals, User-level terminal rules and sandbox policy | Runtime-approved commands can bypass terminal rules; permission levels and sandboxing are separate |
 | GitHub Copilot CLI | `--deny-tool='shell(git push --force)'`, never `--allow-all-tools` | Per-session flags |
 
 The real boundary is GitHub: a write-role machine account and a `main` ruleset
 that needs your approval. See [agent access](github-setup.md#agent-access-for-the-improvement-loop).
+That protects publication, not every local file. For local tooling changes and
+the hook's approval limits, see the [guard reference](../packages/shared/.apm/skills/kit-agent-runtime/references/guards.md).
 
 ## Roll back
 

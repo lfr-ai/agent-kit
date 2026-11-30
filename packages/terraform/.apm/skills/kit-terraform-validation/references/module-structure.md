@@ -44,12 +44,14 @@ The [blueprint index](blueprint.md) maps each file to a copyable template.
 
 | Item | Root module | Child module |
 | --- | --- | --- |
-| Terraform CLI | `>= 1.10.0, < 2.0.0` | `>= <feature minimum>` |
-| Provider | `~> 4.0` (pessimistic) | `>= 4.0.0, < 5.0.0` |
+| Terraform CLI | `>= 1.10.0, < 2.0.0` | same range as the root that tests it |
+| Provider | `~> 5.5` (pessimistic) | `>= 5.5.0, < 6.0.0` |
 | Registry module | exact `version = "x.y.z"` | not applicable |
 | Git module | `?ref=<full commit SHA>` | not applicable |
 
-- `~> 4.0` allows 4.x but not 5.0; `~> 4.12.0` allows only 4.12.x.
+- `~> 5.5` allows 5.5 and later 5.x releases but not 6.0; `~> 5.5.0` allows
+  only 5.5.x. The AzureRM and AzAPI pins are explained in
+  [Azure providers](azure-providers.md).
 - Commit `.terraform.lock.hcl`. It records the exact provider version and
   checksums. Generate checksums for every platform the team and CI use with
   `terraform providers lock -platform=linux_amd64 -platform=darwin_arm64
@@ -65,7 +67,7 @@ The [blueprint index](blueprint.md) maps each file to a copyable template.
   module's single primary resource `this`.
 - Give every variable and output a `description`; generate module READMEs with
   terraform-docs (see [static analysis](static-analysis.md)).
-- Put cloud resource naming rules in `locals` once, and validate the inputs
+- Put Azure resource naming rules in `locals` once, and validate the inputs
   that feed them (see [variables and tests](variables-and-tests.md)).
 
 ## Review checklist

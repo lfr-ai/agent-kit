@@ -23,8 +23,8 @@ variable "name" {
   description = "Globally unique storage account name: lowercase letters and digits. Use a distinct name per stage."
   nullable    = false
   validation {
-    condition     = length(var.name) >= 3 && length(var.name) <= 24
-    error_message = "name must be 3-24 characters."
+    condition     = can(regex("^[a-z0-9]{3,24}$", var.name))
+    error_message = "name must be 3-24 lowercase letters and digits."
   }
 }
 
@@ -43,8 +43,8 @@ variable "principal_id" {
   description = "Object (principal) ID of the existing CI identity that reads and writes state, not its client ID."
   nullable    = false
   validation {
-    condition     = length(var.principal_id) == 36
-    error_message = "principalId must be a 36-character object (principal) ID."
+    condition     = can(regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", var.principal_id))
+    error_message = "principalId must be a GUID object (principal) ID."
   }
 }
 

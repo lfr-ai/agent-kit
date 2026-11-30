@@ -64,7 +64,7 @@ visible again and another worker processes it.
 
 ## Sources
 
-- [Amazon SQS visibility timeout](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-visibility-timeout.html)
+- [Compare Azure Storage queues and Service Bus queues: leases and locks](https://learn.microsoft.com/azure/service-bus-messaging/service-bus-azure-and-service-bus-queues-compared-contrasted)
 - [Azure Service Bus: message locks and settlement](https://learn.microsoft.com/en-us/azure/service-bus-messaging/message-transfers-locks-settlement)
 - [RabbitMQ consumer prefetch](https://www.rabbitmq.com/docs/consumer-prefetch)
 - [Celery configuration: broker_transport_options and visibility timeout](https://docs.celeryq.dev/en/stable/userguide/configuration.html)

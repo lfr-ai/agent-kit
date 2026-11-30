@@ -35,12 +35,15 @@ checklist. A hotfix that skips the pipeline creates an artifact nobody tested.
 - Registry: exclude the last N production digests (at least those referenced
   by any active revision or slot) from retention policies. A digest that was
   garbage-collected cannot be redeployed.
-- Kubernetes and GitOps: keep the previous desired state in Git history and
-  the previous ReplicaSet according to the controller's revision history.
 
 The rollback template supports both paths: switch to an existing revision, or
 create a revision from an older attested digest when the revision was purged.
 It refuses targets that do not run an image pinned by digest.
+
+Detect drift with a read-only comparison of the running revision's image and
+the digest in the last successful deployment record; alert on a mismatch.
+Infrastructure drift belongs to `kit-terraform-validation` and
+`kit-azure-validation`.
 
 ## Configuration and secrets
 

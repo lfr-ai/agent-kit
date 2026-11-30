@@ -3,9 +3,7 @@
   "format": ["python", "javascript", "typescript", "tsx"],
   "minLines": 8,
   "minTokens": 70,
-  "mode": "mild",
   "threshold": 3,
-  "gitignore": true,
   "ignore": [
     "**/.git/**",
     "**/.venv/**",
@@ -23,7 +21,5 @@
     "**/*.lock",
     "**/package-lock.json"
   ],
-  "reporters": ["console", "json"],
-  "output": "report",
-  "absolute": false
+  "reporters": ["console", "json"]
 }

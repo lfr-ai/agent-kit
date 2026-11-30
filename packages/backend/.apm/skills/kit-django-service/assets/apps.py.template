@@ -1,0 +1,50 @@
+"""Application registration and the service's own system checks.
+
+Copy into ``src/app/apps.py`` and list ``"app"`` in ``INSTALLED_APPS``; Django
+selects ``ServiceConfig``, the only ``AppConfig`` here. ``manage.py check``
+(and ``check --deploy`` in CI) runs the registered check, so a signing app
+added without a stable key fails the build. ``ready`` enforces the same guard
+at worker startup, which does not run management-command checks.
+"""
+
+from django.apps import AppConfig, apps
+from django.conf import settings
+from django.core.checks import CheckMessage, Error, Tags, register
+from django.core.exceptions import ImproperlyConfigured
+
+# Installed apps that sign data with SECRET_KEY and so need one shared, stable key.
+_SIGNING_APPS = frozenset(
+    {"django.contrib.auth", "django.contrib.messages", "django.contrib.sessions"}
+)
+
+
+class ServiceConfig(AppConfig):
+    """Registers the service package for models, migrations and checks."""
+
+    name = "app"
+
+    def ready(self) -> None:
+        """Raise ``ImproperlyConfigured`` before serving with an unstable key."""
+        if stable_secret_key():
+            message = "app.E001: Signing apps require a stable APP_SECRET_KEY."
+            raise ImproperlyConfigured(message)
+
+
+@register(Tags.security)
+def stable_secret_key(**_options: object) -> list[CheckMessage]:
+    """Return an ``app.E001`` error when an app signs data without ``APP_SECRET_KEY``.
+
+    Installed apps are global, so the check ignores Django's ``app_configs``
+    selection and inspects the whole registry.
+    """
+    if settings.SECRET_KEY_CONFIGURED or not any(
+        apps.is_installed(name) for name in _SIGNING_APPS
+    ):
+        return []
+    return [
+        Error(
+            "Signing apps need a stable key shared by every replica.",
+            hint="Set APP_SECRET_KEY from a secret store.",
+            id="app.E001",
+        )
+    ]

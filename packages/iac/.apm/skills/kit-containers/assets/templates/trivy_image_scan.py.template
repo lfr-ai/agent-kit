@@ -46,6 +46,7 @@ def _invoke(
         name (str): Evidence basename for ``<name>.json`` stdout and
             ``<name>.stderr.txt`` diagnostics.
     """
+    # Ignore ambient Trivy overrides so the reviewed flags remain authoritative.
     env = {
         key: value for key, value in os.environ.items() if not key.startswith("TRIVY_")
     }

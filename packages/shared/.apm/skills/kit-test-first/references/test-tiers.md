@@ -42,6 +42,22 @@ that silently never runs in its intended tier. With an exactly pinned pytest 9 o
 later, `strict = true` also enables strict config, xfail, and unique
 parametrization ids.
 
+## Keep local execution bounded
+
+The template stays serial and uses only pytest's built-in options. It retains
+temporary directories for failures, not successful runs. If a reviewed
+pytest-xdist dependency is added, use an explicit worker budget, for example
+`pytest -n auto --maxprocesses=2`; do not put xdist options in a configuration
+that also runs with the plugin disabled. A per-run cap is not a machine-wide
+cap: coordinate one heavy workflow across agents/editors, and use an
+OS-released lock before worker startup when overlapping pools are allowed to
+queue. Keep collection/discovery and focused serial checks outside that queue.
+
+Coverage writers in one checkout must still run sequentially: pytest-cov can
+erase data before a conftest lock is acquired. Worktrees isolate files, not
+CPU or memory. Preserve failed output before retrying and keep workspaces
+outside sync roots; never disable antivirus to make a test pass.
+
 ## Entry rules worth enforcing
 
 - **Unit tests cannot reach the network.** The conftest template replaces
@@ -81,3 +97,4 @@ the real subclass with `@pytest.mark.integration` when it needs a service.
 - pytest, [Writing hook functions](https://docs.pytest.org/en/stable/how-to/writing_hook_functions.html)
 - pytest, [How to use temporary directories and files in tests](https://docs.pytest.org/en/stable/how-to/tmp_path.html)
 - Hypothesis, [documentation](https://hypothesis.readthedocs.io/en/latest/)
+- pytest-xdist, [worker distribution and limits](https://pytest-xdist.readthedocs.io/en/stable/distribution.html)

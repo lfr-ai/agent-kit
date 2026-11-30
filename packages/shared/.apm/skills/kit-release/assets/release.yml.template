@@ -18,7 +18,6 @@ permissions: {}
 
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: false
 
 jobs:
   build:
@@ -31,13 +30,13 @@ jobs:
       attestations: write
     steps:
       - name: Check out the tagged commit
-        uses: actions/checkout@REVIEWED_COMMIT_SHA # v5
+        uses: actions/checkout@REVIEWED_COMMIT_SHA # v7
         with:
           persist-credentials: false
           fetch-depth: 0
 
       - name: Install uv
-        uses: astral-sh/setup-uv@REVIEWED_COMMIT_SHA # v7
+        uses: astral-sh/setup-uv@REVIEWED_COMMIT_SHA # v10
         with:
           version: "REVIEWED_UV_VERSION"
           enable-cache: false
@@ -71,7 +70,7 @@ jobs:
             dist/*.tar.gz
 
       - name: Upload build output
-        uses: actions/upload-artifact@REVIEWED_COMMIT_SHA # v5
+        uses: actions/upload-artifact@REVIEWED_COMMIT_SHA # v7
         with:
           name: dist
           path: dist/
@@ -88,14 +87,14 @@ jobs:
       contents: write
     steps:
       - name: Check out the changelog
-        uses: actions/checkout@REVIEWED_COMMIT_SHA # v5
+        uses: actions/checkout@REVIEWED_COMMIT_SHA # v7
         with:
           persist-credentials: false
           sparse-checkout: CHANGELOG.md
           sparse-checkout-cone-mode: false
 
       - name: Download build output
-        uses: actions/download-artifact@REVIEWED_COMMIT_SHA # v6
+        uses: actions/download-artifact@REVIEWED_COMMIT_SHA # v8
         with:
           name: dist
           path: dist/

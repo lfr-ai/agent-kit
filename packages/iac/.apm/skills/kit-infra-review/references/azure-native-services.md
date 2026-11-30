@@ -16,7 +16,8 @@ Verified against Microsoft Learn on 2026-11-11 (Sources below).
 
 | Need | Azure-native service | Auth mode | Delivery module | When not to use |
 | --- | --- | --- | --- | --- |
-| HTTP APIs, workers, jobs | Container Apps (default) | Managed identity; registry pull with `AcrPull` | `container-apps`, `container-registry` | You need the Kubernetes API or control plane: operators or CRDs, GPU node pools, a service mesh, DaemonSets. Then use AKS with that trigger recorded |
+| HTTP APIs | Container Apps (default) | Managed identity; registry pull with `AcrPull` | `container-apps` HTTP app foundation, `container-registry` | Workloads requiring cluster control are outside current support; stop and record the gap rather than provisioning a cluster |
+| Continuous workers or finite jobs | Container Apps without HTTP ingress, or Container Apps Jobs | Managed identity | None: consumer-owned app scaling or Jobs resource; the HTTP foundation does not provision these | No background-work requirement; do not add a worker or job solely for completeness |
 | Event-triggered functions | Azure Functions | Managed identity | None | Long-running or always-on services; use Container Apps |
 | Blob storage | Storage account | Entra only, `allowSharedKeyAccess: false` | `storage-account` for application blobs; `terraform-state` for state only. Azure Files needs separate adoption | A client that only supports account keys or service SAS |
 | Document or key-value NoSQL | Cosmos DB for NoSQL | Native data-plane RBAC, `disableLocalAuth: true` | `cosmos-db` | Relational joins or transactions across many entities; use PostgreSQL |
@@ -41,7 +42,7 @@ Verified against Microsoft Learn on 2026-11-11 (Sources below).
 
 - Every data-plane resource disables local or key auth, or the review records
   why the client cannot use Entra.
-- AKS, self-hosted databases, or self-hosted brokers name the trigger from the
+- Self-hosted databases or self-hosted brokers name the trigger from the
   table, an owner, and the operating cost.
 - Retrieval designs on Azure use AI Search ranking before custom fusion or
   corrective loops; graph stores beyond AGE or NoSQL adjacency need evidence.

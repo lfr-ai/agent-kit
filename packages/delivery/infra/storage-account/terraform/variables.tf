@@ -43,8 +43,8 @@ variable "principal_id" {
   description = "Object (principal) ID of the existing app identity that reads and writes blobs, not its client ID."
   nullable    = false
   validation {
-    condition     = length(var.principal_id) == 36
-    error_message = "principalId must be a 36-character object (principal) ID."
+    condition     = can(regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", var.principal_id))
+    error_message = "principalId must be a GUID object (principal) ID."
   }
 }
 

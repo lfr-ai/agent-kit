@@ -44,7 +44,7 @@ Product mapping:
 
 Caddy's default policy is `random`. Open-source nginx's default is weighted
 round robin. Weighted round robin across services (canary splits) is a
-different feature: Traefik `weighted` services, Gateway API `backendRefs`
+different feature: Traefik `weighted` services, Container Apps revision
 weights, Front Door origin weights.
 
 ## Health checks
@@ -91,8 +91,8 @@ Rules:
 The balancer must stop sending new requests before the instance stops
 accepting them. Order of events on scale-in or deploy:
 
-1. The platform marks the instance terminating (Kubernetes removes it from
-   ready EndpointSlice endpoints; a cloud balancer starts deregistration).
+1. The platform marks the instance terminating and the balancer starts
+   deregistration.
 2. The instance keeps serving while every balancer notices: probe interval
    times failure threshold, plus controller propagation.
 3. In-flight requests finish within the drain window (nginx `drain`,
@@ -101,17 +101,14 @@ accepting them. Order of events on scale-in or deploy:
 4. The application receives the stop signal, stops accepting, finishes
    in-flight work, and exits before the platform kill deadline.
 
-Kubernetes alignment:
+Platform alignment:
 
-- `terminationGracePeriodSeconds` (default 30 seconds) covers the `preStop`
-  hook and the application's own shutdown. If they exceed it, the container
-  is killed.
-- A short `preStop` sleep (the `sleep` lifecycle action or an exec `sleep`)
-  keeps the process serving while endpoint removal propagates to every
-  proxy and node.
-- Application shutdown timeout < grace period minus `preStop` time; the
-  balancer's drain timeout should be at most the application shutdown
-  timeout.
+- Budget routing propagation and application shutdown within the platform's
+  grace period; verify draining with Container Apps revisions or App Service
+  slots before promotion. For Compose, set `stop_grace_period` above the
+  application's drain time.
+- The balancer's drain timeout should be at most the application shutdown
+  timeout, leaving time for the process to exit before the kill deadline.
 - Azure Application Gateway: connection draining is 30 seconds by default
   when not enabled in backend settings, configurable from 1 to 3,600
   seconds; a configuration update ends connections still open after the
@@ -177,9 +174,6 @@ is owned by `kit-python-service`; the proxy layer must not contradict it.
 - Prefer a retry budget (for example 20 percent of active requests with a
   small minimum concurrency) over a fixed count: it caps extra load during
   an outage.
-- Gateway API HTTPRoute `retry` is still an experimental-channel field in
-  the latest stable release (v1.6.3); see
-  [Kubernetes ingress](kubernetes-ingress.md).
 
 ## Global and regional load balancing on Azure
 
@@ -191,14 +185,13 @@ As of 2026-10 (Microsoft Learn "Load balancing options"):
 | Azure Traffic Manager | Global | DNS | Any protocol across regions or hybrid endpoints; failover is limited by DNS caching and TTL |
 | Azure Load Balancer | Regional, or global with the cross-region tier | 4 (TCP/UDP) | Non-HTTP traffic, high throughput, static addresses |
 | Azure Application Gateway (v2) | Regional | 7 (also TCP/TLS proxy) | WAF, private backends in a virtual network, path routing |
-| Application Gateway for Containers | Regional | 7 | Kubernetes traffic via Gateway API or Ingress |
 
 - Application Gateway v1 retired on 2026-04-28; only v2 is supported.
 - Azure Front Door (classic) retires on 2027-03-31 and no longer accepts new
   profiles or managed certificates; use Standard or Premium.
 - A common shape is Front Door (global) to Application Gateway or a private
-  ingress (regional) to the cluster. Every hop has its own probes, timeouts,
-  and trusted-proxy list; restrict the origin to Front Door traffic
+  ingress (regional) to Container Apps or App Service. Every hop has its own
+  probes, timeouts, and trusted-proxy list; restrict the origin to Front Door traffic
   (`AzureFrontDoor.Backend` service tag and the `X-Azure-FDID` header).
 - API Management also load balances backends, but it is an API gateway,
   owned by `kit-api-gateway`.
@@ -224,8 +217,9 @@ As of 2026-10 (Microsoft Learn "Load balancing options"):
 - <https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/upstream/load_balancing/load_balancers>
 - <https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/upstream/outlier>
 - <https://www.envoyproxy.io/docs/envoy/latest/configuration/http/http_filters/router_filter>
-- <https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#pod-termination>
-- <https://kubernetes.io/docs/concepts/containers/container-lifecycle-hooks/>
+- <https://learn.microsoft.com/azure/container-apps/revisions>
+- <https://learn.microsoft.com/azure/app-service/deploy-staging-slots>
+- <https://docs.docker.com/reference/compose-file/services/#stop_grace_period>
 - <https://learn.microsoft.com/azure/architecture/guide/technology-choices/load-balancing-overview>
 - <https://learn.microsoft.com/azure/application-gateway/configuration-http-settings>
 - <https://learn.microsoft.com/azure/application-gateway/v1-retirement>

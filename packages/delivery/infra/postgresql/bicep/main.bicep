@@ -178,6 +178,28 @@ resource server 'Microsoft.DBforPostgreSQL/flexibleServers@2025-08-01' = {
   )
 }
 
+// Transport security is pinned, not left to the server default, so a redeployment
+// reverts drift: clients without TLS 1.2 or later are refused. Both parameters are
+// dynamic (no restart) and run one at a time, before any other server operation.
+resource requireSecureTransport 'Microsoft.DBforPostgreSQL/flexibleServers/configurations@2025-08-01' = {
+  parent: server
+  name: 'require_secure_transport'
+  properties: {
+    value: 'on'
+    source: 'user-override'
+  }
+}
+
+resource minimumTlsVersion 'Microsoft.DBforPostgreSQL/flexibleServers/configurations@2025-08-01' = {
+  parent: server
+  name: 'ssl_min_protocol_version'
+  properties: {
+    value: 'TLSv1.2'
+    source: 'user-override'
+  }
+  dependsOn: [requireSecureTransport]
+}
+
 resource entraAdmin 'Microsoft.DBforPostgreSQL/flexibleServers/administrators@2025-08-01' = {
   parent: server
   name: administrator.objectId
@@ -186,6 +208,7 @@ resource entraAdmin 'Microsoft.DBforPostgreSQL/flexibleServers/administrators@20
     principalType: administrator.type
     tenantId: tenant().tenantId
   }
+  dependsOn: [minimumTlsVersion]
 }
 
 // Server operations run one after another: parallel changes to one server can conflict.

@@ -18,8 +18,8 @@ Azure change proposes self-hosted software, check
 
 ## Procedure
 
-1. Scope the change: environments, accounts or subscriptions, state
-   backends or stacks, pipeline identities, data-bearing resources, and
+1. Scope the change: environments, Azure subscriptions, Terraform state
+   backends or deployment stacks, pipeline identities, data-bearing resources, and
    whether untrusted triggers can run it
    ([review procedure](references/review-procedure.md)).
 2. Collect operator-produced artifacts (plan JSON, what-if JSON, workflow
@@ -74,6 +74,9 @@ A read-only reviewer role for delegated reviews is defined in
 - [ ] A named operator owns apply and rollback.
 
 ## Out of scope
+
+Kubernetes/AKS, kubectl, Helm, and cluster GitOps are not currently supported;
+future support requires a separately reviewed opt-in package.
 
 This review separates source validation from any action that mutates remote
 infrastructure. It does not apply, deploy, import, move state, or rotate

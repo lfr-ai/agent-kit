@@ -3,6 +3,8 @@ description: Apply to domain and core business-policy modules.
 applyTo: "**/domain/**/*.py,**/core/**/*.py"
 ---
 
+# Domain code
+
 - Keep domain decisions independent of web, database, queue, and provider frameworks.
 - Encode invariants in constructors and domain operations so an invalid object cannot exist.
 - Model valid state transitions explicitly and reject illegal transitions with a domain error.

@@ -6,7 +6,9 @@ import { expect, test, type Page } from "@playwright/test";
 const screens = ["/orders", "/orders/ord_1001", "/invoices/new"] as const;
 
 async function horizontalOverflow(page: Page): Promise<number> {
-  return page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  return page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
 }
 
 async function clippedTextElements(page: Page): Promise<string[]> {
@@ -14,10 +16,23 @@ async function clippedTextElements(page: Page): Promise<string[]> {
     const offenders: string[] = [];
     for (const element of document.querySelectorAll<HTMLElement>("body *")) {
       const style = getComputedStyle(element);
-      const clips = style.overflow === "hidden" || style.overflowX === "hidden" || style.overflowY === "hidden";
-      const hasText = Array.from(element.childNodes).some((node) => node.nodeType === Node.TEXT_NODE && node.textContent?.trim());
-      if (clips && hasText && style.textOverflow !== "ellipsis" && (element.scrollHeight > element.clientHeight + 1 || element.scrollWidth > element.clientWidth + 1)) {
-        offenders.push(`${element.tagName.toLowerCase()}: ${element.textContent?.trim().slice(0, 40) ?? ""}`);
+      const clips =
+        style.overflow === "hidden" ||
+        style.overflowX === "hidden" ||
+        style.overflowY === "hidden";
+      const hasText = Array.from(element.childNodes).some(
+        (node) => node.nodeType === Node.TEXT_NODE && node.textContent?.trim(),
+      );
+      if (
+        clips &&
+        hasText &&
+        style.textOverflow !== "ellipsis" &&
+        (element.scrollHeight > element.clientHeight + 1 ||
+          element.scrollWidth > element.clientWidth + 1)
+      ) {
+        offenders.push(
+          `${element.tagName.toLowerCase()}: ${element.textContent?.trim().slice(0, 40) ?? ""}`,
+        );
       }
     }
     return offenders;

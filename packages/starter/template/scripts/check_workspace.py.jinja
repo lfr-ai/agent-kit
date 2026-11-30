@@ -1,0 +1,33 @@
+"""Report a synced checkout without changing the workstation or blocking work."""
+
+import os
+import sys
+from collections.abc import Mapping
+from pathlib import Path
+
+_SYNC_ROOT_VARIABLES = ("OneDrive", "OneDriveCommercial", "OneDriveConsumer")
+
+
+def sync_root_warning(root: Path, *, env: Mapping[str, str]) -> str | None:
+    """Return a warning when ``root`` is inside a configured OneDrive folder."""
+    for name in _SYNC_ROOT_VARIABLES:
+        value = env.get(name)
+        if value and root.is_relative_to(Path(value)):
+            return (
+                "warning: this checkout is inside OneDrive. Syncing dependency, "
+                "cache and build files can slow development. Use a local, non-synced "
+                "checkout and recreate its virtual environment after moving it. "
+                "Editor exclusions do not disable sync or antivirus scanning.\n"
+            )
+    return None
+
+
+def main() -> None:
+    """Write any workspace warning to stderr without changing files or settings."""
+    warning = sync_root_warning(Path(__file__).resolve().parents[1], env=os.environ)
+    if warning is not None:
+        sys.stderr.write(warning)
+
+
+if __name__ == "__main__":
+    main()

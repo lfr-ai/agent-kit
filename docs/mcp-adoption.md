@@ -35,9 +35,9 @@ account access or external-service scope.
 | --- | --- | --- | --- | --- | --- | --- |
 | `azure` | bicep | `bunx --bun @azure/mcp@2.0.5 server start --read-only` with `--namespace` for the eight read namespaces the package declares (Bicep schema, best practices, Well-Architected guidance, groups, policy, roles, container registries and container apps) | stdio | the local Azure sign-in of the user; no secret in the manifest | `--read-only` plus the namespace allowlist | reads whatever the signed-in identity can read in the exposed namespaces, including role assignments; use a reader-only identity |
 | `terraform` | terraform | `docker run -i --rm hashicorp/terraform-mcp-server:1.3.0@sha256:...` with `--toolsets=registry` | stdio | none for registry lookups; a Terraform Cloud token is a separate, unshipped choice | registry toolset only; operations tools stay disabled | module and provider lookups reach the public registry; never add a workspace token to the manifest |
-| `playwright` | frontend | `bunx --bun @playwright/mcp@0.0.80 --isolated --headless` | stdio | none | no read-only mode; the in-memory profile limits persistence | drives a real browser, so page content is untrusted; origin filters are not a security boundary |
-| `chrome-devtools` | frontend | `bunx --bun chrome-devtools-mcp@1.9.0 --isolated --headless --no-usage-statistics --no-performance-crux` | stdio | none | no read-only mode | can inspect and script a browser page; the flags disable usage statistics and CrUX lookups |
-| `shadcn` | frontend | `bunx --bun shadcn@4.21.0 mcp` | stdio | none | none declared | registry lookups and component installs touch the project; review each change |
+| `playwright` | frontend | `bunx --bun @playwright/mcp@0.0.85 --isolated --headless` | stdio | none | no read-only mode; the in-memory profile limits persistence | drives a real browser, so page content is untrusted; origin filters are not a security boundary |
+| `chrome-devtools` | frontend | `bunx --bun chrome-devtools-mcp@1.12.0 --isolated --headless --no-usage-statistics --no-performance-crux` | stdio | none | no read-only mode | can inspect and script a browser page; the flags disable usage statistics and CrUX lookups |
+| `shadcn` | frontend | `bunx --bun shadcn@4.23.0 mcp` | stdio | none | none declared | registry lookups and component installs touch the project; review each change |
 | `storybook` | frontend | `http://localhost:6006/mcp` | http, loopback | none; the local Storybook process | none declared | exists only while Storybook runs; loopback only |
 | `postman` | backend | `https://mcp.postman.com/minimal` | http | OAuth through the host; API-key header for the EU or local server | the minimal mode still includes tools that change collections and environments; no documented read-only switch | modifies a Postman workspace; use a dedicated workspace identity and decline writes |
 | `langfuse-docs` | ai | `https://langfuse.com/api/mcp` | http | none; the public documentation server | read-only by nature | queries leave the machine; low. The authenticated Langfuse data-platform server is a different server and is not shipped |
@@ -143,8 +143,8 @@ or the user-level files with `apm install -g`). Servers are declared in place
 [policy](policy.md#delivered-hooks-and-mcp-servers). A self-defined server is
 trusted only when its package is a direct dependency of the consumer; APM skips
 transitive self-defined servers unless the consumer passes
-`--trust-transitive-mcp`, and the repository policy sets
-`trust_transitive: false`. Session compositions omit MCP.
+`--trust-transitive-mcp`; APM's default is to keep transitive trust disabled.
+Session compositions omit MCP.
 
 These manifests do not grant MCP tools to every generated agent role. The
 existing role allowlists remain scoped; a role should receive an MCP tool only
@@ -152,16 +152,15 @@ when its task needs it and the host supports a reviewed per-role grant.
 
 ### Pin refresh candidates
 
-The declared pins predate newer releases found in the registries on the review
-date. They are not applied because a bump needs a manifest and digest review,
+The declared pins predate newer releases found in the registries on 2026-11-24.
+They are not applied because a bump needs a manifest and digest review,
 and each pin check must still pass:
 
 | Server | Declared | Newer release seen |
 | --- | --- | --- |
 | `@azure/mcp` | 2.0.5 | stable 3.0.0 (a major release); the registry's `latest` tag points at a 4.0.0 beta, so never use an unpinned runner |
-| `@playwright/mcp` | 0.0.80 | 0.0.84 |
-| `chrome-devtools-mcp` | 1.9.0 | 1.12.0 |
-| `shadcn` | 4.21.0 | 4.23.0 |
+| `@playwright/mcp` | 0.0.85 | 0.0.86 (inside the 14-day cooldown) |
+| `chrome-devtools-mcp` | 1.12.0 | 1.14.0 (inside the 14-day cooldown) |
 | `hashicorp/terraform-mcp-server` | 1.3.0 | 1.4.1 (resolve its digest before use) |
 
 Dependabot cannot bump `apm.yml` pins, so review them manually.
@@ -187,9 +186,9 @@ workspace starts them. The workspace's own manifests (`.mcp.json`,
 `.vscode/mcp.json`) hold only the defaults. A consumer copies the template,
 keeps only the names used by its selected profile, and allows the profile and
 source-package paths in `dependencies.allow`. The profile manifest declares the
-selected MCP configuration directly, so the consumer template keeps
-`trust_transitive: false`; keep its `mcp.allow` list narrow. Both policies
-restrict transport to `http` and `stdio` and require `self_defined: allow`.
+selected MCP configuration directly, so the consumer template relies on APM's
+default of disabled transitive trust; keep its `mcp.allow` list narrow. Both
+policies restrict transport to `http` and `stdio` and require `self_defined: allow`.
 Adding a server name still needs the review described above.
 
 To add a server: declare it in the owning package, add its name to the shared
@@ -241,5 +240,5 @@ grant through that provider's account settings.
 - [Langfuse Docs MCP server](https://langfuse.com/docs/docs-mcp)
 - [Temporal documentation index with the docs MCP server](https://docs.temporal.io/llms.txt)
 - [Temporal MCP server (pre-release)](https://github.com/temporalio/temporal-mcp)
-- [Sentry MCP](https://github.com/getsentry/sentry-mcp)
+- [Sentry MCP](https://github.com/getsentry/toolkit)
 - [Datadog MCP Server](https://docs.datadoghq.com/mcp_server/)

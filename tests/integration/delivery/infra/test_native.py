@@ -12,8 +12,6 @@ import pytest
 
 from delivery_tools.catalog import ROOT
 
-pytestmark = pytest.mark.integration
-
 
 def local_tool(name: str) -> str:
     executable = shutil.which(name)

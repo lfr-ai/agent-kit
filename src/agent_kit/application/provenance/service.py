@@ -48,7 +48,7 @@ class ProvenanceService:
         check_composed_links(snapshot, findings)
         provenance = provenance_mapping(snapshot, findings)
         if provenance is None:
-            return CheckReport(findings=tuple(findings), profiles=(), version=None)
+            return _report(findings, version=None)
         check_schema_version(provenance, findings)
         source = provenance.get("source")
         source_valid = validate_source(source, findings)
@@ -60,7 +60,7 @@ class ProvenanceService:
                 "provenance files must be an object",
                 PROVENANCE_FILE,
             )
-            return CheckReport(findings=tuple(findings), profiles=(), version=None)
+            return _report(findings, version=None)
 
         recorded = expected_hashes(expected, findings)
         actual, native_actual = actual_hashes(snapshot, findings)
@@ -73,10 +73,17 @@ class ProvenanceService:
         check_mcp_configuration(snapshot, findings)
         permitted = recorded.keys() | delivery.keys() | metadata_paths
         check_recorded_files(recorded, actual, permitted, findings)
-        return CheckReport(
-            findings=tuple(
-                sorted(findings, key=lambda item: (item.path, item.code, item.message))
-            ),
-            profiles=(),
-            version=source_version(source, source_valid=source_valid),
+        return _report(
+            findings, version=source_version(source, source_valid=source_valid)
         )
+
+
+def _report(findings: list[Finding], *, version: str | None) -> CheckReport:
+    """Order findings by path, code and message so every report is deterministic."""
+    return CheckReport(
+        findings=tuple(
+            sorted(findings, key=lambda item: (item.path, item.code, item.message))
+        ),
+        profiles=(),
+        version=version,
+    )

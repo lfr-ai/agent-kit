@@ -19,7 +19,7 @@ and [design rationale](design-rationale.md).
 | frontend | shared, frontend | Accessible React and TypeScript clients |
 | fullstack | shared, backend, frontend, coordination | Applications maintained across client and server |
 | iac | shared, iac | Infrastructure, containers, CI and observability |
-| terraform | shared, iac, terraform | Terraform or OpenTofu |
+| terraform | shared, iac, terraform | Terraform on Azure |
 | bicep | shared, iac, bicep | Bicep and ARM on Azure |
 | remote-access | shared, iac, remote-access | SSH, bastion and remote access |
 | workflows | shared, workflows | Specification, code-graph, duplication and simplification workflows |
@@ -48,12 +48,30 @@ dependencies:
   apm:
     - lfr-ai/agent-kit/profiles/backend#v0.1.0
   mcp: []
+executables:
+  allow: {}
 ```
 
-Then use APM to install, compile and audit. Commit the consumer's manifest and
-APM lockfile. See the [complete walkthrough](../../docs/setup-completeness.md)
-for policy, updates, rollback and the distinction between source and consumer
-repositories.
+Keep `executables: {allow: {}}` at the top level of the **consumer's root
+manifest** before installation. This is the executable approval boundary,
+separate from `apm-policy.yml`; see
+[delivered hooks and MCP approval](../../docs/policy.md#delivered-hooks-and-mcp-servers).
+
+1. Install the pinned profile with that boundary in place and inspect the
+   selected packages and requested hooks/MCP definitions.
+2. After explicit operator approval, run `apm approve <package>` for each
+   reviewed package requiring executable approval (`--user` for user scope).
+   Do not treat selecting or installing a profile as that approval.
+3. Compile and audit with the consumer's reviewed policy, then commit its
+   manifest and APM lockfile. Review native-host trust, authentication, tool
+   permissions and startup separately before connecting MCP servers.
+
+`dependencies.mcp: []` means the consumer adds no direct servers; the profile
+still declares its selected MCP definitions. Delivered, executable-approved,
+authenticated and actually started are distinct states; the manifest alone
+does not establish which servers are active. See the
+[complete walkthrough](../../docs/setup-completeness.md)
+for policy, updates, rollback and source-versus-consumer responsibilities.
 
 ## Native role packages
 
@@ -61,9 +79,11 @@ The catalog composer still resolves role assets so this repository can render
 its own Copilot and Claude projections from
 [self.json](self.json). Each generated consumer profile pins the two native role
 packages as dependencies; their files are not copied into each profile
-directory. The APM smoke verifies source-package installation and resource
-bytes; it does not test profile dependency resolution or claim consumer role
-discovery.
+directory. The APM smoke resolves the generated `shared` profile locally and
+compares the role files APM installs for each target selection with the shared
+renderer; it does not fetch a released tag, resolve every profile's closure, or
+prove role discovery in a native host. See
+[compatibility](../../docs/compatibility.md).
 
 ## Maintainer workflow
 
@@ -89,7 +109,7 @@ file. The regular `task verify` includes the source and package checks.
 | --- | --- | --- |
 | Source budgets and metadata | `task verify -- source` | Catalog, bundle manifests, resources, policy, and profile budgets are valid |
 | Generated profiles | `task verify -- profiles` | Each compact manifest and ownership hash matches the catalog |
-| APM delivery | `task apm:smoke` | Source packages install, compile and replay in disposable projects; it does not test a released profile dependency closure |
+| APM delivery | `task apm:smoke` | The local `shared` profile installs native roles, then source packages install, compile and replay in disposable projects; it does not test a released profile dependency closure |
 | Resource depth | `uv run --locked python -m scripts.checks.resources --json` | Linked references, assets and Python resource syntax |
 | Inventory coverage | `uv run --locked python -m scripts.checks.coverage` | Original capabilities have replacements or recorded exclusions |
 | Repository-owned roles | `task verify -- roles` | Native role projections match their source and ownership ledger |

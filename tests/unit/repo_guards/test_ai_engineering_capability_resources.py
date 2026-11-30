@@ -578,12 +578,21 @@ def test_litellm_template_is_clean() -> None:
     assert _CHECKER["check"](_gateway_template(), production=["chat-default"]) == []
 
 
+def test_litellm_template_routes_have_a_credential_path() -> None:
+    # Entra token refresh covers azure/ routes only; others need an api_key.
+    model_list = _gateway_template()["model_list"]
+    assert isinstance(model_list, list)
+    for entry in model_list:
+        params = entry["litellm_params"]
+        assert params["model"].startswith("azure/") or "api_key" in params, entry
+
+
 def _minimal(**params: object) -> dict[str, object]:
     return {
         "model_list": [
             {
                 "model_name": "chat-default",
-                "litellm_params": {"model": "openai/model-2026-01-01", **params},
+                "litellm_params": {"model": "azure/model-2026-01-01", **params},
             }
         ]
     }
@@ -605,14 +614,43 @@ def _minimal(**params: object) -> dict[str, object]:
         (_minimal(), [], "model_list[0].litellm_params.timeout: no timeout"),
         (_minimal(timeout=0), [], "timeout: must be positive"),
         (
-            _minimal(timeout=10, model="ollama/model:latest"),
+            _minimal(timeout=10, model="ollama_chat/model:1.0"),
             [],
-            "floating latest tag",
+            "model_list[0].litellm_params.model: route is not Azure",
         ),
         (
-            _minimal(timeout=10, model="ollama_chat/model"),
+            _minimal(timeout=10, model="openai/deployment"),
             [],
-            "local model needs a tag",
+            "api_base: openai/ routes need an Azure v1 endpoint",
+        ),
+        (
+            _minimal(
+                timeout=10,
+                model="openai/deployment",
+                api_base="https://api.example.com/v1",
+            ),
+            [],
+            "api_base: must be an https Azure endpoint",
+        ),
+        (
+            _minimal(timeout=10, api_base="https://api.example.com"),
+            [],
+            "model_list[0].litellm_params.api_base: must be an https Azure endpoint",
+        ),
+        (
+            _minimal(timeout=10, api_base="https://res.openai.azure.com.example.net"),
+            [],
+            "api_base: must be an https Azure endpoint",
+        ),
+        (
+            _minimal(timeout=10, api_base="http://res.openai.azure.com"),
+            [],
+            "api_base: must be an https Azure endpoint",
+        ),
+        (
+            _minimal(timeout=10, model="azure_ai/model", api_base=""),
+            [],
+            "api_base: must be an https Azure endpoint",
         ),
         (
             {
@@ -645,12 +683,187 @@ def test_gateway_checker_accepts_global_timeout_and_default_fallbacks() -> None:
 
 
 @pytest.mark.parametrize(
+    "params",
+    [
+        {
+            "model": "azure_ai/reviewed-deployment",
+            "api_base": "os.environ/REVIEWED_ENDPOINT",
+            "api_key": "os.environ/REVIEWED_KEY",
+        },
+        {"model": "azure/chat", "api_base": "https://res.openai.azure.com/"},
+        {
+            "model": "openai/chat",
+            "api_base": "os.environ/AZURE_API_BASE",
+            "api_key": "os.environ/REVIEWED_KEY",
+        },
+        {
+            "model": "openai/chat",
+            "api_base": "https://res.services.ai.azure.com/openai/v1/",
+            "api_key": "os.environ/REVIEWED_KEY",
+        },
+        {
+            "model": "azure_ai/another-reviewed-model",
+            "api_base": "https://deployment.region.inference.ai.azure.com/",
+            "api_key": "os.environ/REVIEWED_KEY",
+        },
+    ],
+)
+def test_gateway_checker_accepts_azure_routes(params: dict[str, object]) -> None:
+    assert _CHECKER["check"](_minimal(timeout=10, **params), production=[]) == []
+
+
+@pytest.mark.parametrize(
+    "api_base",
+    [
+        "https://res.openai.azure.com/?",
+        "https://res.openai.azure.com/#",
+        "https://res.openai.azure.com/?secret=synthetic",
+        "https://@res.openai.azure.com",
+        "https://res.openai.azure.com:bad",
+        "https://res.openai.azure.com:65536",
+        "https://res.openai.azure.com:",
+        "https://res.openai.azure.com/v1/v1",
+        " https://res.openai.azure.com",
+        "https://re\ts.openai.azure.com",
+        "https://[broken",
+        "os.environ/",
+        "os.environ/INVALID NAME",
+    ],
+)
+def test_gateway_checker_rejects_unsafe_urls_without_echoing_values(
+    api_base: str,
+) -> None:
+    findings = _CHECKER["check"](_minimal(timeout=10, api_base=api_base), production=[])
+    assert any("api_base:" in finding for finding in findings)
+    assert all(api_base not in finding for finding in findings)
+
+
+@pytest.mark.parametrize(
+    ("model", "api_base"),
+    [
+        ("azure_ai/claude-reviewed", "https://res.services.ai.azure.com/anthropic"),
+        (
+            "azure_ai/claude-reviewed",
+            "https://res.services.ai.azure.com/anthropic/v1/messages",
+        ),
+        (
+            "azure_ai/mistral-large-latest",
+            "https://deployment.region.inference.ai.azure.com/",
+        ),
+    ],
+)
+@pytest.mark.parametrize("credential", ["api_key", "azure_ad_token"])
+def test_gateway_checker_accepts_explicit_provider_endpoint_and_auth(
+    model: str, api_base: str, credential: str
+) -> None:
+    document = _minimal(
+        timeout=10, model=model, api_base=api_base, **{credential: "os.environ/TOKEN"}
+    )
+    assert _CHECKER["check"](document, production=[]) == []
+
+
+@pytest.mark.parametrize(
+    ("model", "api_base", "expected"),
+    [
+        ("azure/claude-reviewed", "os.environ/ENDPOINT", "model:"),
+        ("openai/claude-reviewed", "os.environ/ENDPOINT", "model:"),
+        ("anthropic/claude-reviewed", "os.environ/ENDPOINT", "model:"),
+        (
+            "azure_ai/claude-reviewed",
+            "https://res.services.ai.azure.com/openai/v1",
+            "api_base:",
+        ),
+        (
+            "azure_ai/claude-reviewed",
+            "https://res.openai.azure.com/anthropic",
+            "api_base:",
+        ),
+        ("azure_ai/reviewed-mistral", None, "api_base:"),
+        (
+            "azure_ai/another-reviewed-model",
+            "https://res.services.ai.azure.com/anthropic",
+            "api_base:",
+        ),
+        (
+            "azure/another-reviewed-model",
+            "https://res.services.ai.azure.com/anthropic",
+            "api_base:",
+        ),
+        ("mistral/mistral-large-latest", "os.environ/ENDPOINT", "model:"),
+        (
+            "azure_ai/mistral-large-latest",
+            "https://res.services.ai.azure.com/openai/v1",
+            "api_base:",
+        ),
+        (
+            "azure_ai/mistral-large-latest",
+            "https://deployment.region.inference.ai.azure.com.example.net/",
+            "api_base:",
+        ),
+        (
+            "azure_ai/claude-reviewed",
+            "https://deployment.region.inference.ai.azure.com/anthropic",
+            "api_base:",
+        ),
+        ("openai/reviewed", "https://res.openai.azure.com", "api_base:"),
+        ("openai/reviewed", "https://res.openai.azure.com/openai/v1/v1", "api_base:"),
+    ],
+)
+def test_gateway_checker_rejects_unqualified_route_shapes(
+    model: str, api_base: str | None, expected: str
+) -> None:
+    document = _minimal(
+        timeout=10, model=model, api_base=api_base, api_key="os.environ/TOKEN"
+    )
+    assert any(
+        expected in finding for finding in _CHECKER["check"](document, production=[])
+    )
+
+
+@pytest.mark.parametrize(
+    "model", ["azure_ai/claude-reviewed", "azure_ai/mistral", "openai/chat"]
+)
+def test_gateway_checker_requires_explicit_non_azure_auth(model: str) -> None:
+    document = {
+        **_minimal(timeout=10, model=model, api_base="os.environ/ENDPOINT"),
+        "litellm_settings": {"enable_azure_ad_token_refresh": True},
+    }
+    assert any(
+        "auth:" in finding for finding in _CHECKER["check"](document, production=[])
+    )
+
+
+@pytest.mark.parametrize(
+    "credential", ["", "os.environ/", "os.environ/INVALID NAME", None]
+)
+def test_gateway_checker_rejects_invalid_credential_references(
+    credential: object,
+) -> None:
+    document = _minimal(timeout=10, api_key=credential)
+    assert any(
+        "credential must be" in finding
+        for finding in _CHECKER["check"](document, production=[])
+    )
+
+
+def test_gateway_checker_rejects_parameter_dropping_and_refusal_fallbacks() -> None:
+    document = {
+        **_minimal(timeout=10),
+        "litellm_settings": {"drop_params": True},
+        "router_settings": {"content_policy_fallbacks": [{"chat-default": ["other"]}]},
+    }
+    findings = _CHECKER["check"](document, production=[])
+    assert any("drop_params:" in finding for finding in findings)
+    assert any("content_policy_fallbacks:" in finding for finding in findings)
+
+
+@pytest.mark.parametrize(
     ("image", "expected"),
     [
         ("ghcr.io/berriai/litellm@sha256:" + "a" * 64, None),
-        ("ollama/ollama:0.12.0@sha256:" + "b" * 64, None),
-        ("ollama/ollama", "no tag or digest"),
-        ("ollama/ollama:latest", "floating tag"),
+        ("library/redis:8.2.1@sha256:" + "b" * 64, None),
+        ("library/redis", "no tag or digest"),
+        ("library/redis:latest", "floating tag"),
         ("ghcr.io/berriai/litellm:main-stable", "floating tag"),
         ("registry:5000/team/gateway:1.2.3", "tag without digest"),
         ("${LITELLM_IMAGE}", "unresolved variable"),
@@ -709,9 +922,14 @@ def test_compose_template_requires_pinned_images_and_loopback_ports() -> None:
     for service in services.values():
         assert service["image"].startswith("${")
         assert ":?" in service["image"]
+        assert service["security_opt"] == ["no-new-privileges:true"]
         for port in service.get("ports", []):
             assert port.startswith("127.0.0.1:")
-    assert "OLLAMA_NO_CLOUD" in services["ollama"]["environment"]
+    assert set(services) == {"gateway", "gateway-db", "gateway-cache"}
+    # langfuse_otel falls back to the US cloud, so the region must be explicit.
+    assert services["gateway"]["environment"]["LANGFUSE_HOST"].startswith(
+        "${LANGFUSE_HOST:?"
+    )
 
 
 # gateway_client.py.template
@@ -738,14 +956,12 @@ def test_gateway_settings_build_client_arguments_without_leaking_key(
 ) -> None:
     settings = gateway_client.load_gateway_settings(environ=_environ())
     assert _FAKE_KEY not in repr(settings)
-    assert settings.litellm_kwargs() == {
-        "model": "litellm_proxy/chat-default",
-        "api_base": "https://gateway.internal",
+    assert settings.openai_client_kwargs() == {
+        "base_url": "https://gateway.internal/v1",
         "api_key": _FAKE_KEY,
         "timeout": 30.0,
-        "num_retries": 0,
+        "max_retries": 0,
     }
-    assert settings.openai_client_kwargs()["base_url"] == "https://gateway.internal/v1"
     local = gateway_client.load_gateway_settings(
         environ=_environ(LLM_GATEWAY_URL="http://127.0.0.1:4000")
     )
@@ -771,6 +987,49 @@ def test_gateway_settings_reject_invalid_values(
     with pytest.raises(gateway_client.GatewaySettingsError, match=message) as error:
         gateway_client.load_gateway_settings(environ=_environ(**overrides))
     assert _FAKE_KEY not in str(error.value)
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("https://gateway.internal/v1", "https://gateway.internal/v1"),
+        ("https://gateway.internal/v1/", "https://gateway.internal/v1"),
+        ("https://gateway.internal/proxy/v1/", "https://gateway.internal/proxy/v1"),
+        ("http://[::1]:4000/v1", "http://[::1]:4000/v1"),
+    ],
+)
+def test_gateway_settings_do_not_duplicate_v1(
+    gateway_client: SimpleNamespace, url: str, expected: str
+) -> None:
+    settings = gateway_client.load_gateway_settings(
+        environ=_environ(LLM_GATEWAY_URL=url)
+    )
+    assert settings.openai_client_kwargs()["base_url"] == expected
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://gateway.internal?",
+        "https://gateway.internal#",
+        "https://gateway.internal?secret=synthetic",
+        "https://@gateway.internal",
+        "https://gateway.internal:bad",
+        "https://gateway.internal:65536",
+        "https://gateway.internal:",
+        " https://gateway.internal",
+        "https://gate\tway.internal",
+        "https://gateway.internal/path with-space",
+        "https://[broken",
+        "https://gateway.internal/v1/v1",
+    ],
+)
+def test_gateway_settings_reject_unsafe_parsed_urls(
+    gateway_client: SimpleNamespace, url: str
+) -> None:
+    with pytest.raises(gateway_client.GatewaySettingsError) as raised:
+        gateway_client.load_gateway_settings(environ=_environ(LLM_GATEWAY_URL=url))
+    assert url not in str(raised.value)
 
 
 # agent_tool_contract.py.template

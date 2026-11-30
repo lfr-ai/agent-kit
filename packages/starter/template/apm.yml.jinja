@@ -1,11 +1,14 @@
 name: {{ project_name | tojson }}
 version: "0.1.0"
+# Required by apm-policy.yml; an SPDX custom reference for code that is not open source.
 license: LicenseRef-Proprietary
 description: Project development capabilities installed through APM.
 targets: {{ agent_provider | tojson }}
+# Explicit and empty: apm-policy.yml requires declared includes, never auto-discovery.
 includes: []
 dependencies:
   apm:
+    # The selected stack's starter profile at a toolkit release tag; apm.lock.yaml pins its commit.
     - "lfr-ai/agent-kit/profiles/starters/{{ kind }}{{ '-ai' if ai or ai_service | default('none') != 'none' else '' }}{{ '-identity' if identity or auth | default('none') != 'none' else '' }}{{ '-' ~ iac if iac != 'none' else '' }}#v0.1.0"
   mcp: []
 executables: {}

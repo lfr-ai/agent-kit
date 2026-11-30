@@ -6,9 +6,7 @@
       "type": "debugpy",
       "request": "launch",
       "module": "pytest",
-      "args": ["${file}", "-p", "no:xdist"],
-      "cwd": "${workspaceFolder}",
-      "justMyCode": false
+      "args": ["${file}", "-n", "0"]
     }
   ]
 }

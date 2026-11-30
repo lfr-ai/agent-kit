@@ -47,9 +47,11 @@ def _success(reference: str = "pay-1") -> bytes:
     return json.dumps({"id": reference, "amount": "10.00", "currency": "EUR"}).encode()
 
 
-def _http_error(status: int, body: bytes = b"{}", retry_after: str = "") -> Exception:
+def _http_error(
+    status: int, body: bytes = b"{}", retry_after: str | None = None
+) -> Exception:
     headers = Message()
-    if retry_after:
+    if retry_after is not None:
         headers["Retry-After"] = retry_after
     return urllib.error.HTTPError(_URL, status, "error", headers, io.BytesIO(body))
 

@@ -1,0 +1,87 @@
+"""WSGI entry point with Azure trace export configured once per worker process.
+
+Copy into ``src/app/wsgi.py`` and serve it with the Gunicorn command in the
+skill's operations reference.
+Export settings come from ``app.environment``, never from ``os.environ``.
+Traces only: the exporter authenticates with the runtime's user-assigned
+managed identity because the Application Insights resource disables local
+(key) authentication. Tracing starts before ``get_wsgi_application()`` so the
+Django middleware is instrumented. Raw URLs can carry identifiers or tokens in
+paths and query strings, so the request hook overwrites them before export.
+"""
+
+import atexit
+import os
+
+from django.core.wsgi import get_wsgi_application
+from django.http import HttpRequest
+from opentelemetry import trace
+from opentelemetry.instrumentation.django import DjangoInstrumentor
+from opentelemetry.sdk.resources import Resource
+from opentelemetry.sdk.trace import Span as SdkSpan
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from opentelemetry.trace import Span
+
+from app.environment import AzureMonitorExport, load_settings
+
+_SERVICE_NAME = "app"
+_RAW_URL_KEYS = ("url.path", "url.query", "url.full", "http.url", "http.target")
+_REDACTED = "[redacted]"
+# Exporter opt-outs that would otherwise start background metric pipelines.
+_DISABLED_BACKGROUND_FEATURES = (
+    "APPLICATIONINSIGHTS_STATSBEAT_DISABLED_ALL",
+    "APPLICATIONINSIGHTS_SDKSTATS_DISABLED",
+    "APPLICATIONINSIGHTS_CONTROLPLANE_DISABLED",
+    "APPLICATIONINSIGHTS_OPENTELEMETRY_RESOURCE_METRIC_DISABLED",
+)
+
+
+def _scrub_url(span: Span, request: HttpRequest) -> None:
+    """Overwrite raw URL attributes that the instrumentation set at span start.
+
+    Args:
+        span (Span): Server span for the request.
+        request (HttpRequest): Incoming request; not recorded.
+    """
+    del request
+    if not isinstance(span, SdkSpan) or not span.is_recording():
+        return
+    present = span.attributes or {}
+    for key in _RAW_URL_KEYS:
+        if key in present:
+            span.set_attribute(key, _REDACTED)
+
+
+def _export_traces(export: AzureMonitorExport) -> None:
+    """Install a tracer provider that exports spans with the managed identity."""
+    # Written, not read: the exporter reads these opt-outs when it loads.
+    for name in _DISABLED_BACKGROUND_FEATURES:
+        os.environ[name] = "true"
+    from azure.identity import ManagedIdentityCredential  # noqa: PLC0415 - after opt-outs
+    from azure.monitor.opentelemetry.exporter import (  # noqa: PLC0415 - after opt-outs
+        AzureMonitorTraceExporter,
+    )
+
+    credential = ManagedIdentityCredential(client_id=export.client_id)
+    # atexit runs last-in first-out: the provider flushes before the credential closes.
+    atexit.register(credential.close)
+    exporter = AzureMonitorTraceExporter(
+        connection_string=export.connection_string,
+        credential=credential,
+        disable_offline_storage=True,
+    )
+    provider = TracerProvider(resource=Resource({"service.name": _SERVICE_NAME}))
+    provider.add_span_processor(BatchSpanProcessor(exporter))
+    trace.set_tracer_provider(provider)
+
+
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "app.settings")
+_export = load_settings().azure_monitor()
+if _export is not None:
+    _export_traces(_export)
+    DjangoInstrumentor().instrument(
+        excluded_urls="health/live,health/ready", request_hook=_scrub_url
+    )
+
+application = get_wsgi_application()

@@ -12,7 +12,6 @@ deploy.
 | Forwarded headers, trusted proxies, timeouts, body limits, WebSocket, SSE, health routing, sticky sessions, reloads | [Proxying](proxying.md) |
 | Rate limiting, security headers, disclosure, admin surfaces | [Edge hardening](edge-hardening.md) |
 | Layer 4 or 7, algorithms, health checks, outlier detection, draining, affinity, upstream keep-alive, proxy retries, Azure global and regional balancers | [Load balancing](load-balancing.md) |
-| Gateway API, Ingress, ingress-nginx retirement and migration, HTTPRoute timeouts and retries, cert-manager | [Kubernetes ingress](kubernetes-ingress.md) |
 | Proxy and CDN caches, authenticated responses, purge and cache busting | [CDN and proxy caching](cdn-and-proxy-caching.md) |
 
 Streaming-specific application behavior (heartbeats, reconnects, event IDs)
@@ -28,12 +27,11 @@ belongs to `kit-api-gateway`; application caching semantics belong to
 | --- | --- | --- | --- |
 | Single host or small fleet, team knows nginx | nginx | Mature, explicit, cheap | Inheritance rules for `proxy_set_header` and `add_header`; no active health checks in open source |
 | Small fleet, want automatic certificates with little config | Caddy | ACME, redirects, forwarded headers, and stapling on by default | Defaults hide behavior; pin the version and read release notes |
-| Containers with dynamic discovery (labels, Kubernetes) | Traefik | Routes follow service discovery | Middleware order and buffering; static versus dynamic config split |
+| Compose containers with dynamic discovery (labels) | Traefik | Routes follow service discovery | Middleware order and buffering; static versus dynamic config split |
 | Global users, DDoS and WAF needs, multiple regions on Azure | Azure Front Door | Anycast edge, managed certificates, WAF, health-based origin routing | Origin must accept only Front Door (check `X-Azure-FDID` and service tag) |
 | Regional Azure application behind a virtual network | Azure Application Gateway | Layer 7 load balancing, WAF, private backends | Probe paths, request timeout, body size limits per SKU |
 | Plain TCP or TLS passthrough | Layer 4 load balancer | Lowest overhead | No HTTP headers; use PROXY protocol for client address |
-| Service-to-service or advanced traffic policy (outlier detection, retry budgets) | Envoy, directly or through an Envoy-based Gateway API implementation | Richest balancing and resilience controls | Large configuration surface; validate with `envoy --mode validate` |
-| Kubernetes cluster ingress | A conformant Gateway API implementation | Role-separated, portable routing | Experimental-channel fields; community ingress-nginx is retired |
+| Service-to-service or advanced traffic policy (outlier detection, retry budgets) | Envoy, self-managed | Richest balancing and resilience controls | Large configuration surface; validate with `envoy --mode validate` |
 
 A managed edge in front of a self-managed proxy is common; review every hop,
 because each hop has its own timeouts, limits, and trusted-proxy list.

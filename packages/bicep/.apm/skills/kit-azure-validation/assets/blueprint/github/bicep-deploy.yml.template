@@ -3,12 +3,22 @@
 #   1. Replace every PIN_FULL_COMMIT_SHA with the reviewed 40-character SHA.
 #   2. Create environments '<env>-preview' (no reviewers) and '<env>' (required
 #      reviewers, deployment branch policy 'main') with variables
-#      AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID, RESOURCE_GROUP.
-#   3. Federate a reader identity with subject
+#      AZURE_DEPLOY_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID,
+#      RESOURCE_GROUP;
+#      give 'prod-preview' the deployment branch policy 'main' as well.
+#   3. Federate a separate read-only preview identity with subject
 #      'repo:<owner>/<repo>:environment:<env>-preview' and a deployer identity
-#      with 'repo:<owner>/<repo>:environment:<env>'. Grant the deployer only the
-#      roles the template needs on the target resource group.
+#      with 'repo:<owner>/<repo>:environment:<env>'. Grant the preview identity
+#      Reader on the resource group plus a custom role holding only
+#      Microsoft.Resources/deployments/validate/action and
+#      Microsoft.Resources/deployments/whatIf/action: Reader alone cannot run
+#      validate or what-if. ProviderNoRbac then checks only read access, so a
+#      preview does not prove deployment permission. The deployer needs the
+#      template's approved target-resource permissions.
 #   4. Copy review_whatif.py from this skill to tools/review_whatif.py.
+# Requires Azure CLI 2.76.0+ for ProviderNoRbac. This template grants no roles.
+# The build job compiles once with the pinned Bicep CLI; preview and deploy use
+# that compiled template, so the deployed JSON is the previewed JSON.
 name: bicep-deploy
 
 on:
@@ -34,28 +44,41 @@ defaults:
   run:
     shell: bash
 
+env:
+  BICEP_VERSION: 0.49.2
+
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@PIN_FULL_COMMIT_SHA # v5
+      - uses: actions/checkout@PIN_FULL_COMMIT_SHA # v7
         with:
           persist-credentials: false
       - name: Build and lint
         working-directory: infra
         run: |
-          az bicep install
-          az bicep build --file main.bicep --stdout > /dev/null
+          out="$RUNNER_TEMP/compiled"
+          mkdir -p "$out"
+          az bicep install --version "v$BICEP_VERSION"
           az bicep lint --file main.bicep
-          for file in parameters/dev.bicepparam parameters/prod.bicepparam; do
-            az bicep build-params --file "$file" --stdout > /dev/null
+          az bicep build --file main.bicep --outfile "$out/main.json"
+          for env in dev prod; do
+            az bicep build-params --file "parameters/$env.bicepparam" \
+              --outfile "$out/$env.parameters.json"
           done
+      # Compiled parameters can hold sensitive values: shortest retention.
+      - uses: actions/upload-artifact@PIN_FULL_COMMIT_SHA # v7
+        with:
+          name: compiled
+          path: ${{ runner.temp }}/compiled
+          retention-days: 1
+          if-no-files-found: error
 
   preview:
     needs: build
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: ${{ inputs.environment || 'dev' }}-preview
     permissions:
@@ -65,54 +88,52 @@ jobs:
       TARGET_ENV: ${{ inputs.environment || 'dev' }}
       RESOURCE_GROUP: ${{ vars.RESOURCE_GROUP }}
     steps:
-      - uses: actions/checkout@PIN_FULL_COMMIT_SHA # v5
+      - uses: actions/checkout@PIN_FULL_COMMIT_SHA # v7
         with:
           persist-credentials: false
-      - uses: azure/login@PIN_FULL_COMMIT_SHA # v2
+      - uses: actions/download-artifact@PIN_FULL_COMMIT_SHA # v8
         with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          name: compiled
+          path: ${{ runner.temp }}/compiled
+      - uses: azure/login@PIN_FULL_COMMIT_SHA # v3
+        with:
+          client-id: ${{ vars.AZURE_DEPLOY_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-      - name: Validate
-        working-directory: infra
+      - name: Validate and what-if
         run: |
-          az deployment group validate \
-            --resource-group "$RESOURCE_GROUP" \
-            --parameters "parameters/$TARGET_ENV.bicepparam" \
-            --output none
-      - name: What-if
-        working-directory: infra
-        run: |
-          az deployment group what-if \
-            --resource-group "$RESOURCE_GROUP" \
-            --parameters "parameters/$TARGET_ENV.bicepparam" \
+          compiled="$RUNNER_TEMP/compiled"
+          args=(--resource-group "$RESOURCE_GROUP"
+            --template-file "$compiled/main.json"
+            --parameters "$compiled/$TARGET_ENV.parameters.json"
+            --validation-level ProviderNoRbac)
+          az deployment group validate "${args[@]}" --output none
+          az deployment group what-if "${args[@]}" \
             --result-format FullResourcePayloads \
             --no-pretty-print --output json > whatif.json
-          sha256sum whatif.json > whatif.sha256
+          sha256sum whatif.json "$compiled/main.json" > whatif.sha256
       - name: Review what-if
-        working-directory: infra
-        run: python3 ../tools/review_whatif.py --file whatif.json > whatif-summary.json
-      - uses: actions/upload-artifact@PIN_FULL_COMMIT_SHA # v4
+        run: python3 tools/review_whatif.py --file whatif.json > whatif-summary.json
+      # Full what-if payloads can hold sensitive values; keep them on the runner.
+      - uses: actions/upload-artifact@PIN_FULL_COMMIT_SHA # v7
         if: always()
         with:
           name: whatif-${{ env.TARGET_ENV }}
           path: |
-            infra/whatif.json
-            infra/whatif.sha256
-            infra/whatif-summary.json
-          retention-days: 14
+            whatif.sha256
+            whatif-summary.json
+          retention-days: 7
           if-no-files-found: error
 
   deploy:
     needs: preview
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     # Required reviewers on this environment approve the uploaded what-if.
     environment: ${{ inputs.environment || 'dev' }}
     concurrency:
       group: bicep-deploy-${{ inputs.environment || 'dev' }}
-      cancel-in-progress: false
     permissions:
       contents: read
       id-token: write
@@ -120,19 +141,21 @@ jobs:
       TARGET_ENV: ${{ inputs.environment || 'dev' }}
       RESOURCE_GROUP: ${{ vars.RESOURCE_GROUP }}
     steps:
-      - uses: actions/checkout@PIN_FULL_COMMIT_SHA # v5
+      - uses: actions/download-artifact@PIN_FULL_COMMIT_SHA # v8
         with:
-          persist-credentials: false
-      - uses: azure/login@PIN_FULL_COMMIT_SHA # v2
+          name: compiled
+          path: ${{ runner.temp }}/compiled
+      - uses: azure/login@PIN_FULL_COMMIT_SHA # v3
         with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          client-id: ${{ vars.AZURE_DEPLOY_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       - name: Deploy
-        working-directory: infra
         run: |
+          compiled="$RUNNER_TEMP/compiled"
           az deployment group create \
             --resource-group "$RESOURCE_GROUP" \
             --name "main-$TARGET_ENV-$GITHUB_RUN_ID" \
-            --parameters "parameters/$TARGET_ENV.bicepparam" \
+            --template-file "$compiled/main.json" \
+            --parameters "$compiled/$TARGET_ENV.parameters.json" \
             --output none

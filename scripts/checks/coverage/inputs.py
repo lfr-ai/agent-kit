@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from enum import Enum, unique
+from enum import StrEnum, unique
 from typing import TYPE_CHECKING
 
 from agent_kit.core.errors import DuplicateJSONFieldError
@@ -14,7 +14,7 @@ if TYPE_CHECKING:
 
 
 @unique
-class _CoverageIssue(Enum):
+class _CoverageIssue(StrEnum):
     """Stable diagnostics for invalid inventory structure."""
 
     DUPLICATE_KEY = "duplicate coverage or asset key"

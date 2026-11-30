@@ -79,8 +79,13 @@ hand. Cache encryption does not protect against active same-origin script.
 
 - `SameSite=Lax` or `Strict`, `Secure`, `HttpOnly`, host-only cookies
   (`__Host-` prefix) for the session.
-- Require a CSRF token or a custom request header (for example
-  `X-CSRF: 1`) on unsafe methods; the server rejects requests without it.
+- Require a CSRF token or a custom request header on unsafe methods; the
+  server rejects requests without it. The toolkit runtime BFF returns a
+  per-session `csrf_token` from `GET /auth/me` and requires it as
+  `X-CSRF-Token` plus the exact `Origin` on every unsafe method (logout and
+  API calls). The auth provider sends both on `POST /auth/logout`, and
+  `createAuthFetch` adds the header to trusted unsafe calls from
+  `getCsrfToken: source.csrfToken`, the token of the last session check.
 - Exact CORS allow-lists; never reflect arbitrary origins with credentials.
 - Never change state on `GET`.
 
@@ -102,7 +107,11 @@ the API owner; optional `kit-identity` adds Entra/provider guidance.
 
 The fetch template tracks credential generations so a delayed 401 from the old
 token does not trigger a second renewal after another request already renewed.
-It strips caller-supplied Authorization/CSRF headers for untrusted origins and
+It removes caller-supplied CSRF headers from every request and sets the session
+token only on trusted unsafe methods, so safe and untrusted requests stay
+token-free. With the runtime BFF, renew by re-reading the session
+(`source.loadUser`), which also refreshes the CSRF token used by the retry.
+It strips caller-supplied Authorization headers for untrusted origins and
 disables automatic redirect following. Retry safety still depends on the API:
 an unsafe request must be rejected before effects or carry destination
 idempotency before using this template's automatic replay.

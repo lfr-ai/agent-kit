@@ -100,7 +100,8 @@ def test_ruff_audit_template_selects_complexity_and_key_families() -> None:
     )
     selected = set(config["lint"]["select"])
     assert {"C90", "PL", "S", "B", "UP", "D", "BLE", "TRY", "PTH"} <= selected
-    assert config["lint"]["mccabe"]["max-complexity"] > 0
+    assert config["lint"]["pylint"] == {"max-args": 6}
+    assert "mccabe" not in config["lint"]
     assert "PLR2004" in config["lint"]["per-file-ignores"]["tests/**"]
 
 
@@ -123,7 +124,7 @@ def test_ruff_modernize_template_keeps_behavior_changing_rewrites_manual() -> No
     )
     assert {"UP", "FA"} <= set(config["lint"]["select"])
     assert {"UP042", "UP046", "UP047"} <= set(config["lint"]["unfixable"])
-    assert config["lint"]["pyupgrade"]["keep-runtime-typing"] is False
+    assert not config["lint"].get("pyupgrade", {}).get("keep-runtime-typing")
 
 
 @pytest.mark.parametrize(

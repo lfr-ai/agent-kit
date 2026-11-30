@@ -16,7 +16,7 @@ and evaluation contracts independent of the selected backend.
 | LightRAG | A graph/vector pipeline removes concrete ingestion and retrieval work | Storage isolation, extraction/model versions, ACL and deletion behavior across every derived store; compare against the baseline rather than assuming graph retrieval is better |
 | RAG-Anything | Images, tables, equations or mixed documents require multimodal ingestion | Parser/model compatibility, content size and time limits, source page/region attribution, sandboxed parsing, artifact access controls and multimodal evaluation |
 | LangChain / LlamaIndex | Existing loaders, retrievers or orchestration demonstrably reduce adapter work | Pin the consumer's compatible versions; reuse the delivered adapter contract tests and preserve metadata/authorization at the boundary |
-| Ollama or another local model endpoint | Residency, offline operation or cost requires local inference | Explicit server/model identity, memory/concurrency bounds, transport/auth review and measured quality; a local endpoint is not automatically trusted |
+| Azure OpenAI or Foundry embedding and chat deployments | Retrieval needs embeddings, reranking or multimodal extraction from a model | Pinned deployment and model version, Entra authentication, region and data-zone residency review, quota bounds and measured quality on the evaluation set |
 
 Upstream framework integrations can change between versions. LightRAG's upstream
 documentation includes multimodal support with RAG-Anything; check the chosen
@@ -75,4 +75,4 @@ services, integration tests and the measured decision.
 - [Neo4j GraphRAG Python](https://neo4j.com/docs/neo4j-graphrag-python/current/)
 - [LightRAG](https://github.com/HKUDS/LightRAG)
 - [RAG-Anything](https://github.com/HKUDS/RAG-Anything)
-- [Ollama API](https://docs.ollama.com/api/introduction)
+- [Azure OpenAI embeddings](https://learn.microsoft.com/azure/foundry/openai/how-to/embeddings)

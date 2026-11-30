@@ -1,13 +1,19 @@
 name: agent-kit-ai
 version: "0.1.0"
 license: MIT
-description: Optional AI orchestration, model client, retrieval, queue, and streaming guidance.
+description: AI guidance for agent systems, model clients, retrieval, evaluation, queues and streaming.
+# Deploys native output for GitHub Copilot and Claude Code.
 targets: [copilot, claude]
+# Shipped folders, listed explicitly as apm-policy.yml requires.
 includes: [.apm/instructions/, .apm/prompts/, .apm/skills/]
 dependencies:
+  # Declared inline (registry: false) instead of resolved from the MCP registry, whose entries can move.
   mcp:
+    # The public documentation server, not the authenticated Langfuse data platform server.
     - name: langfuse-docs
       registry: false
       transport: http
       url: https://langfuse.com/api/mcp
+# Applies only when this package is the install root, as in apm:smoke: the empty
+# block turns on APM's approval gate, so dependency hooks and MCP servers need apm approve.
 executables: {}

@@ -74,7 +74,8 @@ export function useUpdateOrderStatus(): UseMutationResult<
 > {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, status }: UpdateStatusVariables) => ordersApi.updateStatus(id, status),
+    mutationFn: ({ id, status }: UpdateStatusVariables) =>
+      ordersApi.updateStatus(id, status),
     onMutate: async ({ id, status }): Promise<UpdateStatusContext> => {
       const { queryKey } = ordersQueries.detail(id);
       // Stop in-flight reads so they cannot overwrite the optimistic value.

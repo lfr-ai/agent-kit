@@ -1,4 +1,5 @@
 rules:
   dependabot-cooldown:
     config:
+      # Holds .github/dependabot.yml to its 14-day cooldown; zizmor alone accepts 7.
       days: 14

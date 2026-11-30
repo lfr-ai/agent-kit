@@ -4,6 +4,7 @@ import ast
 from collections.abc import Generator
 from contextlib import contextmanager
 import io
+import json
 from pathlib import Path
 import re
 import runpy
@@ -13,8 +14,8 @@ import sys
 from types import SimpleNamespace
 import urllib.request
 
-from copier import run_copy
 import pytest
+from tests.integration.starter.rendering import Renders
 import yaml
 
 _ROOT = Path(__file__).resolve().parents[3]
@@ -22,30 +23,17 @@ _COMMIT = "1234567890abcdef1234567890abcdef12345678"
 _PIN = re.compile(r"^[\w.-]+/[\w./-]+@[0-9a-f]{40}$")
 
 
-@pytest.fixture(scope="module")
-def source(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    directory = tmp_path_factory.mktemp("deploy-template")
-    shutil.copyfile(_ROOT / "copier.yml", directory / "copier.yml")
-    shutil.copytree(
-        _ROOT / "packages/starter/template", directory / "packages/starter/template"
-    )
-    return directory
-
-
-def _render(source: Path, iac: str, registry: str | None, ci: str) -> Path:
-    cached = source.parent / f"{source.name}-{iac}-{registry}-{ci}"
-    if not cached.exists():
-        data = {"service": "api", "iac": iac, "ci": ci, "kit_commit": _COMMIT}
-        if registry:
-            data["registry"] = registry
-        run_copy(str(source), cached, data=data, defaults=True, quiet=True)
-    return cached
+def _render(renders: Renders, iac: str, registry: str | None, ci: str) -> Path:
+    data = {"service": "api", "iac": iac, "ci": ci, "kit_commit": _COMMIT}
+    if registry:
+        data["registry"] = registry
+    return renders.shared(data)
 
 
 def _workflows(
-    source: Path, destination: Path, iac: str, registry: str | None = None
+    renders: Renders, destination: Path, iac: str, registry: str | None = None
 ) -> dict[str, dict]:
-    shutil.copytree(_render(source, iac, registry, "github"), destination)
+    shutil.copytree(_render(renders, iac, registry, "github"), destination)
     return {
         path.stem: yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
         for path in (destination / ".github/workflows").glob("*.yml")
@@ -54,9 +42,9 @@ def _workflows(
 
 @pytest.mark.parametrize("iac", ["none", "bicep", "terraform"])
 def test_ci_is_callable_read_only_and_sha_pinned(
-    source: Path, tmp_path: Path, iac: str
+    renders: Renders, tmp_path: Path, iac: str
 ) -> None:
-    workflows = _workflows(source, tmp_path / "consumer", iac)
+    workflows = _workflows(renders, tmp_path / "consumer", iac)
     assert not (tmp_path / "consumer/.azuredevops").exists()
     ci = workflows["ci"]
     assert "workflow_call" in ci["on"]
@@ -72,15 +60,118 @@ def test_ci_is_callable_read_only_and_sha_pinned(
     assert "<reviewed-full-sha>" not in str(ci)
 
 
+@pytest.mark.parametrize("framework", ["fastapi", "django"])
+@pytest.mark.parametrize("web", ["none", "react"])
+@pytest.mark.parametrize("iac", ["none", "bicep", "terraform"])
+def test_selected_web_github_ci_reuses_pinned_bun_gate(
+    renders: Renders, framework: str, web: str, iac: str
+) -> None:
+    project = renders.shared(
+        {
+            "kind": "fullstack",
+            "service": "api",
+            "framework": framework,
+            "web": web,
+            "iac": iac,
+            "kit_commit": _COMMIT,
+        }
+    )
+    workflow = yaml.load(
+        (project / ".github/workflows/ci.yml").read_text(encoding="utf-8"),
+        Loader=yaml.BaseLoader,
+    )
+    assert set(workflow["on"]) == {
+        "pull_request",
+        "push",
+        "workflow_dispatch",
+        "workflow_call",
+    }
+    assert workflow["permissions"] == {}
+    jobs = workflow["jobs"]
+    assert jobs["check"]["with"]["task"] == ("ci:python" if web == "react" else "ci")
+    assert ("web" in jobs) is (web == "react")
+    assert ("infra" in jobs) is (iac != "none")
+    if web == "none":
+        return
+    package = json.loads((project / "web/package.json").read_text(encoding="utf-8"))
+    assert jobs["web"] == {
+        "name": "Web check",
+        "permissions": {"contents": "read"},
+        "uses": f"lfr-ai/agent-kit/.github/workflows/delivery-bun-ci.yml@{_COMMIT}",
+        "with": {
+            "bun-version": package["packageManager"].removeprefix("bun@"),
+            "working-directory": "web",
+            "script": "check",
+        },
+    }
+    readme = (project / "web/README.md").read_text(encoding="utf-8")
+    assert "required" in readme
+    assert "Web check" in readme
+    assert "ci:python" in readme
+
+
+@pytest.mark.parametrize("kind", ["frontend", "fullstack"])
+@pytest.mark.parametrize("iac", ["none", "bicep", "terraform"])
+def test_selected_web_only_github_ci_has_no_api_delivery(
+    renders: Renders, kind: str, iac: str
+) -> None:
+    project = renders.shared(
+        {
+            "kind": kind,
+            "service": "none",
+            "web": "react",
+            "iac": iac,
+            "kit_commit": _COMMIT,
+        }
+    )
+    directory = project / ".github/workflows"
+    assert {path.name for path in directory.glob("*.yml")} == {"ci.yml"}
+    workflow = yaml.load(
+        (directory / "ci.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader
+    )
+    assert set(workflow["jobs"]) == {"check", "web"}
+    assert workflow["jobs"]["check"]["with"]["task"] == "ci:python"
+    web = workflow["jobs"]["web"]
+    assert web["uses"] == (
+        f"lfr-ai/agent-kit/.github/workflows/delivery-bun-ci.yml@{_COMMIT}"
+    )
+    assert web["permissions"] == {"contents": "read"}
+    assert web["with"]["working-directory"] == "web"
+    assert web["with"]["script"] == "check"
+    assert not (project / ".azuredevops").exists()
+    assert not (project / "Dockerfile").exists()
+    assert not (project / "src/app").exists()
+
+
+@pytest.mark.parametrize("commit", ["", "main", "0" * 40])
+def test_selected_web_only_ci_requires_reviewed_commit(
+    renders: Renders, commit: str
+) -> None:
+    with pytest.raises(ValueError, match="reviewed toolkit commit"):
+        renders.shared({"kind": "frontend", "web": "react", "kit_commit": commit})
+
+
+def test_selected_web_only_rejects_azure_devops(renders: Renders) -> None:
+    with pytest.raises(ValueError, match="ci=azure-devops requires service=api"):
+        renders.shared(
+            {
+                "kind": "frontend",
+                "web": "react",
+                "ci": "azure-devops",
+                "kit_commit": _COMMIT,
+            }
+        )
+
+
 @pytest.mark.parametrize("iac", ["bicep", "terraform"])
 def test_ghcr_dispatch_checks_then_builds_once_then_passes_exact_digest_to_delivery(
-    source: Path, tmp_path: Path, iac: str
+    renders: Renders, tmp_path: Path, iac: str
 ) -> None:
-    workflows = _workflows(source, tmp_path / "consumer", iac, "ghcr")
+    workflows = _workflows(renders, tmp_path / "consumer", iac, "ghcr")
     deploy = workflows["deploy"]
     assert set(deploy["on"]) == {"workflow_dispatch"}
     assert deploy["permissions"] == {}
-    assert deploy["concurrency"]["cancel-in-progress"] == "false"
+    assert "cancel-in-progress" not in deploy["concurrency"]
     jobs = deploy["jobs"]
     assert jobs["checks"]["uses"] == "./.github/workflows/ci.yml"
     assert jobs["image"]["needs"] == ["checks", "intent"]
@@ -94,6 +185,9 @@ def test_ghcr_dispatch_checks_then_builds_once_then_passes_exact_digest_to_deliv
     assert jobs["deploy"]["with"]["iac"] == iac
     assert jobs["deploy"]["with"]["environment"] == "${{ inputs.environment }}"
     assert jobs["deploy"]["with"]["runs-on"] == "${{ inputs.runs-on }}"
+    assert jobs["deploy"]["with"]["health-url"] == (
+        "${{ vars[format('AZURE_HEALTH_URL_{0}', inputs.environment)] }}"
+    )
     assert "validate_environment.py" in str(jobs["intent"])
     assert jobs["deploy"]["permissions"] == {
         "contents": "read",
@@ -120,9 +214,9 @@ def test_ghcr_dispatch_checks_then_builds_once_then_passes_exact_digest_to_deliv
 
 @pytest.mark.parametrize("iac", ["bicep", "terraform"])
 def test_acr_dispatch_pushes_by_oidc_and_supports_registry_bootstrap(
-    source: Path, tmp_path: Path, iac: str
+    renders: Renders, tmp_path: Path, iac: str
 ) -> None:
-    workflows = _workflows(source, tmp_path / "consumer", iac)
+    workflows = _workflows(renders, tmp_path / "consumer", iac)
     deploy = workflows["deploy"]
     inputs = deploy["on"]["workflow_dispatch"]["inputs"]
     assert "public-ghcr" not in inputs
@@ -152,6 +246,11 @@ def test_acr_dispatch_pushes_by_oidc_and_supports_registry_bootstrap(
     assert "inputs.registry-bootstrap && needs.image.result == 'skipped'" in condition
     assert "!cancelled()" in condition
     assert jobs["deploy"]["with"]["image"] == "${{ needs.image.outputs.image }}"
+    # A bootstrap deploys no app, so it passes no readiness URL.
+    assert jobs["deploy"]["with"]["health-url"] == (
+        "${{ !inputs.registry-bootstrap && "
+        "vars[format('AZURE_HEALTH_URL_{0}', inputs.environment)] || '' }}"
+    )
     assert jobs["deploy"]["uses"].endswith(f"@{_COMMIT}")
 
     build = workflows["image"]
@@ -173,8 +272,8 @@ def test_acr_dispatch_pushes_by_oidc_and_supports_registry_bootstrap(
     assert "ghcr.io" not in str(build)
 
 
-def _ado(source: Path, destination: Path, iac: str) -> dict[str, dict]:
-    shutil.copytree(_render(source, iac, None, "azure-devops"), destination)
+def _ado(renders: Renders, destination: Path, iac: str) -> dict[str, dict]:
+    shutil.copytree(_render(renders, iac, None, "azure-devops"), destination)
     files = sorted((destination / ".azuredevops/pipelines").glob("*.yml"))
     return {
         path.stem: yaml.safe_load(path.read_text(encoding="utf-8")) for path in files
@@ -190,10 +289,10 @@ def _extends_parameters(template: str) -> set[str]:
 
 @pytest.mark.parametrize("iac", ["none", "bicep", "terraform"])
 def test_azure_devops_extends_pinned_delivery_templates_only(
-    source: Path, tmp_path: Path, iac: str
+    renders: Renders, tmp_path: Path, iac: str
 ) -> None:
     root = tmp_path / "consumer"
-    pipelines = _ado(source, root, iac)
+    pipelines = _ado(renders, root, iac)
     assert not (root / ".github").exists()
     assert not (root / "azure-pipelines.yml").exists()
     expected = {"ci"} | ({"iac", "deploy", "image"} if iac != "none" else set())
@@ -223,6 +322,63 @@ def test_azure_devops_extends_pinned_delivery_templates_only(
         )
 
 
+@pytest.mark.parametrize("framework", ["fastapi", "django"])
+@pytest.mark.parametrize("web", ["none", "react"])
+@pytest.mark.parametrize("iac", ["none", "bicep", "terraform"])
+def test_selected_web_azure_ci_requires_separate_pinned_bun_pipeline(
+    renders: Renders, framework: str, web: str, iac: str
+) -> None:
+    project = renders.shared(
+        {
+            "kind": "fullstack",
+            "service": "api",
+            "framework": framework,
+            "web": web,
+            "iac": iac,
+            "ci": "azure-devops",
+            "kit_commit": _COMMIT,
+        }
+    )
+    pipelines = {
+        path.stem: yaml.safe_load(path.read_text(encoding="utf-8"))
+        for path in (project / ".azuredevops/pipelines").glob("*.yml")
+    }
+    assert not (project / ".github").exists()
+    assert ("ci-web" in pipelines) is (web == "react")
+    assert pipelines["ci"]["extends"]["parameters"]["task"] == (
+        "ci:python" if web == "react" else "ci"
+    )
+    if web == "none":
+        return
+    pipeline = pipelines["ci-web"]
+    assert set(pipeline) == {"trigger", "pr", "resources", "extends"}
+    assert pipeline["trigger"] == {"branches": {"include": ["main"]}}
+    assert pipeline["pr"] == {"branches": {"include": ["main"]}}
+    assert pipeline["resources"] == pipelines["ci"]["resources"]
+    assert pipeline["resources"]["repositories"][0]["ref"] == _COMMIT
+    template = pipeline["extends"]["template"]
+    assert template == "packages/delivery/azure-devops/extends/bun-ci.yml@delivery"
+    parameters = pipeline["extends"]["parameters"]
+    assert set(parameters) <= _extends_parameters(template)
+    package = json.loads((project / "web/package.json").read_text(encoding="utf-8"))
+    assert parameters == {
+        "bunVersion": package["packageManager"].removeprefix("bun@"),
+        "bunSha256": "$(BUN_SHA256)",
+        "workingDirectory": "web",
+        "script": "check",
+    }
+    readme = (project / "web/README.md").read_text(encoding="utf-8")
+    for text in (
+        ".azuredevops/pipelines/ci-web.yml",
+        "required build validation",
+        "Azure Repos",
+        "BUN_SHA256",
+        "SHASUMS256.txt",
+        "ci:python",
+    ):
+        assert text in readme
+
+
 def _assert_named_builder_is_removed(inline: str) -> None:
     """Self-hosted agents must not keep a BuildKit builder after the job."""
     assert "buildx create --use" not in inline
@@ -235,9 +391,9 @@ def _assert_named_builder_is_removed(inline: str) -> None:
 
 @pytest.mark.parametrize("iac", ["bicep", "terraform"])
 def test_azure_devops_deploy_and_image_target_one_environment_registry(
-    source: Path, tmp_path: Path, iac: str
+    renders: Renders, tmp_path: Path, iac: str
 ) -> None:
-    pipelines = _ado(source, tmp_path / "consumer", iac)
+    pipelines = _ado(renders, tmp_path / "consumer", iac)
     deploy = pipelines["deploy"]
     assert deploy["trigger"] == "none"
     assert deploy["pr"] == "none"
@@ -248,14 +404,26 @@ def test_azure_devops_deploy_and_image_target_one_environment_registry(
     assert parameters["iac"] == iac
     assert parameters["${{ if parameters.registryBootstrap }}"] == {"image": ""}
     assert parameters["${{ else }}"] == {"image": "${{ parameters.image }}"}
+    # One naming pattern selects each stage's deploy connection; the image
+    # pipeline uses the separate image connection.
+    assert parameters["serviceConnection"] == "azure-deploy-{environment}"
     (environment,) = parameters["environments"]
-    assert environment["serviceConnection"] == "azure-${{ parameters.environment }}"
+    assert "serviceConnection" not in environment
+    assert environment["name"] == "${{ parameters.environment }}"
     assert ("resourceGroup" in environment) == (iac == "bicep")
     assert ("tfstateStorageAccount" in environment) == (iac == "terraform")
+    # The delivery step skips its readiness check only when healthUrl is empty,
+    # and a registry bootstrap has no app to check.
+    condition = (
+        "${{ if and(ne(parameters.healthUrl, 'none'), "
+        "not(parameters.registryBootstrap)) }}"
+    )
+    assert environment[condition] == {"healthUrl": "${{ parameters.healthUrl }}"}
     runtime = {parameter["name"]: parameter for parameter in deploy["parameters"]}
     assert runtime["environment"]["values"] == ["dev", "test", "staging", "prod"]
     assert runtime["registryBootstrap"]["default"] is False
     assert runtime["pool"]["default"] == "hosted"
+    assert runtime["healthUrl"]["default"] == "none"
 
     image = pipelines["image"]
     assert image["trigger"] == "none"
@@ -267,7 +435,9 @@ def test_azure_devops_deploy_and_image_target_one_environment_registry(
     assert "--print-registry" in steps[1]["bash"]
     push = steps[2]
     assert push["task"] == "AzureCLI@2"
-    assert push["inputs"]["azureSubscription"] == "azure-${{ parameters.environment }}"
+    assert push["inputs"]["azureSubscription"] == (
+        "azure-image-${{ parameters.environment }}"
+    )
     assert "az acr login" in push["inputs"]["inlineScript"]
     _assert_named_builder_is_removed(push["inputs"]["inlineScript"])
     executable = _bash()
@@ -283,35 +453,29 @@ def test_azure_devops_deploy_and_image_target_one_environment_registry(
         assert result.returncode == 0, result.stderr
 
 
-def test_azure_devops_deployment_rejects_public_ghcr(
-    source: Path, tmp_path: Path
-) -> None:
+def test_azure_devops_deployment_rejects_public_ghcr(renders: Renders) -> None:
     with pytest.raises(ValueError, match="ACR only"):
-        run_copy(
-            str(source),
-            tmp_path / "consumer",
-            data={
+        renders.shared(
+            {
                 "service": "api",
                 "iac": "bicep",
                 "registry": "ghcr",
                 "ci": "azure-devops",
                 "kit_commit": _COMMIT,
-            },
-            defaults=True,
-            quiet=True,
+            }
         )
 
 
 @pytest.mark.parametrize("iac", ["bicep", "terraform"])
 def test_registry_reader_returns_only_the_environment_registry(
-    source: Path, tmp_path: Path, iac: str
+    renders: Renders, tmp_path: Path, iac: str
 ) -> None:
     root = tmp_path / "consumer"
-    shutil.copytree(_render(source, iac, None, "github"), root)
+    shutil.copytree(_render(renders, iac, None, "github"), root)
     namespace = runpy.run_path(str(root / "scripts/validate_environment.py"))
     extension = "bicepparam" if iac == "bicep" else "tfvars"
     path = root / "infra" / f"dev.{extension}"
-    stage = path.read_text().replace(
+    stage = path.read_text(encoding="utf-8").replace(
         "REPLACE_WITH_RESOURCE_GROUP_ARM_ID",
         "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/app",
     )
@@ -329,8 +493,10 @@ def test_registry_reader_returns_only_the_environment_registry(
             namespace["registry_server"]("dev", root)
 
 
-def test_standalone_image_behavior_is_preserved(source: Path, tmp_path: Path) -> None:
-    workflows = _workflows(source, tmp_path / "consumer", "none")
+def test_standalone_image_behavior_is_preserved(
+    renders: Renders, tmp_path: Path
+) -> None:
+    workflows = _workflows(renders, tmp_path / "consumer", "none")
     assert "deploy" not in workflows
     image = workflows["image"]
     assert set(image["on"]) == {"push", "workflow_dispatch", "workflow_call"}
@@ -348,10 +514,10 @@ def test_standalone_image_behavior_is_preserved(source: Path, tmp_path: Path) ->
 
 @pytest.mark.parametrize("registry", ["acr", "ghcr"])
 def test_rendered_workflows_with_installed_actionlint(
-    source: Path, tmp_path: Path, registry: str
+    renders: Renders, tmp_path: Path, registry: str
 ) -> None:
     root = tmp_path / "consumer"
-    _workflows(source, root, "bicep", registry)
+    _workflows(renders, root, "bicep", registry)
     executable = shutil.which("actionlint")
     if not executable:
         pytest.skip("Installed actionlint unavailable; no installation attempted")
@@ -380,10 +546,10 @@ def test_rendered_workflows_with_installed_actionlint(
     ],
 )
 def test_rendered_workflows_pass_permission_policy(
-    source: Path, tmp_path: Path, iac: str, registry: str | None
+    renders: Renders, tmp_path: Path, iac: str, registry: str | None
 ) -> None:
     root = tmp_path / "consumer"
-    _workflows(source, root, iac, registry)
+    _workflows(renders, root, iac, registry)
     result = subprocess.run(  # noqa: S603 - trusted offline repository policy checker
         [
             sys.executable,
@@ -403,9 +569,9 @@ def test_rendered_workflows_pass_permission_policy(
 
 @pytest.mark.parametrize("access", ["public", "private", "different-digest"])
 def test_digest_pull_check_never_uses_deploy_or_package_credentials(
-    source: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, access: str
+    renders: Renders, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, access: str
 ) -> None:
-    workflows = _workflows(source, tmp_path / "consumer", "bicep", "ghcr")
+    workflows = _workflows(renders, tmp_path / "consumer", "bicep", "ghcr")
     script = workflows["deploy"]["jobs"]["pullable"]["steps"][0]["run"]
     digest = "sha256:" + "a" * 64
     monkeypatch.setenv("IMAGE", f"ghcr.io/example/app@{digest}")
@@ -457,9 +623,9 @@ def _bash() -> str:
 @pytest.mark.parametrize("registry", ["acr", "ghcr"])
 @pytest.mark.parametrize("iac", ["bicep", "terraform"])
 def test_bash_workflow_scripts_parse_without_execution(
-    source: Path, tmp_path: Path, iac: str, registry: str
+    renders: Renders, tmp_path: Path, iac: str, registry: str
 ) -> None:
-    workflows = _workflows(source, tmp_path / "consumer", iac, registry)
+    workflows = _workflows(renders, tmp_path / "consumer", iac, registry)
     executable = _bash()
     scripts = [
         step["run"]

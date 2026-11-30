@@ -87,9 +87,10 @@ _SECTION_HEADER = re.compile(
     r"|References|See Also|Keyword Args|Other Parameters):\s*$",
     re.MULTILINE,
 )
+# Atomic subscript groups keep matching linear on long, unbalanced prefixes.
 _TYPED_SECTION_PREFIX = re.compile(
-    r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*(?:\[.*\])?"
-    r"(?:\s*\|\s*[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*(?:\[.*\])?)*\Z"
+    r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*(?>\[.*\])?"
+    r"(?:\s*\|\s*[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*(?>\[.*\])?)*\Z"
 )
 _REFERENCE_SECTIONS = frozenset({"Example", "Examples", "References", "See Also"})
 _INDENTED_ARGS_HEADER = re.compile(r"^[ \t]+Args:\s*$", re.MULTILINE)

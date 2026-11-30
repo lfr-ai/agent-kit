@@ -1,15 +1,13 @@
 # Temporal runtime, verification and sources
 
-Researched 2026-11-02 using unauthenticated public documentation and SDK source.
-The package was empty apart from its manifest at inspection. No third-party
-skill bodies, archives or license notices were present to preserve; these
-instructions and templates are original, with links rather than vendored text.
+Researched 2026-11-02 against public documentation and SDK source; rechecked
+2026-11-24 (temporalio 1.36.1). Templates are original, with links rather than
+vendored text.
 
 ## Runtime boundaries
 
 Python is primary. TypeScript users should use the existing TypeScript codebase,
-typed SDK APIs and its workflow-isolation rules; no JavaScript examples or new
-toolkit dependency are needed. Bun may run a consumer's TypeScript checks, but
+typed SDK APIs and its workflow-isolation rules. Bun may run a consumer's TypeScript checks, but
 Temporal's TypeScript worker runtime is Node.js-supported: do not infer Bun
 worker/native bridge compatibility from successful Bun tests. Verify the SDK's
 supported runtime matrix before choosing a worker host.
@@ -40,7 +38,7 @@ already committed external effect.
 | Deployment change | Pinned runs keep old workers; Auto-Upgrade requires replay-safe patch/version strategy |
 
 `execution_policy.py` raises `InvalidPolicyError` for nonpositive durations/attempts,
-heartbeat not below the attempt timeout, attempt budget above total budget or
+a set heartbeat timeout not below the attempt timeout, attempt budget above total budget or
 incoherent retry delays. It is preflight, not a simulator; queue time consumes
 schedule-to-close, and that timeout may cut retries short.
 
@@ -60,8 +58,7 @@ new run and coordinate outstanding handlers first.
 
 ## Verification ladder
 
-1. Toolkit: run the two focused repo guard files with the existing interpreter.
-   The stdlib policy tests exercise accepted/rejected timeout configurations and
+1. Stdlib policy: test accepted/rejected timeout configurations and
    the pure Activity effect policy's first execution, committed-receipt reuse
    after a lost response, conflicting payload/key and blank-key rejection.
    `effect_policy.py.template` raises `InvalidEffectRequestError` for a blank
@@ -73,15 +70,14 @@ new run and coordinate outstanding handlers first.
    close the effect-committed/receipt-not-written window.
    The thin Activity adapter maps both policy errors to safe non-retryable
    `ApplicationError` types, preserving the cause with `from`.
-2. Consumer: copy `test_temporal_behavior.py.template` without `.template`, then
-   `python -m unittest -v test_temporal_behavior` using the already reviewed SDK.
-   The time-skipping test environment starts a local test server and may download
-   it. Pre-provision an approved binary for offline CI.
-   Exact focused commands (documented, **not run here**):
+2. SDK: copy `test_temporal_behavior.py.template` without `.template` and run
+   it with pytest and pytest-asyncio against the reviewed SDK. The time-skipping
+   test environment starts a local test server and may download it.
+   Pre-provision an approved binary for offline CI. Focused commands:
 
    ```text
-   python -m unittest -v test_temporal_behavior.TemporalBehaviorTests.test_retry_and_replay
-   python -m unittest -v test_temporal_behavior.TemporalBehaviorTests.test_cancel_timer
+   pytest -v test_temporal_behavior.py::test_retry_and_replay
+   pytest -v test_temporal_behavior.py::test_cancel_timer
    ```
 
 3. Add ActivityEnvironment tests for injected vendor failures and heartbeat
@@ -98,8 +94,7 @@ new run and coordinate outstanding handlers first.
    An in-memory set or an SDK syntax test proves none of these.
 
 SDK/server, destination idempotency, heartbeat cancellation and deployment
-runtime are **unverified in this toolkit**. No vendor runtime was installed or
-test-server download performed.
+runtime remain **unverified** until steps 2-5 run in the consumer.
 
 ## Security and LLM integration
 
@@ -125,8 +120,7 @@ Official [Develop with AI](https://docs.temporal.io/with-ai) explicitly advertis
 `https://temporal.mcp.kapa.ai` over HTTP with **MCP OAuth authentication**.
 Confirmed from public docs on 2026-11-02; no credentials or authenticated MCP
 session were used. A client must support MCP OAuth; anonymous tool access and
-native-client compatibility were not tested. Parent owns MCP manifests/tables.
-Do not add an invented `/mcp` suffix or confuse this documentation server with
+native-client compatibility were not tested. Do not add an invented `/mcp` suffix or confuse this documentation server with
 Temporal's separate application MCP integration.
 
 ## Primary sources and SDK tests

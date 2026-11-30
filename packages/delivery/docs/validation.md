@@ -23,7 +23,7 @@ absolute paths when using
 `task -t packages/delivery/Taskfile.yml`.
 
 For a relocated package, invoke its `check.py` with an explicit `--workflow-root`
-pointing to the directory containing the five reviewed canonical workflows.
+pointing to the directory containing the six reviewed canonical workflows.
 Missing workflows fail both validation and catalog generation. There is no
 fallback to a source checkout or package-local workflow copy.
 
@@ -33,8 +33,9 @@ The checker enforces strict JSON/YAML, exact delivery source inventories, templa
 containment and parameter contracts, read-only permissions, immutable action
 pins, the one reviewed source-bound composite action, safe shell interpolation,
 Renovate approvals, local links and catalog freshness. It rejects a skipped,
-unlocked or replaced Python Task gate. [Source ownership](integration.md)
-defines catalog path resolution.
+unlocked or replaced Python Task gate, and any `bun install` or `bun i` command
+in a shell script other than exactly `bun install --frozen-lockfile --ignore-scripts`.
+[Source ownership](integration.md) defines catalog path resolution.
 
 For the [Azure deployment](deploy.md) workflow, the checker requires:
 

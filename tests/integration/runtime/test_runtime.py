@@ -10,10 +10,9 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient, Response
 import pytest
 from starlette.exceptions import HTTPException
+from tests.integration.runtime.probes import run_isolated
 
 from platform_kit_runtime import ProbeUnavailableError, RuntimeConfig, create_app
-
-pytestmark = pytest.mark.integration
 
 _PRIVATE = "synthetic-secret-user@example.invalid"
 
@@ -59,6 +58,27 @@ def assert_problem(*, response: Response, status: int, code: str) -> None:
     assert UUID(body["instance"].removeprefix("urn:uuid:")).version == 4
     assert _PRIVATE not in response.text
     assert "Traceback" not in response.text
+
+
+def test_runtime_submodules_import_without_the_fastapi_composition_root() -> None:
+    script = """
+import sys
+import platform_kit_runtime.core.readiness
+from platform_kit_runtime import ProbeUnavailableError, ReadinessProbe, RuntimeConfig
+assert 'fastapi' not in sys.modules, 'importing the runtime package loaded FastAPI'
+try:
+    import platform_kit_runtime
+    platform_kit_runtime.missing_name
+except AttributeError as error:
+    assert 'missing_name' in str(error)
+else:
+    raise AssertionError('unknown package attribute did not raise AttributeError')
+from platform_kit_runtime import create_app
+assert create_app.__module__ == 'platform_kit_runtime.composition'
+assert 'fastapi' in sys.modules
+"""
+    result = run_isolated(script)
+    assert result.returncode == 0, result.stderr
 
 
 def test_liveness_never_calls_probes() -> None:

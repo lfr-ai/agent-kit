@@ -129,7 +129,11 @@ def _policy_section_valid(
 
 
 def policy_mapping(value: object, path: str, findings: list[Finding]) -> bool:
-    """Require the exact released strict policy contract."""
+    """Require the effective contract, allowing APM's false transitive-trust default."""
+    if is_json_object(value):
+        mcp = value.get("mcp")
+        if is_json_object(mcp) and "trust_transitive" not in mcp:
+            value = {**value, "mcp": {**mcp, "trust_transitive": False}}
     top = exact_mapping(value, set(POLICY), path, findings)
     if top is None:
         return False

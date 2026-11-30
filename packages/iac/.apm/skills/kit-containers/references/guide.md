@@ -62,6 +62,7 @@
 - [Node.js Dockerfile](../assets/templates/Dockerfile.node.template)
 - [.dockerignore](../assets/templates/dockerignore.template)
 - [Compose](../assets/templates/compose.yaml.template)
+- [Compose development override](../assets/templates/compose.override.yaml.template)
 - [Hadolint configuration](../assets/templates/hadolint.yaml.template)
 
 Every `PIN_IMAGE_DIGEST` placeholder must be replaced with a reviewed digest;

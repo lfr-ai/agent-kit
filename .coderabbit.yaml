@@ -1,43 +1,42 @@
 reviews:
-  profile: "assertive"
-  request_changes_workflow: false
-  allow_author_approval: false
+  profile: "assertive" # Prefer direct, actionable review feedback.
   path_filters:
-    # Tool-owned locks and generated projections are checked by repository gates;
-    # review the canonical source instead of duplicating generated findings.
-    - "!uv.lock"
-    - "!bun.lock"
     - "!apm.lock.yaml"
-    - "!.agents/skills/**"
     - "!.agents/agentic-setup/native-lock.json"
-    - "!.claude/skills/**"
-    - "!.claude/rules/**"
+    - "!.agents/agentic-setup/profile-lock.json"
+    - "!.agents/skills/**"
     - "!.claude/agents/**"
+    - "!.claude/rules/**"
+    - "!.claude/skills/**"
     - "!.github/agents/**"
     - "!.github/instructions/**"
+    - "!profiles/**"
   path_instructions:
     - path: "**/*.py"
       instructions: |
         Treat violations of AGENTS.md and Python instructions as blocking:
-        Any or casts, magic numbers, hidden failures, boundary violations,
+        `Any` or `cast()`, magic numbers, hidden failures, boundary violations,
         suppressed complexity limits, and behavior changes without focused tests.
     - path: ".vscode/**"
       instructions: |
         Treat machine-specific paths, automatic installs, unsafe approvals,
         and MCP autostart as blocking. Require alignment with Taskfile.yml,
         root tool configuration, and docs/editor.md.
-    - path: "{.github/**,.pre-commit-config.yaml,Taskfile.yml,pyproject.toml,tox.ini,package.json,.devcontainer/**,.mcp.json}"
+    - path: "{.github/**,.pre-commit-config.yaml,Taskfile.yml,pyproject.toml,\
+        tox.ini,package.json,.devcontainer/**,.mcp.json}"
       instructions: |
         Treat floating versions as blocking: actions must use full commit SHAs,
         hooks frozen commits, images digests, and tools exact versions. Flag new
         permissions, secrets, package runners (npx, uvx, bunx), or unlocked installs.
+
+  # Disable other Python linters; Ruff handles linting.
   tools:
-    # Every other hosted tool is enabled by default and complements local gates.
     flake8:
-      enabled: false # Ruff owns these Python diagnostics in ruff.toml.
+      enabled: false
     pylint:
-      enabled: false # Ruff and the AST convention gate own these diagnostics.
+      enabled: false
 
 knowledge_base:
+  # Learnings from this repository's reviews are not shared elsewhere.
   learnings:
     scope: "local"

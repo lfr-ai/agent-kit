@@ -9,7 +9,6 @@ permissions:
 
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: false
 
 jobs:
   verify:
@@ -17,7 +16,7 @@ jobs:
     # The reusable verification includes the OIDC coverage upload job.
     permissions:
       contents: read
-      id-token: write
+      id-token: write # Granted to the called workflow's Codecov upload job only.
     with:
       release-tag: ${{ github.ref_name }}
 
@@ -29,9 +28,9 @@ jobs:
     timeout-minutes: 15
     environment: release
     permissions:
-      contents: write
-      id-token: write
-      attestations: write
+      contents: write # Create the draft release and upload its assets.
+      id-token: write # Sign the build provenance attestation.
+      attestations: write # Store the attestation.
     # Consumes verified artifacts only; the tagged verify gate already checked
     # release readiness and publication owners, so no repository code runs here.
     steps:
@@ -56,4 +55,6 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          gh release create "$RELEASE_TAG" artifacts/*.whl artifacts/*.tar.gz artifacts/*.zip artifacts/SHA256SUMS --verify-tag --draft --prerelease --generate-notes
+          gh release create "$RELEASE_TAG" \
+            artifacts/*.whl artifacts/*.tar.gz artifacts/*.zip artifacts/SHA256SUMS \
+            --verify-tag --draft --prerelease --generate-notes

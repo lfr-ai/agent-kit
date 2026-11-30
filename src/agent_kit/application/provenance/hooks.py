@@ -105,11 +105,17 @@ def _hook_projections(
                         "command": f'python3 "${{CLAUDE_PROJECT_DIR}}/{base}"',
                         "powershell": f"python $env:CLAUDE_PROJECT_DIR/{base}",
                         "timeout": entry["timeoutSec"],
+                        **_failure_policy(entry),
                     }
                 ],
             }
         )
     return {"version": 1, "hooks": {"preToolUse": copilot}}, claude
+
+
+def _failure_policy(entry: JSONObject) -> JSONObject:
+    """Return the optional ``onFailure`` field, which APM copies to Claude unchanged."""
+    return {"onFailure": entry["onFailure"]} if "onFailure" in entry else {}
 
 
 def _expected_hooks(

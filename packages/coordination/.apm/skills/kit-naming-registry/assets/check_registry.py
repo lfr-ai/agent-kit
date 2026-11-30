@@ -128,12 +128,12 @@ class Snapshot:
     Attributes:
         value: Wire value.
         deprecated: Whether the entry carries a deprecation.
-        remove_after: Version after which removal is allowed, or empty.
+        remove_after: Version after which removal is allowed, or ``None``.
     """
 
     value: str
     deprecated: bool
-    remove_after: str
+    remove_after: str | None
 
 
 def load_json(path: Path, duplicates: list[str]) -> object:
@@ -303,6 +303,12 @@ def _text(item: dict[str, object], key: str) -> str:
     return value if isinstance(value, str) else ""
 
 
+def _optional_text(item: dict[str, object], key: str) -> str | None:
+    """Return a string field, or ``None`` when it is absent or mistyped."""
+    value = item.get(key)
+    return value if isinstance(value, str) else None
+
+
 def _objects(value: object) -> list[dict[str, object]]:
     """Return the JSON objects of ``value`` in order; empty when it is not a list."""
     if not isinstance(value, list):
@@ -442,7 +448,7 @@ def _index(document: object) -> dict[tuple[str, str], Snapshot]:
             index[_text(group, "name"), _text(entry, "name")] = Snapshot(
                 value=_text(entry, "value"),
                 deprecated=isinstance(raw, dict),
-                remove_after=_text(details, "remove_after"),
+                remove_after=_optional_text(details, "remove_after"),
             )
     return index
 

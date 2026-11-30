@@ -4,10 +4,10 @@ from collections.abc import Iterator
 import os
 from pathlib import Path
 import sys
-from urllib.parse import unquote
 
-from agent_kit.core.text import markdown_link_targets
 from agent_kit.infrastructure.catalog import ROOT_DOCUMENTS
+from scripts.checks.filesystem import is_link
+from scripts.checks.markdown import local_link_targets
 
 _ROOT = Path(__file__).resolve().parent.parent.parent
 _EXCLUDED_PARTS = {
@@ -69,7 +69,7 @@ def _documentation_paths(root: Path) -> Iterator[Path]:
         directories[:] = [
             name
             for name in directories
-            if name not in _EXCLUDED_PARTS and not (Path(current) / name).is_symlink()
+            if name not in _EXCLUDED_PARTS and not is_link(Path(current) / name)
         ]
         for name in files:
             in_scope = Path(current) != root or name in ROOT_DOCUMENTS
@@ -96,17 +96,10 @@ def check(root: Path) -> list[str]:
         elif ".template." not in path.name:
             failures.extend(
                 f"{path.relative_to(root)}: missing link {target}"
-                for target in _local_targets(path.read_text(encoding="utf-8"))
+                for target in local_link_targets(path.read_text(encoding="utf-8"))
                 if not (path.parent / target).exists()
             )
     return failures
-
-
-def _local_targets(text: str) -> Iterator[str]:
-    """Yield decoded local link targets, skipping web, mail and anchor links."""
-    for target in markdown_link_targets(text):
-        if not target.startswith(("https://", "http://", "mailto:", "#")):
-            yield unquote(target.partition("#")[0])
 
 
 def main() -> int:

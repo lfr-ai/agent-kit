@@ -1,0 +1,164 @@
+name: Delivery existing Container App
+
+# Updates only an existing platform-owned Container App. The caller builds and pushes the image;
+# this workflow receives the immutable digest and existing-target values from the caller. Azure
+# identity variables come from the protected GitHub environment. See packages/delivery/docs/deploy.md.
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: Protected GitHub environment providing Azure tenant/subscription identifiers and OIDC trust.
+        type: string
+        required: true
+      runs-on:
+        description: Linux runner label with Bash, Azure CLI and curl; use an in-network runner for private targets.
+        type: string
+        required: true
+      registry:
+        description: Hostname of the existing ACR that contains image; no scheme or repository path.
+        type: string
+        required: true
+      resource-group:
+        description: Existing platform-owned resource group containing the Container App.
+        type: string
+        required: true
+      container-app:
+        description: Name of the existing platform-owned Azure Container App.
+        type: string
+        required: true
+      image:
+        description: Exact existing-ACR registry/repository@sha256 digest built and pushed by the caller.
+        type: string
+        required: true
+      client-id:
+        description: Deployment-only Azure client ID validated by the caller's protected environment job.
+        type: string
+        required: true
+      health-url:
+        description: HTTPS readiness URL reachable from the selected runner.
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: delivery-existing-container-app-${{ inputs.environment }}
+
+jobs:
+  deploy:
+    name: Update existing Container App
+    if: >-
+      github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+      && github.event_name != 'pull_request_target'
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 10
+    environment:
+      name: ${{ inputs.environment }}
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Validate inputs
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
+          IMAGE: ${{ inputs.image }}
+          RESOURCE_GROUP: ${{ inputs.resource-group }}
+          CONTAINER_APP: ${{ inputs.container-app }}
+          ACR_LOGIN_SERVER: ${{ inputs.registry }}
+          HEALTH_URL: ${{ inputs.health-url }}
+          CLIENT_ID: ${{ inputs.client-id }}
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref }}
+          HEAD_REPOSITORY: >-
+            ${{ github.event.pull_request.head.repo.full_name
+            || github.event.workflow_run.head_repository.full_name || github.repository }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          name_pattern='^[a-z0-9][a-z0-9_-]{0,31}$'
+          group_pattern='^[-_.()A-Za-z0-9]{0,89}[-_()A-Za-z0-9]$'
+          app_pattern='^[a-z0-9][a-z0-9-]{0,30}[a-z0-9]$'
+          acr_pattern='^[a-z0-9][a-z0-9.-]*[a-z0-9]$'
+          image_pattern='^[A-Za-z0-9.-]+(/[A-Za-z0-9._/-]+)@sha256:[0-9a-f]{64}$'
+          [[ "$REF_NAME" == refs/heads/main ]] || fail "Only refs/heads/main may deploy"
+          [[ "$EVENT_NAME" != pull_request && "$EVENT_NAME" != pull_request_target ]] ||
+            fail "Pull-request runs must not deploy"
+          [[ "$HEAD_REPOSITORY" == "$GITHUB_REPOSITORY" ]] ||
+            fail "Runs started from fork ${HEAD_REPOSITORY} must not deploy"
+          [[ "$ENVIRONMENT" =~ $name_pattern ]] ||
+            fail "environment must be 1-32 lowercase letters, digits, '-' or '_'"
+          [[ "$RESOURCE_GROUP" =~ $group_pattern ]] ||
+            fail "resource-group must be a valid existing resource group name"
+          [[ "$CONTAINER_APP" =~ $app_pattern ]] ||
+            fail "container-app must be a valid existing Container App name"
+          [[ "$ACR_LOGIN_SERVER" =~ $acr_pattern ]] ||
+            fail "registry must be an ACR hostname"
+          [[ "$IMAGE" =~ $image_pattern ]] ||
+            fail "image must be an exact registry/repository@sha256 digest"
+          image_registry="${IMAGE%%/*}"
+          [[ "$image_registry" == "$ACR_LOGIN_SERVER" ]] ||
+            fail "image registry must match registry"
+          [[ "$HEALTH_URL" =~ ^https://[^[:space:]@]+$ ]] ||
+            fail "health-url must be an HTTPS URL without embedded credentials"
+          guid_pattern='^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$'
+          [[ "$CLIENT_ID" =~ $guid_pattern && "$AZURE_TENANT_ID" =~ $guid_pattern &&
+            "$AZURE_SUBSCRIPTION_ID" =~ $guid_pattern ]] ||
+            fail "client-id, AZURE_TENANT_ID and AZURE_SUBSCRIPTION_ID must be Azure GUIDs"
+          # Job-scoped Azure CLI profile: credentials never persist on self-hosted runners.
+          echo "AZURE_CONFIG_DIR=${RUNNER_TEMP}/azure-cli" >> "$GITHUB_ENV"
+
+      - name: Azure login
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ inputs.client-id }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Verify target and update image
+        env:
+          IMAGE: ${{ inputs.image }}
+          RESOURCE_GROUP: ${{ inputs.resource-group }}
+          CONTAINER_APP: ${{ inputs.container-app }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          if ! az containerapp show \
+            --resource-group "$RESOURCE_GROUP" \
+            --name "$CONTAINER_APP" \
+            --query name --output tsv >/dev/null; then
+            fail "The configured Container App does not exist or is not accessible"
+          fi
+          mode="$(az containerapp show \
+            --resource-group "$RESOURCE_GROUP" \
+            --name "$CONTAINER_APP" \
+            --query properties.configuration.activeRevisionsMode --output tsv)"
+          [[ "${mode,,}" == single ]] ||
+            fail "Only an existing single-revision Container App is supported"
+          az containerapp update \
+            --resource-group "$RESOURCE_GROUP" \
+            --name "$CONTAINER_APP" \
+            --image "$IMAGE" \
+            --output none
+
+      - name: Check health
+        env:
+          HEALTH_URL: ${{ inputs.health-url }}
+          HEALTH_RETRIES: "10"
+        run: |
+          set -euo pipefail
+          for ((attempt = 1; attempt <= HEALTH_RETRIES; attempt++)); do
+            status="$(curl --silent --output /dev/null --write-out '%{http_code}' \
+              --max-time 10 "$HEALTH_URL" 2>/dev/null || true)"
+            if [[ "$status" =~ ^2[0-9][0-9]$ ]]; then
+              exit 0
+            fi
+            if (( attempt < HEALTH_RETRIES )); then sleep 15; fi
+          done
+          echo "::error::Existing Container App did not become healthy within the bounded readiness window"
+          exit 1

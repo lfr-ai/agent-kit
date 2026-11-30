@@ -1,0 +1,353 @@
+/* Design tokens as CSS custom properties, adapted from the component library.
+ * Components use semantic tokens (--color-action-bg), never palette values, so
+ * themes swap in one place. light-dark() follows color-scheme: the system
+ * preference by default, or the data-theme override from the theme toggle.
+ * Contrast targets: text 4.5:1, large text and UI boundaries 3:1 (WCAG 2.2 AA).
+ */
+
+:root {
+  color-scheme: light dark;
+
+  /* Palette: raw values, used only by the semantic layer below. */
+  --palette-blue-200: #bfdbfe;
+  --palette-blue-300: #93c5fd;
+  --palette-blue-600: #1d4ed8;
+  --palette-blue-700: #1e40af;
+  --palette-red-300: #fca5a5;
+  --palette-red-600: #b91c1c;
+  --palette-gray-50: #f9fafb;
+  --palette-gray-100: #f3f4f6;
+  --palette-gray-200: #e5e7eb;
+  --palette-gray-300: #d1d5db;
+  --palette-gray-400: #9ca3af;
+  --palette-gray-600: #4b5563;
+  --palette-gray-700: #374151;
+  --palette-gray-800: #1f2937;
+  --palette-gray-900: #111827;
+  --palette-white: #ffffff;
+
+  /* Semantic colors: light value first, dark value second. */
+  --color-text: light-dark(var(--palette-gray-900), var(--palette-gray-100));
+  --color-text-muted: light-dark(var(--palette-gray-600), var(--palette-gray-300));
+  --color-surface: light-dark(var(--palette-white), var(--palette-gray-900));
+  --color-surface-subtle: light-dark(var(--palette-gray-50), var(--palette-gray-800));
+  --color-border: light-dark(var(--palette-gray-600), var(--palette-gray-400));
+  --color-border-subtle: light-dark(var(--palette-gray-200), var(--palette-gray-700));
+  --color-action-bg: light-dark(var(--palette-blue-600), var(--palette-blue-300));
+  --color-action-bg-hover: light-dark(var(--palette-blue-700), var(--palette-blue-200));
+  --color-action-text: light-dark(var(--palette-white), var(--palette-gray-900));
+  --color-link: light-dark(var(--palette-blue-600), var(--palette-blue-300));
+  --color-error-text: light-dark(var(--palette-red-600), var(--palette-red-300));
+  --color-focus-ring: light-dark(var(--palette-blue-600), var(--palette-blue-300));
+  --shadow-raised: 0 4px 16px rgb(0 0 0 / 15%);
+
+  /* Spacing scale (4px base) and sizing. */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  /* WCAG 2.5.8 minimum target is 24px; 44px is a comfortable touch default. */
+  --size-target-min: 1.5rem;
+  --size-target-comfortable: 2.75rem;
+  --size-avatar: 2rem;
+  --size-content: 64rem;
+
+  /* Typography. */
+  --font-family-base: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-size-sm: 0.875rem;
+  --font-size-md: 1rem;
+  --font-size-lg: 1.25rem;
+  --line-height-base: 1.5;
+
+  /* Shape and motion. */
+  --radius-sm: 0.25rem;
+  --radius-md: 0.5rem;
+  --radius-full: 999px;
+  --focus-ring-width: 3px;
+  --focus-ring-offset: 2px;
+  --duration-fast: 120ms;
+  --easing-standard: cubic-bezier(0.2, 0, 0, 1);
+}
+
+/* The theme toggle's explicit choice overrides the system preference. */
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration-fast: 0ms;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-family: var(--font-family-base);
+  font-size: var(--font-size-md);
+  line-height: var(--line-height-base);
+}
+
+a {
+  color: var(--color-link);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: var(--focus-ring-width) solid var(--color-focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+/* Windows High Contrast / forced colors: keep borders and focus visible. */
+@media (forced-colors: active) {
+  :where(button, input, select, textarea) {
+    border: 1px solid ButtonText;
+  }
+}
+
+/* App shell. */
+.skip-link {
+  position: absolute;
+  inset-block-start: var(--space-2);
+  inset-inline-start: var(--space-2);
+  z-index: 20;
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--color-action-bg);
+  color: var(--color-action-text);
+  transform: translateY(-200%);
+}
+
+.skip-link:focus {
+  transform: none;
+}
+
+.shell {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 100dvh;
+}
+
+.shell__header,
+.shell__footer {
+  background: var(--color-surface-subtle);
+}
+
+.shell__header {
+  border-block-end: 1px solid var(--color-border-subtle);
+}
+
+.shell__bar,
+.shell__main,
+.shell__footer > p {
+  inline-size: min(var(--size-content), 100%);
+  margin-inline: auto;
+  padding-inline: var(--space-4);
+}
+
+.shell__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4);
+  padding-block: var(--space-2);
+}
+
+.shell__brand {
+  color: inherit;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.shell__nav {
+  display: flex;
+  flex: 1;
+  gap: var(--space-4);
+  font-size: var(--font-size-sm);
+}
+
+.shell__nav a {
+  color: var(--color-text-muted);
+  text-decoration: none;
+}
+
+.shell__nav a[aria-current="page"] {
+  color: var(--color-text);
+  text-decoration: underline;
+  text-underline-offset: 0.3em;
+}
+
+.shell__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-inline-start: auto;
+}
+
+.shell__main {
+  flex: 1;
+  padding-block: var(--space-6);
+}
+
+.shell__footer {
+  border-block-start: 1px solid var(--color-border-subtle);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.shell__footer > p {
+  margin-block: 0;
+  padding-block: var(--space-4);
+}
+
+.startup-error {
+  max-inline-size: 40rem;
+  margin: var(--space-8) auto;
+  padding-inline: var(--space-4);
+}
+
+.status[data-status="unavailable"] {
+  color: var(--color-error-text);
+}
+
+/* Controls. */
+.button,
+.select {
+  min-block-size: var(--size-target-comfortable);
+  padding-inline: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--font-size-sm);
+}
+
+.button {
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--easing-standard);
+}
+
+.button--primary {
+  border-color: transparent;
+  background: var(--color-action-bg);
+  color: var(--color-action-text);
+}
+
+.button--primary:hover:not(:disabled) {
+  background: var(--color-action-bg-hover);
+}
+
+.button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+/* Account menu. */
+.user-menu {
+  position: relative;
+}
+
+.user-menu__button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-block-size: var(--size-target-comfortable);
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+}
+
+.user-menu__button:hover {
+  background: var(--color-surface);
+}
+
+.user-menu__name {
+  display: none;
+}
+
+@media (min-width: 40rem) {
+  .user-menu__name {
+    display: inline;
+  }
+}
+
+.avatar {
+  display: grid;
+  place-items: center;
+  inline-size: var(--size-avatar);
+  block-size: var(--size-avatar);
+  border-radius: var(--radius-full);
+  background: var(--color-action-bg);
+  color: var(--color-action-text);
+  font-weight: 600;
+  object-fit: cover;
+}
+
+.menu {
+  position: absolute;
+  inset-inline-end: 0;
+  z-index: 10;
+  min-inline-size: 12rem;
+  margin-block-start: var(--space-2);
+  padding: var(--space-1);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-raised);
+}
+
+.menu__label {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.menu__item {
+  display: block;
+  inline-size: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: var(--font-size-sm);
+  text-align: start;
+  cursor: pointer;
+}
+
+.menu__item:hover,
+.menu__item:focus-visible {
+  background: var(--color-surface-subtle);
+}

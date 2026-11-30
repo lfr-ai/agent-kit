@@ -10,6 +10,8 @@
 # series names in your backend before adopting.
 groups:
   - name: orders-api-red
+    # Pinned per group (default: the global evaluation_interval, 1m) so these
+    # rules evaluate every 30s in any Prometheus and in promtool tests.
     interval: 30s
     rules:
       # Rate: requests per second per route.
@@ -48,6 +50,8 @@ groups:
           )
 
   - name: orders-api-use
+    # Pinned per group (default: the global evaluation_interval, 1m) so these
+    # rules evaluate every 30s in any Prometheus and in promtool tests.
     interval: 30s
     rules:
       # Utilization: fraction of the connection pool in use.

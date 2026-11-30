@@ -184,7 +184,7 @@ The tests relocate the complete source closure into temporary directories.
 Missing tools or a missing mirror are reported skips, not validation passes.
 The tests do not download providers or use Azure account context.
 
-Tool baseline: Bicep **0.39.26**, Terraform **1.11.3**; provider pin:
+Tool pins: Bicep **0.49.2**, Terraform **1.17.2** (declared minimum **1.11.3**); provider pin:
 **Azure/azapi 2.13.0**. [REFERENCE.md](REFERENCE.md) records API pins, official
 sources, limits, operator checks and rollback. A source revert cannot undo
 existing infrastructure or state.

@@ -13,9 +13,18 @@ describe("DebouncedSearch", () => {
     const onSearch = vi.fn();
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     const { unmount } = render(
-      <DebouncedSearch label="Search orders" initialValue={initialValue} onSearch={onSearch} />,
+      <DebouncedSearch
+        label="Search orders"
+        initialValue={initialValue}
+        onSearch={onSearch}
+      />,
     );
-    return { user, onSearch, unmount, input: screen.getByRole("searchbox", { name: "Search orders" }) };
+    return {
+      user,
+      onSearch,
+      unmount,
+      input: screen.getByRole("searchbox", { name: "Search orders" }),
+    };
   }
 
   it("reports once after the user pauses, with trimmed text", async () => {

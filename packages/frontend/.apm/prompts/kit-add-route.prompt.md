@@ -1,5 +1,5 @@
 ---
-description: Add a route with validated params, loader-based data, loading, not-found, and denied states, URL-owned state, and tested history behavior.
+description: Add a route with validated params, loader data, every route state, URL state, and history tests.
 argument-hint: The route path and purpose, e.g. "/invoices/:id detail page"
 agent: agent
 ---

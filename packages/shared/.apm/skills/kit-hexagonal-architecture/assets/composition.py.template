@@ -8,7 +8,7 @@ one reads environment variables.
 
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 from typing import Self
 
@@ -38,13 +38,14 @@ class Settings:
 
     database: str
     payments_url: str
-    payments_token: str
+    # Excluded from repr so logged or traced settings never reveal the secret.
+    payments_token: str = field(repr=False)
     smtp_host: str
     smtp_port: int
     sender: str
 
     @classmethod
-    def from_environment(cls, environ: Mapping[str, str] = os.environ) -> Self:
+    def from_environ(cls, environ: Mapping[str, str] = os.environ) -> Self:
         """Read required settings; raise ``KeyError`` naming all missing variables.
 
         ``environ`` defaults to ``os.environ``; tests pass a plain dictionary.
@@ -60,7 +61,7 @@ class Settings:
         missing = sorted(name for name in names.values() if not environ.get(name))
         if missing:
             raise KeyError(f"missing settings: {', '.join(missing)}")
-        values = {field: environ[name] for field, name in names.items()}
+        values = {attribute: environ[name] for attribute, name in names.items()}
         return cls(
             database=values["database"],
             payments_url=values["payments_url"],

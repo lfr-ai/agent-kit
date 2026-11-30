@@ -1,5 +1,5 @@
 ---
-description: Audit a screen or component for keyboard, focus, names and roles, form errors, announcements, contrast, and motion, reporting WCAG-mapped findings.
+description: Audit a screen or component for keyboard, focus, names, errors, contrast, and motion against WCAG.
 argument-hint: Screen, component, or path to audit
 agent: ask
 ---

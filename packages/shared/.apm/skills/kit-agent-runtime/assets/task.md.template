@@ -9,6 +9,8 @@
 - Owning package/paths: <bounded paths>
 - Selected skills/role: <only the capabilities this task needs>
 - Constraints: <existing behavior, toolchain, approvals and forbidden side effects>
+- Research scratch directory: <authorized absolute temporary/session path outside
+  the checkout, or none; without one, return source links and evidence inline>
 
 ## Acceptance and verification
 

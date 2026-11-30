@@ -6,9 +6,10 @@ import json
 from pathlib import Path
 import sys
 from typing import TypedDict
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
 
 from agent_kit.core.text import markdown_link_targets
+from scripts.checks.markdown import local_link_targets
 
 _ROOT = Path(__file__).resolve().parent.parent.parent
 
@@ -111,10 +112,8 @@ def _linked_files(path: Path, home: Path) -> list[Path]:
         list[Path]: Resolved existing files, in link order.
     """
     linked: list[Path] = []
-    for target in markdown_link_targets(path.read_text(encoding="utf-8")):
-        if target.startswith(("https://", "http://", "mailto:", "#")):
-            continue
-        resolved = (path.parent / unquote(target.partition("#")[0])).resolve()
+    for target in local_link_targets(path.read_text(encoding="utf-8")):
+        resolved = (path.parent / target).resolve()
         if resolved.is_relative_to(home) and resolved.is_file():
             linked.append(resolved)
     return linked
@@ -153,7 +152,36 @@ def check(root: Path) -> list[str]:
             continue
         resources = _files(home)
         failures.extend(_discoverability_failures(home, resources, _reachable(skill)))
+        failures.extend(_escaping_link_failures(home, resources))
         failures.extend(_python_failures(resources, root))
+    return failures
+
+
+def _escaping_link_failures(home: Path, resources: list[Path]) -> list[str]:
+    """Reject local Markdown links that leave a skill, which installs on its own.
+
+    Args:
+        home (Path): Skill directory.
+        resources (list[Path]): Authored files in the skill.
+
+    Returns:
+        list[str]: One failure per local link that resolves outside ``home``.
+    """
+    boundary = home.resolve()
+    failures: list[str] = []
+    for path in resources:
+        if path.suffix != ".md":
+            continue
+        for target in markdown_link_targets(path.read_text(encoding="utf-8")):
+            parts = urlsplit(target)
+            if parts.scheme or parts.netloc or not parts.path:
+                continue
+            resolved = (path.parent / unquote(parts.path)).resolve()
+            if not resolved.is_relative_to(boundary):
+                document = path.relative_to(home).as_posix()
+                failures.append(
+                    f"{home.name}: {document} links outside the skill: {target}"
+                )
     return failures
 
 

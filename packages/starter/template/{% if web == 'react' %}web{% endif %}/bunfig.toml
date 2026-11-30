@@ -1,0 +1,3 @@
+[install]
+exact = true # write exact versions, not caret ranges, to package.json
+ignoreScripts = true # never run lifecycle scripts, even for trusted packages

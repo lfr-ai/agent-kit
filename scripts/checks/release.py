@@ -37,14 +37,18 @@ from scripts.checks.governance import publication_blockers
 
 _ROOT = Path(__file__).resolve().parent.parent.parent
 _VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+\Z")
+_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _RUNTIME_NAME = "platform-kit-runtime"
+# uv_build rewrites the sdist pyproject.toml as TOML 1.0 and keeps the source bytes here.
+_ORIGINAL_PROJECT = "pyproject.toml.orig"
 _SOURCE_PREFIXES = (
     ".apm/",
     *(f"{runtime.agent_directory}/" for runtime in NativeRuntime),
 )
+_SPECIFIER = re.compile(r"(?:~=|==|!=|<=|>=|<|>)[0-9][\w.*+-]*")
 _REQUIREMENT = re.compile(
     r"([\w.-]+(?:\[[\w,.-]+\])?)"
-    r"((?:(?:~=|==|!=|<=|>=|<|>)[0-9][\w.*+-]*,?)*)"
+    rf"((?:{_SPECIFIER.pattern},?)*)"
     r'(;extra=="[\w.-]+")?\Z'
 )
 _BUNDLES = (
@@ -79,12 +83,17 @@ class _Package:
     ``root`` contains canonical metadata and license bytes. ``name`` and the
     nonempty ``implementation`` module are fixed expectations, while ``version``
     comes from this package's metadata rather than a shared release constant.
+    ``markers`` names further module files every archive must carry, and
+    ``sdist_includes`` the root-relative paths uv_build adds to the sdist beyond
+    the module, ``LICENSE``, and ``pyproject.toml``.
     """
 
     root: Path
     name: str
     version: str
     implementation: str
+    markers: tuple[str, ...]
+    sdist_includes: tuple[str, ...]
 
     @property
     def module(self) -> str:
@@ -170,15 +179,23 @@ def _artifacts(root: Path) -> dict[Path, tuple[_ArtifactKind, _Package]]:
     release products.
     """
     artifacts: dict[Path, tuple[_ArtifactKind, _Package]] = {}
-    for package_root, name, implementation in (
-        (root, "agent-kit", "application/catalog/service.py"),
-        (root / "packages/runtime", _RUNTIME_NAME, "composition.py"),
+    for package_root, name, implementation, markers, sdist_includes in (
+        (root, "agent-kit", "application/catalog/service.py", (), ()),
+        (
+            root / "packages/runtime",
+            _RUNTIME_NAME,
+            "composition.py",
+            ("py.typed",),
+            ("docs", "README.md"),
+        ),
     ):
         package = _Package(
             root=package_root,
             name=name,
             version=_version(package_root),
             implementation=implementation,
+            markers=markers,
+            sdist_includes=sdist_includes,
         )
         prefix = root / f"build/distributions/{package.module}-{package.version}"
         artifacts[Path(f"{prefix}-py3-none-any.whl")] = (_ArtifactKind.WHEEL, package)
@@ -242,14 +259,23 @@ def _wheel(path: Path, package: _Package, license_bytes: bytes) -> None:
             or archive.read(f"{prefix}/licenses/LICENSE") != license_bytes
         ):
             raise _ReleaseContractError(_ReleaseIssue.INVALID_WHEEL)
-        if package.name == _RUNTIME_NAME:
-            if len(archive.namelist()) != len(names):
-                raise _ReleaseContractError(_ReleaseIssue.UNTRUSTED_PACKAGE)
-            _runtime_content(
-                {name: archive.read(name) for name in names},
-                package,
-                kind=_ArtifactKind.WHEEL,
-            )
+        if len(archive.namelist()) != len(names):
+            raise _ReleaseContractError(_ReleaseIssue.UNTRUSTED_PACKAGE)
+        _package_content(_wheel_files(archive), package, kind=_ArtifactKind.WHEEL)
+
+
+def _wheel_files(archive: zipfile.ZipFile) -> dict[str, bytes]:
+    """Read wheel files; a directory entry with data or no files raises ``_ReleaseContractError``.
+
+    uv_build writes directory entries, but RECORD lists files only.
+    """
+    entries = archive.infolist()
+    directories = [info for info in entries if info.is_dir()]
+    if any(info.file_size for info in directories):
+        raise _ReleaseContractError(_ReleaseIssue.UNTRUSTED_PACKAGE)
+    files = {info.filename: archive.read(info) for info in entries if not info.is_dir()}
+    _require_populated_directories([info.filename for info in directories], files)
+    return files
 
 
 def _sdist_file(archive: tarfile.TarFile, name: str) -> bytes:
@@ -277,6 +303,10 @@ def _sdist(
 ) -> None:
     """Require source code and release/build metadata, rejecting unsafe members.
 
+    ``pyproject.toml.orig`` must equal ``project_bytes`` and the rewritten
+    ``pyproject.toml`` must parse to the same document. A missing member
+    propagates ``KeyError``.
+
     Args:
         path (Path): Source distribution to inspect.
         package (_Package): Expected package identity and implementation.
@@ -299,83 +329,98 @@ def _sdist(
         if _sdist_file(archive, f"{prefix}/LICENSE") != license_bytes:
             raise _ReleaseContractError(_ReleaseIssue.INVALID_SDIST_LICENSE)
         _sdist_file(archive, f"{prefix}/src/{package.module}/__init__.py")
-        metadata = tomllib.loads(
+        implementation = _sdist_file(
+            archive, f"{prefix}/src/{package.module}/{package.implementation}"
+        )
+        original = _sdist_file(archive, f"{prefix}/{_ORIGINAL_PROJECT}")
+        rewritten = tomllib.loads(
             _sdist_file(archive, f"{prefix}/pyproject.toml").decode("utf-8")
         )
-        expected = tomllib.loads(project_bytes.decode("utf-8"))
         names = {item.name.removeprefix(f"{prefix}/") for item in archive.getmembers()}
-        if (
-            not _sdist_file(
-                archive, f"{prefix}/src/{package.module}/{package.implementation}"
-            ).strip()
-            or f"src/{package.module}/main.py" in names
-            or f"src/{package.module}/__main__.py" in names
-            or any(
-                metadata.get(section) != expected.get(section)
-                for section in ("build-system", "project")
-            )
-        ):
+        exposes_cli = bool(
+            {f"src/{package.module}/main.py", f"src/{package.module}/__main__.py"}
+            & names
+        )
+        project_intact = original == project_bytes and rewritten == tomllib.loads(
+            project_bytes.decode("utf-8")
+        )
+        if not implementation.strip() or exposes_cli or not project_intact:
             raise _ReleaseContractError(_ReleaseIssue.INVALID_SDIST_CONTENT)
-        if package.name == _RUNTIME_NAME:
-            _runtime_sdist(archive, package)
+        _sdist_inventory(archive, package)
 
 
-def _runtime_sdist(archive: tarfile.TarFile, package: _Package) -> None:
-    """Check unique runtime sdist entries against independently read package bytes.
+def _sdist_inventory(archive: tarfile.TarFile, package: _Package) -> None:
+    """Check unique sdist entries against independently read package bytes.
 
     Raises:
         _ReleaseContractError: Inventory, source bytes, or metadata differ.
     """
     prefix = f"{package.module}-{package.version}/"
-    names = archive.getnames()
+    members = archive.getmembers()
+    names = [item.name for item in members]
     if len(names) != len(set(names)) or any(
-        not name.startswith(prefix) for name in names
+        name != prefix.removesuffix("/") and not name.startswith(prefix)
+        for name in names
     ):
         raise _ReleaseContractError(_ReleaseIssue.UNTRUSTED_PACKAGE)
-    _runtime_content(
-        {
-            item.name.removeprefix(prefix): _sdist_file(archive, item.name)
-            for item in archive.getmembers()
-            if item.isfile()
-        },
-        package,
-        kind=_ArtifactKind.SDIST,
+    files = {
+        item.name.removeprefix(prefix): _sdist_file(archive, item.name)
+        for item in members
+        if item.isfile()
+    }
+    _require_populated_directories(
+        [
+            f"{item.name.removeprefix(prefix)}/"
+            for item in members
+            if item.isdir() and item.name.startswith(prefix)
+        ],
+        files,
     )
+    _package_content(files, package, kind=_ArtifactKind.SDIST)
 
 
-def _runtime_gitignore(package: _Package) -> dict[str, bytes]:
-    """Read the nearest canonical ignore file that Hatchling adds to the sdist.
+def _require_populated_directories(
+    directories: list[str], files: dict[str, bytes]
+) -> None:
+    """Reject archive directory entries that hold no checked file.
 
-    The runtime lives at ``packages/runtime``. Stop at the repository root:
-    an ignore file outside this boundary must not become trusted source. A linked
-    candidate raises ``_ReleaseContractError``; the mapping is empty when no
-    ignore file exists.
+    uv_build writes directory entries, but only files are compared with source,
+    so an empty foreign directory would otherwise pass unnoticed.
+
+    Args:
+        directories (list[str]): Directory entry names, each ending in ``/``.
+        files (dict[str, bytes]): File entries named relative to the same root.
+
+    Raises:
+        _ReleaseContractError: A directory has no file beneath it.
     """
-    for directory in (package.root, package.root.parent, package.root.parent.parent):
-        path = directory / ".gitignore"
-        if path.is_symlink() or path.is_junction():
-            raise _ReleaseContractError(_ReleaseIssue.UNTRUSTED_PACKAGE)
-        if path.exists():
-            return {path.name: path.read_bytes()}
-    return {}
+    if any(
+        not any(name.startswith(directory) for name in files)
+        for directory in directories
+    ):
+        raise _ReleaseContractError(_ReleaseIssue.UNTRUSTED_PACKAGE)
 
 
-def _runtime_source(package: _Package, *, kind: _ArtifactKind) -> dict[str, bytes]:
+def _package_source(package: _Package, *, kind: _ArtifactKind) -> dict[str, bytes]:
     """Read canonical bytes in wheel or sdist layout, excluding Python bytecode caches.
 
-    Sdists also include the exact inherited ignore file, not arbitrary build
-    extras. Neither format can attest its own source inventory. A missing or
+    In sdist layout the canonical ``pyproject.toml`` bytes are keyed as
+    ``pyproject.toml.orig``, the untouched copy uv_build keeps beside its
+    rewrite. Neither format can attest its own source inventory. A missing or
     unreadable source path propagates ``OSError``.
 
     Raises:
         _ReleaseContractError: Canonical paths are linked or not regular files.
     """
+    sdist = kind == _ArtifactKind.SDIST
     roots = (
-        ("src", "docs", "README.md", "LICENSE", "pyproject.toml")
-        if kind == _ArtifactKind.SDIST
+        (f"src/{package.module}", *package.sdist_includes, "LICENSE", "pyproject.toml")
+        if sdist
         else (f"src/{package.module}",)
     )
-    files = _runtime_gitignore(package) if kind == _ArtifactKind.SDIST else {}
+    strip = "" if sdist else "src/"
+    renamed = {"pyproject.toml": _ORIGINAL_PROJECT} if sdist else {}
+    files: dict[str, bytes] = {}
     for relative in roots:
         source = package.root / relative
         for path in (source, *source.rglob("*")):
@@ -385,11 +430,24 @@ def _runtime_source(package: _Package, *, kind: _ArtifactKind) -> dict[str, byte
                 raise _ReleaseContractError(_ReleaseIssue.UNTRUSTED_PACKAGE)
             if path.is_dir():
                 continue
-            name = path.relative_to(package.root).as_posix()
-            files[
-                name if kind == _ArtifactKind.SDIST else name.removeprefix("src/")
-            ] = path.read_bytes()
+            name = path.relative_to(package.root).as_posix().removeprefix(strip)
+            files[renamed.get(name, name)] = path.read_bytes()
     return files
+
+
+def _specifiers(value: str) -> tuple[str, ...]:
+    """Return the sorted specifier clauses, or raise on a malformed clause.
+
+    uv_build writes ``>=3.13,<3.15`` as ``>=3.13, <3.15``, so built metadata is
+    compared as a set of clauses rather than as text. An empty clause or one
+    like ``> =3.13`` raises ``_ReleaseContractError``.
+    """
+    if not value.strip():
+        return ()
+    clauses = [clause.strip() for clause in value.split(",")]
+    if not all(_SPECIFIER.fullmatch(clause) for clause in clauses):
+        raise _ReleaseContractError(_ReleaseIssue.INVALID_PACKAGE_METADATA)
+    return tuple(sorted(clauses))
 
 
 def _requirement_key(value: str) -> tuple[str, tuple[str, ...], str]:
@@ -403,11 +461,11 @@ def _requirement_key(value: str) -> tuple[str, tuple[str, ...], str]:
     if match is None:
         raise _ReleaseContractError(_ReleaseIssue.INVALID_PACKAGE_METADATA)
     name, constraints, marker = match.groups()
-    return name, tuple(sorted(filter(None, constraints.split(",")))), marker or ""
+    return name, _specifiers(constraints), marker or ""
 
 
-def _runtime_metadata(content: bytes, package: _Package) -> None:
-    """Verify runtime identity and dependency metadata, including optional-extra gates.
+def _package_metadata(content: bytes, package: _Package) -> None:
+    """Verify package identity and dependency metadata, including optional-extra gates.
 
     The same contract applies to wheel metadata and sdist ``PKG-INFO``.
 
@@ -422,16 +480,19 @@ def _runtime_metadata(content: bytes, package: _Package) -> None:
         location="project",
     )
     metadata = BytesParser().parsebytes(content)
+    requires_python = project.get("requires-python")
     fields = {
         "Name": package.name,
         "Version": package.version,
         "License-Expression": LICENSE,
-        "Requires-Python": project.get("requires-python"),
     }
     if (
         project.get("name") != package.name
         or project.get("license") != LICENSE
+        or not isinstance(requires_python, str)
         or any(metadata.get_all(key) != [value] for key, value in fields.items())
+        or [_specifiers(item) for item in metadata.get_all("Requires-Python", [])]
+        != [_specifiers(requires_python)]
     ):
         raise _ReleaseContractError(_ReleaseIssue.INVALID_PACKAGE_METADATA)
     extras = require_object(
@@ -484,14 +545,15 @@ def _wheel_installation_metadata(content: dict[str, bytes], prefix: str) -> None
         raise _ReleaseContractError(_ReleaseIssue.INVALID_WHEEL)
 
 
-def _runtime_content(
+def _package_content(
     content: dict[str, bytes], package: _Package, *, kind: _ArtifactKind
 ) -> None:
-    """Apply one exact-source and metadata contract to both runtime archive formats.
+    """Apply one exact-source and metadata contract to both archive formats.
 
     Remove only checked build metadata from ``content`` before comparing every
-    remaining entry against canonical source bytes. Absent generated metadata
-    propagates ``KeyError``.
+    remaining entry against canonical source bytes. The sdist's rewritten
+    ``pyproject.toml`` was already compared semantically by ``_sdist``. Absent
+    generated metadata propagates ``KeyError``.
 
     Raises:
         ValueError: Inventory, bytes, identity, or dependency metadata are invalid.
@@ -506,15 +568,16 @@ def _runtime_content(
         content.pop(f"{prefix}/entry_points.txt", None)
     else:
         metadata = content.pop("PKG-INFO")
-    _runtime_metadata(metadata, package)
+        content.pop("pyproject.toml")
+    _package_metadata(metadata, package)
     source_prefix = (
         f"src/{package.module}" if kind == _ArtifactKind.SDIST else package.module
     )
     required = {
         f"{source_prefix}/{name}"
-        for name in ("__init__.py", package.implementation, "py.typed")
+        for name in ("__init__.py", package.implementation, *package.markers)
     }
-    if not required.issubset(content) or content != _runtime_source(package, kind=kind):
+    if not required.issubset(content) or content != _package_source(package, kind=kind):
         raise _ReleaseContractError(_ReleaseIssue.UNTRUSTED_PACKAGE)
 
 
@@ -608,13 +671,36 @@ def _source(
             raise _ReleaseContractError(_ReleaseIssue.INVALID_SOURCE_MANIFEST)
 
 
-def _metadata_findings(root: Path, version: str, findings: list[str]) -> None:
+def _changelog_finding(changelog: str, version: str, *, publishing: bool) -> str | None:
+    """Return why the changelog cannot accompany the release, if it cannot.
+
+    Args:
+        changelog (str): ``CHANGELOG.md`` text.
+        version (str): Package version that needs a ``## <version> - <date>`` entry.
+        publishing (bool): Whether a tag publishes the release, which needs a date
+            instead of a pending label such as ``Unreleased``.
+
+    Returns:
+        str | None: The finding, or ``None`` when the entry is acceptable.
+    """
+    entry = re.search(rf"^## {re.escape(version)} - (.+)$", changelog, re.MULTILINE)
+    if entry is None:
+        return "changelog has no entry for the release version"
+    if publishing and _DATE.fullmatch(entry.group(1)) is None:
+        return "changelog has no dated entry for the release version"
+    return None
+
+
+def _metadata_findings(
+    root: Path, version: str, findings: list[str], *, publishing: bool
+) -> None:
     """Append catalog, manifest, and changelog drift from the package version.
 
     Args:
         root (Path): Repository root that holds the release metadata files.
         version (str): Package version every manifest must match.
         findings (list[str]): Collector that drift messages are appended to.
+        publishing (bool): Whether a tag publishes the release.
     """
     catalog: object = json.loads((root / "catalog.json").read_text(encoding="utf-8"))
     if not is_json_object(catalog) or catalog.get("version") != version:
@@ -627,8 +713,9 @@ def _metadata_findings(root: Path, version: str, findings: list[str]) -> None:
             or manifest.get("license") != LICENSE
         ):
             findings.append(f"{relative}: version or license drift")
-    if f"## {version} - " not in (root / "CHANGELOG.md").read_text(encoding="utf-8"):
-        findings.append("changelog has no dated entry for the release version")
+    changelog = (root / "CHANGELOG.md").read_text(encoding="utf-8")
+    if finding := _changelog_finding(changelog, version, publishing=publishing):
+        findings.append(finding)
 
 
 def _ignore_marker(folder: str, path: Path) -> bool:
@@ -729,10 +816,10 @@ def _artifact_findings(
         configparser.Error,
         csv.Error,
         yaml.YAMLError,
-    ):
-        return [
-            f"{package.name} {kind if kind != _ArtifactKind.SOURCE else 'source archive'}: invalid content or license"
-        ]
+    ) as error:
+        label = kind if kind != _ArtifactKind.SOURCE else "source archive"
+        detail = f"{type(error).__name__}: {error}"
+        return [f"{package.name} {label}: invalid content or license ({detail})"]
     return []
 
 
@@ -749,7 +836,7 @@ def _collect_findings(root: Path, *, tag: str | None, findings: list[str]) -> No
         findings.append("release tag does not match the package version")
     if tag is not None:
         findings.extend(publication_blockers(root))
-    _metadata_findings(root, version, findings)
+    _metadata_findings(root, version, findings, publishing=tag is not None)
     expected = _artifacts(root)
     if _artifact_inventory(root) != set(expected):
         findings.append(
@@ -882,7 +969,7 @@ def _verify_staged_checksums(content: dict[str, bytes]) -> None:
 
 
 def _write_stage(stage: Path, content: dict[str, bytes]) -> None:
-    """Write the flat upload layout and read every copy back.
+    """Replace each staged file through a closed sibling, then read every copy back.
 
     Args:
         stage (Path): Staging directory to create or reuse.
@@ -893,7 +980,8 @@ def _write_stage(stage: Path, content: dict[str, bytes]) -> None:
     """
     stage.mkdir(exist_ok=True)
     for name, data in content.items():
-        (stage / name).write_bytes(data)
+        # An interrupted write must not leave a truncated artifact in the upload set.
+        replace_file(stage / name, data)
     if any((stage / name).read_bytes() != data for name, data in content.items()):
         raise _ReleaseContractError(_ReleaseIssue.INVALID_STAGING_COPY)
 
@@ -928,7 +1016,7 @@ def main() -> int:
     """Validate and stage local artifacts without publication; ``1`` on findings."""
     parser = argparse.ArgumentParser(description=__doc__)
     # An unset or empty RELEASE_TAG (untagged workflow input) means a local check.
-    parser.add_argument("--tag", default=os.environ.get("RELEASE_TAG", ""))
+    parser.add_argument("--tag", default=os.environ.get("RELEASE_TAG"))
     args = parser.parse_args()
     try:
         stage = stage_release(_ROOT, tag=args.tag or None)

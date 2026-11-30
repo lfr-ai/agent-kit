@@ -83,7 +83,7 @@
     "project/prompt-registry": "Company prompt publication and immutable clinical decisions stay in the consumer; generic prompt rules are provided."
   },
   "instructions": {
-    "agentic-config": "kit-agent-config",
+    "agentic-config": "kit-prompt-files",
     "api-contracts": "kit-api-specs",
     "bicep": "kit-bicep",
     "ci-pipelines": "kit-ci-pipelines",
@@ -109,7 +109,7 @@
     "repository-files": "kit-safety",
     "sdd": "kit-spec",
     "shell": "kit-shell",
-    "tdd": "kit-tdd",
+    "tdd": "kit-test",
     "terraform": "kit-terraform",
     "testing": "kit-test",
     "typescript-conventions": "kit-typescript",

@@ -1,0 +1,50 @@
+"""Django system checks: deployment hardening, migrations and the signing key."""
+
+import pytest
+from django.core.management import call_command
+from django.db.migrations.loader import MigrationLoader
+from pytest_django import Settings
+
+from app.apps import stable_secret_key
+{%- if data == 'postgresql' %}
+from app.environment import load_settings
+{%- endif %}
+
+
+def test_deployment_checks_pass_outside_local() -> None:
+    call_command("check", deploy=True, fail_level="WARNING")
+
+
+def test_models_and_migrations_agree(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Detecting changes needs no database; skip the applied-history query.
+    monkeypatch.setattr(
+        MigrationLoader, "check_consistent_history", lambda *_args: None
+    )
+
+    call_command("makemigrations", check=True, dry_run=True)
+{%- if data == 'postgresql' %}
+
+
+def test_statement_timeout_comes_from_the_environment(settings: Settings) -> None:
+    timeout = load_settings().postgres_statement_timeout_ms
+
+    options = settings.DATABASES["default"]["OPTIONS"]["options"]
+
+    assert options == f"-c statement_timeout={timeout}"
+{%- endif %}
+
+
+@pytest.mark.parametrize(("configured", "errors"), [(False, ["app.E001"]), (True, [])])
+def test_signing_apps_require_a_configured_key(
+    settings: Settings, *, configured: bool, errors: list[str]
+) -> None:
+    # Registry population itself is guarded; exercise the registered check after it.
+    settings.SECRET_KEY_CONFIGURED = True
+    settings.INSTALLED_APPS = [
+        *settings.INSTALLED_APPS,
+        "django.contrib.contenttypes",
+        "django.contrib.sessions",
+    ]
+    settings.SECRET_KEY_CONFIGURED = configured
+
+    assert [message.id for message in stable_secret_key()] == errors

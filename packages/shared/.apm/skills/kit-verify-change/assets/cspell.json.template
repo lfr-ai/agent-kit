@@ -1,10 +1,7 @@
 {
   "$schema": "https://raw.githubusercontent.com/streetsidesoftware/cspell/main/cspell.schema.json",
-  "version": "0.2",
-  "language": "en",
   "useGitignore": true,
-  "minWordLength": 4,
-  "dictionaries": ["softwareTerms", "python", "bash", "companies", "misc", "project-words"],
+  "dictionaries": ["python", "bash", "project-words"],
   "dictionaryDefinitions": [
     {
       "name": "project-words",
@@ -33,10 +30,6 @@
   ],
   "flagWords": ["blacklist", "whitelist"],
   "overrides": [
-    {
-      "filename": "**/*.{yml,yaml}",
-      "dictionaries": ["softwareTerms", "project-words"]
-    },
     {
       "filename": "**/*.md",
       "ignoreRegExpList": ["/```[\\s\\S]*?```/g"]

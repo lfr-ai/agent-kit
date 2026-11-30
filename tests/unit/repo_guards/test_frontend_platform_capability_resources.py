@@ -1,5 +1,6 @@
 """Frontend platform and naming-registry assets behave as documented."""
 
+import ast
 from collections.abc import Callable
 import json
 from pathlib import Path
@@ -18,6 +19,10 @@ _COORDINATION = _ROOT / "packages/coordination/.apm"
 _DESIGN = _FRONTEND / "skills/kit-design-system"
 _BUILD = _FRONTEND / "skills/kit-frontend-build"
 _AUTH = _FRONTEND / "skills/kit-client-auth"
+_RUNTIME_IDENTITY = (
+    _ROOT / "packages/runtime/src/platform_kit_runtime/presentation/identity"
+)
+_BROWSER_ROUTES = frozenset({"me", "login", "logout", "avatar"})
 _REGISTRY = _COORDINATION / "skills/kit-naming-registry"
 _SKILLS = (_DESIGN, _BUILD, _AUTH, _REGISTRY)
 _INSTRUCTIONS = (
@@ -148,12 +153,27 @@ def test_strict_compiler_options_are_on() -> None:
 
 def test_vite_template_limits_public_env_and_source_maps() -> None:
     config = (_BUILD / "assets/vite.config.ts.template").read_text(encoding="utf-8")
-    assert 'envPrefix: ["VITE_"]' in config
+    # Vite's default envPrefix is VITE_; any override could widen what is public.
+    assert "envPrefix" not in config
     assert 'sourcemap: "hidden"' in config
     assert "rolldownOptions" in config
     vitest = (_BUILD / "assets/vitest.config.ts.template").read_text(encoding="utf-8")
-    assert 'provider: "v8"' in vitest
     assert 'environment: "jsdom"' in vitest
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        _BUILD / "assets/vite.config.ts.template",
+        _FRONTEND / "skills/kit-react-feature/assets/vite.config.ts.template",
+    ],
+    ids=["frontend-build", "react-feature"],
+)
+def test_vite_templates_keep_the_dev_proxy_out_of_preview(template: Path) -> None:
+    # Vite falls back to server.proxy when preview.proxy is unset.
+    config = template.read_text(encoding="utf-8")
+    assert '"/api": {' in config
+    assert "preview: { proxy: {} }" in config
 
 
 def test_auth_templates_keep_tokens_out_of_web_storage() -> None:
@@ -173,6 +193,301 @@ def test_auth_templates_keep_tokens_out_of_web_storage() -> None:
     guide = (_AUTH / "references/guide.md").read_text(encoding="utf-8")
     for citation in ("RFC 10017", "RFC 9700", "RFC 7636", "OWASP", "S256"):
         assert citation in guide
+
+
+# Runtime BFF contract
+
+
+def _runtime_tree(name: str) -> ast.Module:
+    return ast.parse((_RUNTIME_IDENTITY / name).read_text(encoding="utf-8"))
+
+
+def _function(tree: ast.Module, name: str) -> ast.FunctionDef | ast.AsyncFunctionDef:
+    return next(
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+        and node.name == name
+    )
+
+
+def _getlist_names(function: ast.AST) -> set[str]:
+    return {
+        argument.value
+        for node in ast.walk(function)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "getlist"
+        for argument in node.args
+        if isinstance(argument, ast.Constant) and isinstance(argument.value, str)
+    }
+
+
+def _runtime_routes() -> dict[str, tuple[str, str]]:
+    """Map each registered handler name to its path and single HTTP method."""
+    routes: dict[str, tuple[str, str]] = {}
+    for node in ast.walk(_runtime_tree("routes.py")):
+        if not (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "add_api_route"
+        ):
+            continue
+        path, handler = node.args
+        (methods,) = (item.value for item in node.keywords if item.arg == "methods")
+        assert isinstance(path, ast.Constant)
+        assert isinstance(path.value, str)
+        assert isinstance(handler, ast.Attribute)
+        assert isinstance(methods, ast.List)
+        (method,) = methods.elts
+        assert isinstance(method, ast.Attribute)
+        routes[handler.attr] = (path.value, method.attr)
+    return routes
+
+
+def _dict_keys(node: ast.AST) -> set[str]:
+    return {
+        key.value
+        for item in ast.walk(node)
+        if isinstance(item, ast.Dict)
+        for key in item.keys
+        if isinstance(key, ast.Constant) and isinstance(key.value, str)
+    }
+
+
+def test_auth_provider_defaults_match_the_runtime_bff_routes() -> None:
+    template = (_AUTH / "assets/auth-provider.tsx.template").read_text(encoding="utf-8")
+    routes = _runtime_routes()
+    assert set(routes) >= _BROWSER_ROUTES
+    for name in sorted(_BROWSER_ROUTES):
+        path, _ = routes[name]
+        assert f'{name}: "{path}"' in template, name
+    assert routes["logout"][1] == "POST"
+    assert 'SIGN_OUT_METHOD = "POST"' in template
+    assert {method for name, (_, method) in routes.items() if name != "logout"} == {
+        "GET"
+    }
+    for stale in ('"/bff"', "returnTo=", '"X-CSRF"', '"1"'):
+        assert stale not in template, stale
+
+
+def test_auth_provider_query_header_and_session_shape_match_the_runtime() -> None:
+    template = (_AUTH / "assets/auth-provider.tsx.template").read_text(encoding="utf-8")
+    routes = _runtime_tree("routes.py")
+    (return_to,) = _getlist_names(_function(routes, "login"))
+    assert f'returnToParam: "{return_to}"' in template
+    (header,) = _getlist_names(_function(_runtime_tree("security.py"), "require_csrf"))
+    declared = re.search(r'csrfHeader: "([^"]+)"', template)
+    assert declared is not None
+    assert declared.group(1).casefold() == header.casefold()
+    me_keys = _dict_keys(_function(routes, "me"))
+    assert me_keys == {
+        "identity",
+        "tenant_id",
+        "subject_id",
+        "profile",
+        "display_name",
+        "csrf_token",
+    }
+    for key in me_keys:
+        assert f"{key}: z." in template, key
+
+
+def test_auth_provider_accepts_a_missing_runtime_display_name() -> None:
+    models = ast.parse(
+        (
+            _ROOT / "packages/runtime/src/platform_kit_runtime/core/identity/models.py"
+        ).read_text(encoding="utf-8")
+    )
+    (annotation,) = (
+        ast.unparse(item.annotation)
+        for node in ast.walk(models)
+        if isinstance(node, ast.ClassDef) and node.name == "SafeProfile"
+        for item in node.body
+        if isinstance(item, ast.AnnAssign)
+        and isinstance(item.target, ast.Name)
+        and item.target.id == "display_name"
+    )
+    assert annotation == "str | None"
+    template = (_AUTH / "assets/auth-provider.tsx.template").read_text(encoding="utf-8")
+    assert "display_name: z.string().nullable()" in template
+    assert 'name: me.profile.display_name ?? ""' in template
+
+
+# Offline Bun harness: stubs stand in for React, the JSX runtime and module-scope
+# zod schemas, and a plain parseSession replaces the zod-backed default.
+_SIGN_OUT_TEST = """\
+import { expect, mock, test } from "bun:test";
+
+const chain: unknown = new Proxy(function () {}, { get: () => chain, apply: () => chain });
+mock.module("zod", () => ({ z: chain }));
+const element = (type: unknown, props: Record<string, unknown>) => ({ type, props });
+mock.module("react", () => ({
+  createContext: () => ({}),
+  use: () => null,
+  useCallback: (callback: unknown) => callback,
+  useEffect: () => undefined,
+  useMemo: (factory: () => unknown) => factory(),
+  useRef: (current: unknown) => ({ current }),
+  useState: (initial: unknown) => [initial, () => undefined],
+}));
+mock.module("react/jsx-runtime", () => ({ jsx: element, jsxs: element, Fragment: "f" }));
+mock.module("react/jsx-dev-runtime", () => ({ jsxDEV: element, Fragment: "f" }));
+const { AuthProvider, createBffSessionSource } = await import("./auth-provider.tsx");
+
+type Call = { url: string; token: string | null };
+const calls: Call[] = [];
+function serve(responses: Response[]): void {
+  calls.length = 0;
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    calls.push({ url, token: new Headers(init?.headers).get("X-CSRF-Token") });
+    const next = responses.shift();
+    if (next === undefined) throw new Error(`unexpected request to ${url}`);
+    return next;
+  }) as typeof fetch;
+}
+const user = { id: "u", tenantId: "t", name: "", roles: [] };
+const session = (token: string) => Response.json({ token });
+const status = (code: number) => new Response(null, { status: code });
+const parseSession = (body: unknown) => ({ user, csrfToken: (body as { token: string }).token });
+const signal = () => new AbortController().signal;
+
+test("sign-out retries once with a fresh token after a CSRF rejection", async () => {
+  serve([session("stale"), status(403), session("fresh"), status(204)]);
+  const source = createBffSessionSource({ parseSession });
+  await source.loadUser(signal());
+  await source.signOut();
+  expect(calls).toEqual([
+    { url: "/auth/me", token: null },
+    { url: "/auth/logout", token: "stale" },
+    { url: "/auth/me", token: null },
+    { url: "/auth/logout", token: "fresh" },
+  ]);
+  expect(source.csrfToken()).toBeNull();
+});
+
+test("a failed sign-out rejects and keeps the session token", async () => {
+  serve([session("kept"), status(500)]);
+  const source = createBffSessionSource({ parseSession });
+  await source.loadUser(signal());
+  await expect(source.signOut()).rejects.toThrow("500");
+  expect(source.csrfToken()).toBe("kept");
+});
+
+test("sign-out stops after one retry when the CSRF rejection persists", async () => {
+  serve([session("stale"), status(403), session("fresh"), status(403)]);
+  const source = createBffSessionSource({ parseSession });
+  await source.loadUser(signal());
+  await expect(source.signOut()).rejects.toThrow("403");
+  expect(calls).toHaveLength(4);
+});
+
+test("sign-out sends no retry once the session already ended", async () => {
+  serve([session("stale"), status(403), status(401)]);
+  const source = createBffSessionSource({ parseSession });
+  await source.loadUser(signal());
+  await source.signOut();
+  expect(calls.map((call) => call.url)).toEqual(["/auth/me", "/auth/logout", "/auth/me"]);
+});
+
+test("sign-out without a server session sends no logout", async () => {
+  serve([status(401)]);
+  await createBffSessionSource({ parseSession }).signOut();
+  expect(calls.map((call) => call.url)).toEqual(["/auth/me"]);
+});
+
+function signOutWith(loadUser: () => Promise<unknown>) {
+  const onSignedOut = mock(() => undefined);
+  const source = {
+    avatarUrl: null,
+    csrfToken: () => null,
+    signIn: () => undefined,
+    loadUser,
+    signOut: () => Promise.reject(new Error("Sign-out failed with status 500")),
+  };
+  const rendered = AuthProvider({ source, onSignedOut, children: null }) as unknown as {
+    props: { value: { signOut: () => Promise<void> } };
+  };
+  return { signOut: rendered.props.value.signOut, onSignedOut };
+}
+
+test("the provider keeps the user signed in while the server session survives", async () => {
+  const { signOut, onSignedOut } = signOutWith(async () => user);
+  await expect(signOut()).rejects.toThrow("500");
+  expect(onSignedOut).not.toHaveBeenCalled();
+});
+
+test("the provider keeps the user signed in when the session check also fails", async () => {
+  const { signOut, onSignedOut } = signOutWith(() => Promise.reject(new Error("offline")));
+  await expect(signOut()).rejects.toThrow("500");
+  expect(onSignedOut).not.toHaveBeenCalled();
+});
+
+test("the provider signs out once the server confirms the session ended", async () => {
+  const { signOut, onSignedOut } = signOutWith(async () => null);
+  await signOut();
+  expect(onSignedOut).toHaveBeenCalledTimes(1);
+});
+"""
+
+
+def test_auth_provider_sign_out_behavior_with_bun(tmp_path: Path) -> None:
+    """Exercise sign-out against stubbed fetch and React; no browser or network."""
+    bun = shutil.which("bun")
+    if bun is None:
+        pytest.skip("Bun is required to exercise the TypeScript template")
+    (tmp_path / "auth-provider.tsx").write_text(
+        (_AUTH / "assets/auth-provider.tsx.template").read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    (tmp_path / "auth-provider.test.ts").write_text(_SIGN_OUT_TEST, encoding="utf-8")
+    (tmp_path / "tsconfig.json").write_text(
+        json.dumps({"compilerOptions": {"jsx": "react-jsx"}}), encoding="utf-8"
+    )
+    result = subprocess.run(  # noqa: S603 - installed Bun and fixed synthetic test path
+        [bun, "test", "--no-install", "./auth-provider.test.ts"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def _runtime_safe_methods() -> set[str]:
+    (assignment,) = (
+        node
+        for node in _runtime_tree("security.py").body
+        if isinstance(node, ast.Assign)
+        and any(
+            isinstance(target, ast.Name) and target.id == "_SAFE_METHODS"
+            for target in node.targets
+        )
+    )
+    return {
+        item.attr
+        for item in ast.walk(assignment.value)
+        if isinstance(item, ast.Attribute)
+    }
+
+
+def test_auth_fetch_sends_the_runtime_csrf_header_on_unsafe_methods() -> None:
+    template = (_AUTH / "assets/auth-fetch.ts.template").read_text(encoding="utf-8")
+    (header,) = _getlist_names(_function(_runtime_tree("security.py"), "require_csrf"))
+    declared = re.search(r'export const CSRF_HEADER = "([^"]+)"', template)
+    assert declared is not None
+    assert declared.group(1).casefold() == header.casefold()
+    assert "options.csrfHeader ?? CSRF_HEADER" in template
+    safe = re.search(r"SAFE_METHODS[^=]*= new Set\(\[([^\]]+)\]\)", template)
+    assert safe is not None
+    assert set(re.findall(r'"([A-Z]+)"', safe.group(1))) == _runtime_safe_methods()
+    assert "getCsrfToken?: () => string | null" in template
+    assert "options.getCsrfToken?.()" in template
+    for stale in ('"X-CSRF"', 'csrfHeader, "1"'):
+        assert stale not in template, stale
+    provider = (_AUTH / "assets/auth-provider.tsx.template").read_text(encoding="utf-8")
+    assert "csrfToken: () => csrfToken" in provider
 
 
 # check_design_tokens.py
@@ -551,6 +866,22 @@ def test_baseline_allows_removing_expired_deprecations(registry: Path) -> None:
     assert _check(registry, str(baseline)) == []
 
 
+def test_baseline_snapshots_record_an_absent_remove_after_as_none(
+    registry: Path,
+) -> None:
+    document = json.loads(registry.read_text(encoding="utf-8"))
+    snapshots = _CHECK["_index"](document)
+    assert snapshots["OrderStatus", "PENDING"].remove_after is None
+    assert snapshots["OrderStatus", "VOIDED"].remove_after == "2.0.0"
+    document["groups"][3]["entries"][3]["deprecated"].pop("remove_after")
+    current = json.loads(json.dumps(document))
+    current["groups"][3]["entries"].pop(3)
+    current["version"] = "1.2.0"
+
+    assert _CHECK["_index"](document)["OrderStatus", "VOIDED"].remove_after is None
+    assert _CHECK["baseline_findings"](current, document) == []
+
+
 def test_checker_and_generator_input_errors(
     registry: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -589,3 +920,41 @@ def test_generator_rejects_unsafe_registry_text(field: str, value: str) -> None:
     document = {"version": "1.0.0", "groups": [group]}
     with pytest.raises(_GENERATE["RegistryError"]):
         _GENERATE["parse_registry"](document)
+
+
+def test_generator_records_an_absent_description_as_none() -> None:
+    document = {
+        "version": "1.0.0",
+        "groups": [
+            {
+                "name": "Status",
+                "kind": "enum",
+                "entries": [
+                    {"name": "ACTIVE", "value": "active"},
+                    {"name": "PAUSED", "value": "paused", "description": "Held."},
+                ],
+            }
+        ],
+    }
+    registry = _GENERATE["parse_registry"](document)
+    group = registry.groups[0]
+
+    assert group.description is None
+    assert [entry.description for entry in group.entries] == [None, "Held."]
+    assert '    """Status"""' in _GENERATE["render_python"](registry)
+    typescript = _GENERATE["render_typescript"](registry)
+    assert "/** Status */" in typescript
+    assert typescript.count("/**") == 2
+
+
+def test_generator_records_no_deprecation_for_an_active_entry() -> None:
+    registry = _GENERATE["parse_registry"](_GENERATE["_SELF_TEST_REGISTRY"])
+    entries = registry.groups[0].entries
+    python = _GENERATE["render_python"](registry)
+
+    assert [entry.deprecation for entry in entries] == [
+        None,
+        "since 1.0.0. Use ACTIVE. Unused.",
+    ]
+    assert python.count("# Deprecated") == 1
+    assert "    # Deprecated since 1.0.0. Use ACTIVE. Unused.\n" in python

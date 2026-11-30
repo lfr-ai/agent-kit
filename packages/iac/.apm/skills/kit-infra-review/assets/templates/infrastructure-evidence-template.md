@@ -1,40 +1,40 @@
-Infrastructure Change Evidence Template
+# Infrastructure change evidence record
 
-- Change ID / PR:
-- Owner / operator:
-- Intended account or subscription, backend key or scope, workspace or stack:
+- Change ID or PR:
+- Owner or operator:
+- Intended subscription, backend key or scope, workspace or stack:
 - Commit reviewed:
 
-Artifacts provided (with checksums)
+## Artifacts (with checksums)
 
-- plan.json: <sha256>  command: <terraform show -json ...>  terraform vX.Y.Z
-- whatif.json: <sha256>  command: <az deployment ... what-if ...>  az/bicep vX.Y.Z
-- workflow files: <paths>
-- image: <registry/name@sha256:...>  SBOM: yes/no  provenance: yes/no
-- telemetry config / alert rules: <paths>
+- `plan.json`: `<sha256>`; command: `<terraform show -json ...>`; Terraform `vX.Y.Z`
+- `whatif.json`: `<sha256>`; command: `<az deployment ... what-if ...>`; az/Bicep `vX.Y.Z`
+- Workflow files: `<paths>`
+- Image: `<registry/name@sha256:...>`; SBOM: yes/no; provenance: yes/no
+- Telemetry configuration and alert rules: `<paths>`
 
-Validator commands, versions, and exit codes
+## Validator commands, versions and exit codes
 
-- review_plan.py --file plan.json: exit <n>
-- review_whatif.py --file whatif.json: exit <n>
-- check_workflow_permissions.py <paths>: exit <n>
-- fmt / validate / test / lint / scan: <tool vX.Y> exit <n>
-- hadolint / image scan: <tool vX.Y> exit <n>
-- promtool check rules: exit <n>
+- `review_plan.py --file plan.json`: exit `<n>`
+- `review_whatif.py --file whatif.json`: exit `<n>`
+- `check_workflow_permissions.py <paths>`: exit `<n>`
+- fmt, validate, test, lint, scan: `<tool vX.Y>` exit `<n>`
+- hadolint, image scan: `<tool vX.Y>` exit `<n>`
+- `promtool check rules`: exit `<n>`
 
-Risk items (per resource)
+## Risk items (per resource)
 
-- resource: class (destructive / access / ownership / supply-chain /
+- Resource: class (destructive, access, ownership, supply-chain or
   operational), action, reason, mitigation or recovery, approver
 
-Approval
+## Approval
 
 - Approver: name, date, scope of approval
 
-Rollback plan
+## Rollback plan
 
 - Steps to revert if apply or deploy fails, including data restore points
 
-Notes and skipped checks
+## Notes and skipped checks
 
-- check: reason, who accepted the risk
+- Check: reason, who accepted the risk

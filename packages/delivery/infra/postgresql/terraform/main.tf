@@ -42,6 +42,31 @@ resource "azapi_resource" "server" {
   response_export_values = ["properties.fullyQualifiedDomainName"]
 }
 
+# Transport security is pinned, not left to the server default, so a redeployment
+# reverts drift: clients without TLS 1.2 or later are refused. Both parameters are
+# dynamic (no restart) and run one at a time, before any other server operation.
+# Server parameters cannot be deleted, so destroy leaves the values, as in Bicep.
+resource "azapi_update_resource" "require_secure_transport" {
+  type      = "Microsoft.DBforPostgreSQL/flexibleServers/configurations@2025-08-01"
+  name      = "require_secure_transport"
+  parent_id = azapi_resource.server.id
+  body = {
+    properties = { value = "on", source = "user-override" }
+  }
+  response_export_values = []
+}
+
+resource "azapi_update_resource" "minimum_tls_version" {
+  type      = "Microsoft.DBforPostgreSQL/flexibleServers/configurations@2025-08-01"
+  name      = "ssl_min_protocol_version"
+  parent_id = azapi_resource.server.id
+  body = {
+    properties = { value = "TLSv1.2", source = "user-override" }
+  }
+  response_export_values = []
+  depends_on             = [azapi_update_resource.require_secure_transport]
+}
+
 resource "azapi_resource" "administrator" {
   type      = "Microsoft.DBforPostgreSQL/flexibleServers/administrators@2025-08-01"
   name      = var.administrator.object_id
@@ -54,6 +79,7 @@ resource "azapi_resource" "administrator" {
     }
   }
   response_export_values = []
+  depends_on             = [azapi_update_resource.minimum_tls_version]
 }
 
 # Server operations run one after another: parallel changes to one server can conflict.

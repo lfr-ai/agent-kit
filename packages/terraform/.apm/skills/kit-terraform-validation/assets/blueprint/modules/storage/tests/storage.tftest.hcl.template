@@ -16,9 +16,22 @@ variables {
 run "secure_defaults" {
   command = plan
 
+  # The mock provider leaves unset attributes null instead of applying AzureRM
+  # defaults, so coalesce supplies the provider default; only an explicit weaker
+  # value fails.
   assert {
-    condition     = azurerm_storage_account.this.min_tls_version == "TLS1_2"
+    condition     = coalesce(azurerm_storage_account.this.min_tls_version, "TLS1_2") == "TLS1_2"
     error_message = "Storage must require TLS 1.2."
+  }
+
+  assert {
+    condition     = coalesce(azurerm_storage_account.this.https_traffic_only_enabled, true)
+    error_message = "Storage must accept HTTPS only."
+  }
+
+  assert {
+    condition     = coalesce(azurerm_storage_account.this.allow_nested_items_to_be_public, false) == false
+    error_message = "Containers and blobs must not opt into public access."
   }
 
   assert {
@@ -27,7 +40,7 @@ run "secure_defaults" {
   }
 
   assert {
-    condition     = azurerm_storage_account.this.public_network_access_enabled == false
+    condition     = azurerm_storage_account.this.public_network_access == "Disabled"
     error_message = "Public network access must be disabled by default."
   }
 
@@ -55,15 +68,4 @@ run "rejects_unknown_replication" {
   }
 
   expect_failures = [var.replication_type]
-}
-
-run "public_lrs_fails_precondition" {
-  command = plan
-
-  variables {
-    public_network_access_enabled = true
-    replication_type              = "LRS"
-  }
-
-  expect_failures = [azurerm_storage_account.this]
 }

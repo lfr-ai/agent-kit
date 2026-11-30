@@ -14,6 +14,7 @@ Native IDE/cloud sessions remain uncertified unless explicit versioned evidence 
 ## Private reports
 
 Do not report vulnerabilities or conduct incidents in public issues.
-Follow [SECURITY.md](SECURITY.md) or [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
-Use GitHub's private reporting form or the private maintainer contact in
+Report vulnerabilities as described in [SECURITY.md](SECURITY.md) and conduct
+incidents as described in [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+Both accept GitHub's private reporting form or the private maintainer contact in
 [SECURITY.md](SECURITY.md).

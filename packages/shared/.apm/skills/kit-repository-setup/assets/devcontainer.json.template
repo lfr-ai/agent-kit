@@ -19,7 +19,6 @@
   },
   "updateContentCommand": "BOOTSTRAP_COMMAND",
   "postCreateCommand": "GATE_SMOKE_COMMAND",
-  "forwardPorts": [],
   "customizations": {
     "vscode": {
       "extensions": [

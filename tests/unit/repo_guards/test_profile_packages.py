@@ -2,10 +2,12 @@
 
 import json
 from pathlib import Path
+import re
 import sys
 
 import pytest
 from scripts.build_profiles import ProfileBuildError, check, main, write
+import yaml
 
 from scripts import build_profiles
 
@@ -118,6 +120,24 @@ def test_profile_generation_recovers_already_published_canonical_output(
     assert check(source_root) == []
 
 
+def test_profile_ledger_with_a_repeated_entry_is_invalid(tmp_path: Path) -> None:
+    """A repeated path would let its last hash hide an earlier attestation."""
+    digest_a, digest_b = "a" * 64, "b" * 64
+    ledger = tmp_path / ".agents/agentic-setup/profile-lock.json"
+    ledger.parent.mkdir(parents=True)
+    ledger.write_text(
+        '{"schema_version": 1, "files": {'
+        f'"profiles/x/apm.yml": "{digest_a}", "profiles/x/apm.yml": "{digest_b}"'
+        "}}",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(
+        ProfileBuildError, match=r"ledger is unreadable: .*profile-lock"
+    ):
+        write(tmp_path)
+
+
 def test_profile_cli_rejects_linked_root_before_resolving(
     source_root: Path,
     tmp_path: Path,
@@ -165,3 +185,26 @@ def test_profile_generation_tracks_catalog_selection_changes(source_root: Path) 
         *_NATIVE_REFERENCES,
     ]
     assert check(source_root) == []
+
+
+def test_package_index_lists_each_bundle_with_its_manifest_description() -> None:
+    """The packages README indexes every package and each bundle's description."""
+    packages = Path(__file__).resolve().parents[3] / "packages"
+    index = (packages / "README.md").read_text(encoding="utf-8")
+    rows = dict(
+        re.findall(
+            r"^\| \[`([\w-]+)`\]\(\1/apm\.yml\) \| (.+?) \|$", index, re.MULTILINE
+        )
+    )
+    manifests = {
+        path.parent.name: yaml.safe_load(path.read_text(encoding="utf-8"))[
+            "description"
+        ]
+        for path in packages.glob("*/apm.yml")
+    }
+
+    assert rows == manifests
+    others = re.findall(r"^\| \[`([\w-]+)`\]\(\1/README\.md\) \|", index, re.MULTILINE)
+    directories = {path.name for path in packages.iterdir() if path.is_dir()}
+    assert sorted([*rows, *others]) == sorted(directories)
+    assert all((packages / name / "README.md").is_file() for name in others)

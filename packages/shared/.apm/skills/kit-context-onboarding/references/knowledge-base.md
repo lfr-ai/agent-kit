@@ -88,7 +88,7 @@ checked. Fenced code blocks are ignored. Web links are not fetched.
 
 ```text
 python check_memory_files.py memories docs/decisions --root . --max-age-days 120 --freshness-only
-memories/lessons.md:7: entry '2025-01-01 Exports retry ...' was last verified 512 days ago (limit 120); re-verify it or mark it superseded
+memories/lessons.md:7: entry '2025-01-01 Retry' was last verified 512 days ago (limit 120); re-verify it or mark it superseded
 memories/lessons.md:9: link '../src/exports/retry.py' points to a missing file
 ```
 

@@ -1,4 +1,8 @@
+{% if framework == 'django' -%}
+"""Explicit process-owned Azure trace export and Django request instrumentation."""
+{%- else -%}
 """Explicit process-owned Azure trace export; native FastAPI owns instrumentation."""
+{%- endif %}
 
 from __future__ import annotations  # SDK types stay TYPE_CHECKING-only on 3.13
 
@@ -10,14 +14,17 @@ from typing import TYPE_CHECKING
 
 from opentelemetry import trace
 
-from app.settings import AzureMonitorExport
+from app.{{ 'environment' if framework == 'django' else 'settings' }} import AzureMonitorExport
 
 if TYPE_CHECKING:
+    from opentelemetry.context import Context
     from opentelemetry.sdk.trace import SpanProcessor
 
 _LOCK = Lock()
 _CONFIGURED = list[AzureMonitorExport]()
 _EXPORT_TIMEOUT_SECONDS = 10
+# One timed export attempt; with offline storage disabled, failed batches are dropped.
+_EXPORT_RETRIES = 0
 _FORCE_FLUSH_TIMEOUT_MILLIS = 30_000  # OpenTelemetry SpanProcessor default
 _DISABLED_BACKGROUND_FEATURES = (
     "APPLICATIONINSIGHTS_STATSBEAT_DISABLED_ALL",
@@ -25,8 +32,15 @@ _DISABLED_BACKGROUND_FEATURES = (
     "APPLICATIONINSIGHTS_CONTROLPLANE_DISABLED",
     "APPLICATIONINSIGHTS_OPENTELEMETRY_RESOURCE_METRIC_DISABLED",
 )
-# Raw paths and queries can carry identifiers or tokens; http.route stays.
-_RAW_URL_ATTRIBUTES = frozenset({"url.path", "url.query"})
+# Raw URLs, paths and queries can carry identifiers or tokens; http.route stays.
+# The http.* names are the older conventions some instrumentations still emit.
+_RAW_URL_ATTRIBUTES = frozenset(
+    {"url.full", "url.path", "url.query", "http.url", "http.target"}
+)
+{%- if framework == 'django' %}
+# Probes run every few seconds and would dominate the trace volume.
+_UNTRACED_PATHS = "health/live,health/ready"
+{%- endif %}
 
 
 class TelemetryConfigurationError(RuntimeError):
@@ -46,6 +60,21 @@ def configure_azure_tracing(export: AzureMonitorExport) -> None:
             raise TelemetryConfigurationError(message)
         _open_pipeline(export)
         _CONFIGURED.append(export)
+{%- if framework == 'django' %}
+
+
+def instrument_django() -> None:
+    """Trace Django requests; call after ``configure_azure_tracing``.
+
+    Django instrumentation adds its middleware to ``settings.MIDDLEWARE``, so
+    call it before ``get_wsgi_application`` builds the middleware chain.
+    """
+    from opentelemetry.instrumentation.django import DjangoInstrumentor  # noqa: PLC0415 - optional SDK
+
+    instrumentor = DjangoInstrumentor()
+    if not instrumentor.is_instrumented_by_opentelemetry:
+        instrumentor.instrument(excluded_urls=_UNTRACED_PATHS)
+{%- endif %}
 
 
 def _open_pipeline(export: AzureMonitorExport) -> None:
@@ -76,7 +105,7 @@ def _install_pipeline(export: AzureMonitorExport) -> None:
             credential=credential,
             disable_offline_storage=True,
             connection_timeout=_EXPORT_TIMEOUT_SECONDS,
-            retry_total=0,
+            retry_total=_EXPORT_RETRIES,
         )
         provider = TracerProvider(
             resource=Resource({"service.name": "{{ project_name }}"}),
@@ -99,12 +128,11 @@ def _install_pipeline(export: AzureMonitorExport) -> None:
 
 
 def _without_raw_urls(processor: SpanProcessor) -> SpanProcessor:
-    """Wrap ``processor`` so exported spans omit ``url.path`` and ``url.query``.
+    """Wrap ``processor`` so exported spans omit raw URL attributes.
 
-    FastAPI server spans record both raw; the span name and ``http.route`` keep
-    the route template, which is all the starter exports.
+    Server spans record the requested URL raw; the span name and ``http.route``
+    keep the route template, which is all the starter exports.
     """
-    from opentelemetry.context import Context  # noqa: PLC0415 - optional SDK
     from opentelemetry.sdk.trace import ReadableSpan, Span, SpanProcessor  # noqa: PLC0415 - optional SDK
 
     def scrubbed(span: ReadableSpan) -> ReadableSpan:

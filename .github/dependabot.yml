@@ -1,4 +1,7 @@
 # Give dependency PRs Conventional Commit prefixes so `cz check` accepts them.
+# Every ecosystem overrides the same defaults: a fixed Copenhagen morning run
+# (default: a random time in UTC), a 14-day cooldown (default: none) and only
+# declared labels (the default adds a per-ecosystem label).
 version: 2
 
 updates:
@@ -7,20 +10,18 @@ updates:
     directory: /
     schedule:
       interval: weekly
-      day: monday
       time: "06:00"
       timezone: Europe/Copenhagen
-    open-pull-requests-limit: 5
     # Let new releases settle before proposing them; security updates are exempt.
     cooldown:
       default-days: 14
     commit-message:
       prefix: build
-      prefix-development: build
       include: scope
     labels: [dependencies]
     ignore:
-      - dependency-name: hatchling
+      # uv_build moves with the CI uv pin and required-version, not on its own.
+      - dependency-name: uv-build
     groups:
       # Any security fix arrives as one PR, immediately.
       python-security:
@@ -44,10 +45,8 @@ updates:
     directories: ["/", "/packages/delivery/actions/*"]
     schedule:
       interval: weekly
-      day: monday
       time: "06:00"
       timezone: Europe/Copenhagen
-    open-pull-requests-limit: 5
     cooldown:
       default-days: 14
     commit-message:
@@ -63,20 +62,17 @@ updates:
     directory: /
     schedule:
       interval: weekly
-      day: monday
       time: "06:00"
       timezone: Europe/Copenhagen
-    open-pull-requests-limit: 5
     cooldown:
       default-days: 14
     commit-message:
       prefix: build
       include: scope
     labels: [dependencies]
+    # Dependabot has no security updates for bun; advisories surface through the
+    # dependency audit, and version updates arrive as one grouped PR.
     groups:
-      javascript-security:
-        applies-to: security-updates
-        patterns: ["*"]
       javascript-tooling:
         patterns: ["*"]
 
@@ -85,25 +81,26 @@ updates:
     directory: /.devcontainer
     schedule:
       interval: weekly
-      day: monday
       time: "06:00"
       timezone: Europe/Copenhagen
-    open-pull-requests-limit: 5
     cooldown:
       default-days: 14
     commit-message:
       prefix: build
       include: scope
     labels: [dependencies]
+    # Move Python minors deliberately, together with .python-version and
+    # requires-python; the 3.13-trixie tag still receives digest refreshes.
+    ignore:
+      - dependency-name: devcontainers/python
+        update-types: [version-update:semver-major, version-update:semver-minor]
 
   - package-ecosystem: devcontainers
     directory: /
     schedule:
       interval: weekly
-      day: monday
       time: "06:00"
       timezone: Europe/Copenhagen
-    open-pull-requests-limit: 5
     cooldown:
       default-days: 14
     commit-message:
@@ -119,10 +116,8 @@ updates:
     directories: ["/packages/delivery/infra/*/terraform"]
     schedule:
       interval: weekly
-      day: monday
       time: "06:00"
       timezone: Europe/Copenhagen
-    open-pull-requests-limit: 5
     cooldown:
       default-days: 14
     commit-message:
@@ -138,10 +133,8 @@ updates:
     directory: /
     schedule:
       interval: weekly
-      day: monday
       time: "06:00"
       timezone: Europe/Copenhagen
-    open-pull-requests-limit: 5
     cooldown:
       default-days: 14
     commit-message:

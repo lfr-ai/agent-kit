@@ -3,8 +3,8 @@
 ## Non-root users
 
 - End every image with `USER <uid>:<gid>` using a fixed numeric non-zero ID
-  (for example 10001). Numeric IDs let Kubernetes `runAsNonRoot` verify the
-  user without reading `/etc/passwd`.
+  (for example 10001). Numeric IDs make the runtime identity explicit without
+  depending on a username lookup in `/etc/passwd`.
 - Keep application files owned by root and read-only to the runtime user;
   give the process write access only to explicit volumes or `tmpfs` paths.
 - Do not install `sudo`; do not rely on `setuid` binaries.
@@ -24,14 +24,19 @@ base image updates.
 
 ## Health checks and probes
 
-- Expose a cheap `/healthz` (liveness: process can serve) and, where needed,
-  `/readyz` (readiness: dependencies reachable).
-- `HEALTHCHECK` is used by Docker and Compose. Kubernetes ignores it and uses
-  pod probes; when the orchestrator owns probing, document the probe instead
-  of adding an image health check.
+- Expose a cheap `/health/live` (liveness: process can serve) and
+  `/health/ready` (readiness: required dependencies reachable). These match the
+  Container Apps foundation; Compose `up --wait` and deployment gates check
+  readiness, while image and platform liveness probes check only the process.
+- `HEALTHCHECK` is used by Docker and Compose. For Azure Container Apps or
+  App Service, configure the platform's health probes explicitly; an image
+  health check alone does not configure managed-platform routing.
 - Implement the check with tools already in the image (the interpreter);
   installing `curl` only for health checks enlarges the attack surface.
 - Set `--start-period` so slow starts are not killed.
+- A deployment probe must receive `2xx`, not an authentication redirect. Exclude
+  the readiness route from platform authentication or use an authenticated probe;
+  never treat a successful sign-in redirect as application readiness.
 
 ## Signals and shutdown
 
@@ -40,8 +45,8 @@ base image updates.
 - The kernel gives PID 1 no default signal handlers. Handle `SIGTERM` in the
   application (stop accepting work, drain, exit) or run an init process
   (`docker run --init`, Compose `init: true`).
-- Align the shutdown budget: orchestrator grace period (Compose
-  `stop_grace_period`, Kubernetes `terminationGracePeriodSeconds`) must exceed
+- Align the shutdown budget: platform grace period (Compose
+  `stop_grace_period` for local containers) must exceed
   the application's drain time.
 
 ## Runtime restrictions
@@ -55,6 +60,31 @@ base image updates.
   platform secret mechanism (files under `/run/secrets`, mounted secret
   volumes, or workload identity). Never bake them into layers.
 
+## Compose layering
+
+- `compose.yaml` is the base: services, hardening, health checks, limits, no
+  host ports. `compose.override.yaml` is the development layer (loopback
+  ports); `docker compose up` merges it automatically. Telemetry export is
+  opt-in: configure an endpoint only when the collector shares the app's network.
+- Passing `-f` skips the override, so CI and production-shaped checks run
+  `docker compose -f compose.yaml config`, plus `up --wait` when the base
+  carries every required setting. A pipeline that adds `-f compose.ci.yaml`
+  must list `compose.yaml` first and re-list any override it still needs.
+- Add a named layer (`compose.ci.yaml`, `compose.debug.yaml`) only for a
+  distinct use, selected with `-f`; `.dev`/`.prod` suffixes are conventions,
+  not Compose syntax. Skip `compose.prod.yaml` when the platform (for example
+  Container Apps) runs production: it would have no consumer.
+- Merge: maps merge by key and scalars are replaced. `ports`, `expose` and
+  `tmpfs` append; `command`, `entrypoint` and `healthcheck.test` are replaced.
+  `!override` replaces a list outright and `!reset` clears a value. Relative
+  paths resolve against the first `-f` file. Use `profiles:` for optional
+  services in one file and `include:` for separate stacks such as the
+  observability fragment.
+- Do not set `COMPOSE_FILE` in a shared `.env`: setting it disables the
+  automatic `compose.override.yaml`, and its path separator is `:` on Linux and
+  macOS but `;` on Windows, so one value breaks on the other platform.
+- Validate every layer combination with `docker compose config --quiet`.
+
 ## Review checklist
 
 - [ ] Final `USER` is a numeric non-root ID; files are root-owned read-only.
@@ -64,6 +94,7 @@ base image updates.
 - [ ] Read-only root filesystem, dropped capabilities, resource limits.
 
 Templates: [Compose](../assets/templates/compose.yaml.template),
+[Compose development override](../assets/templates/compose.override.yaml.template),
 [Python Dockerfile](../assets/templates/Dockerfile.python.template),
 [Node.js Dockerfile](../assets/templates/Dockerfile.node.template).
 
@@ -75,5 +106,7 @@ Templates: [Compose](../assets/templates/compose.yaml.template),
 - <https://docs.docker.com/reference/cli/docker/container/run/#init>
 - <https://docs.docker.com/engine/security/>
 - <https://docs.docker.com/reference/compose-file/services/>
-- <https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/>
-- <https://kubernetes.io/docs/tasks/configure-pod-container/security-context/>
+- <https://docs.docker.com/compose/how-tos/multiple-compose-files/merge/>
+- <https://docs.docker.com/reference/compose-file/merge/>
+- <https://learn.microsoft.com/azure/container-apps/health-probes>
+- <https://learn.microsoft.com/azure/app-service/monitor-instances-health-check>

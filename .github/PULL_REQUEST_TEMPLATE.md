@@ -1,3 +1,6 @@
+<!-- markdownlint-configure-file { "MD041": { "level": 2 } } -->
+<!-- GitHub shows the PR title as the page heading, so sections start at level 2. -->
+
 ## Change
 
 - Outcome and owning source:

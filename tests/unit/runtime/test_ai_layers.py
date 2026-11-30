@@ -7,9 +7,7 @@ import pytest
 
 from platform_kit_runtime.application import ai as application
 from platform_kit_runtime.core import ai as core
-from platform_kit_runtime.infrastructure import litellm as infrastructure
-
-pytestmark = pytest.mark.unit
+from platform_kit_runtime.infrastructure import azure_openai as infrastructure
 
 
 def imports(module: ModuleType) -> set[str]:

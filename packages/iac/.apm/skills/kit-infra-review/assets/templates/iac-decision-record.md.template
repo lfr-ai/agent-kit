@@ -9,10 +9,11 @@
 
 ## Context
 
-<What is being provisioned, in which clouds and boundaries (accounts,
-subscriptions, projects), which teams own it, and what exists today.>
+<What is being provisioned in Azure, in which boundaries (management
+groups, subscriptions, resource groups), which teams own it, and what exists
+today.>
 
-| Layer | Clouds and boundaries | Current tool and state location | Resource count |
+| Layer | Azure boundaries | Current tool and state location | Resource count |
 | --- | --- | --- | --- |
 | Organization and landing zone | <...> | <...> | <n> |
 | Shared platform | <...> | <...> | <n> |
@@ -22,7 +23,8 @@ subscriptions, projects), which teams own it, and what exists today.>
 
 - License policy: <for example: no source-available licenses for embedded use>
 - Support: <tool must have a supported release in the last 12 months>
-- Cloud coverage: <every API in scope, including identity and DNS>
+- Azure coverage: <every resource type and API version in scope, including
+  Microsoft Entra ID and DNS>
 - Preview: <a reviewable preview must run in CI before every apply>
 - Data and hosting: <where state may be stored, hosted services allowed>
 
@@ -32,9 +34,9 @@ Scores come from the [tool matrix](iac-tool-matrix.md.template) (0 fails to 3 st
 
 | Option | Failed hard constraint | Weighted score | Notes |
 | --- | --- | --- | --- |
-| <Terraform> | <none> | <n> | <...> |
-| <OpenTofu> | <none> | <n> | <...> |
-| <Bicep, CloudFormation or CDK, Pulumi, ...> | <...> | <n> | <...> |
+| <Bicep with deployment stacks> | <none> | <n> | <...> |
+| <Terraform with AzureRM> | <none> | <n> | <...> |
+| <Terraform with AzureRM and AzAPI> | <...> | <n> | <...> |
 
 ## Decision
 
@@ -43,7 +45,7 @@ preview mechanism.>
 
 | Layer | Tool and version pin | State location and locking | Preview | Policy points |
 | --- | --- | --- | --- | --- |
-| <layer> | <tool ~> x.y> | <backend, lock method, encryption> | <plan, what-if, change set> | <source, preview, org> |
+| <layer> | <tool ~> x.y> | <azurerm backend or deployment stack, lock, encryption> | <plan or what-if> | <source, preview, Azure Policy> |
 
 ## Consequences
 

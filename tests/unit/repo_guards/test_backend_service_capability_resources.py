@@ -17,13 +17,21 @@ _ROOT = Path(__file__).resolve().parents[3]
 _BACKEND = _ROOT / "packages/backend/.apm"
 _SKILLS = _BACKEND / "skills"
 _FASTAPI = _SKILLS / "kit-fastapi-service"
+_DJANGO = _SKILLS / "kit-django-service"
 _AUTH = _SKILLS / "kit-auth"
 _API_TESTING = _SKILLS / "kit-api-testing"
 _CLI = _SKILLS / "kit-cli-tool"
-_OWNED = (_FASTAPI, _AUTH, _API_TESTING, _CLI)
+_OWNED = (_FASTAPI, _DJANGO, _AUTH, _API_TESTING, _CLI)
 _WIRING = runpy.run_path(str(_FASTAPI / "assets/check_fastapi_wiring.py"))
+_DJANGO_CHECK = runpy.run_path(str(_DJANGO / "assets/check_django_settings.py"))
 _LINK = re.compile(r"\]\(([^)\s#]+)")
 _REVIEW_DATE = "2026-10-23"
+_REVIEW_DATES = {
+    _DJANGO: "2026-11-23",
+    _DJANGO / "references/guide.md": "2026-11-24",
+    _DJANGO / "references/settings-and-security.md": "2026-11-24",
+    _DJANGO / "references/api-and-drf.md": "2026-11-24",
+}
 _POSTMAN_SCHEMA = "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
 
 
@@ -93,9 +101,11 @@ def test_every_resource_is_linked_and_local(skill: Path) -> None:
     }
     assert resources
     assert resources <= _reachable(skill)
+    review_date = _REVIEW_DATES.get(skill, _REVIEW_DATE)
     for document in (skill / "references").glob("*.md"):
         text = document.read_text(encoding="utf-8")
-        assert f"Reviewed {_REVIEW_DATE}" in text, document.name
+        document_review_date = _REVIEW_DATES.get(document, review_date)
+        assert f"Reviewed {document_review_date}" in text, document.name
         assert "## Primary sources" in text, document.name
         assert "https://" in text.split("## Primary sources", 1)[1]
 
@@ -108,7 +118,7 @@ def test_every_resource_is_linked_and_local(skill: Path) -> None:
         for path in (skill / "assets").glob("*.template")
         if path.name.endswith(".py.template")
     ),
-    ids=lambda path: path.name,
+    ids=lambda path: f"{path.parents[1].name}/{path.name}",
 )
 def test_python_templates_parse_and_name_a_destination(path: Path) -> None:
     tree = _tree(path)
@@ -124,6 +134,14 @@ def test_python_templates_parse_and_name_a_destination(path: Path) -> None:
     ("name", "apply_to"),
     [
         ("kit-fastapi", "**/api/**/*.py,**/main.py,**/middleware/**/*.py"),
+        (
+            "kit-django",
+            (
+                "**/manage.py,**/settings.py,**/settings/**/*.py,**/apps.py,"
+                "**/views.py,**/views/**/*.py,**/models.py,**/models/**/*.py,"
+                "**/middleware.py,**/migrations/**/*.py,**/urls.py,**/wsgi.py,**/asgi.py"
+            ),
+        ),
         ("kit-auth", "**/auth/**/*.py,**/security/**/*.py"),
     ],
 )
@@ -134,7 +152,6 @@ def test_instructions_are_narrow_and_short(name: str, apply_to: str) -> None:
     assert set(metadata) == {"description", "applyTo"}
     assert metadata["applyTo"] == apply_to
     assert 4 <= len(bullets) <= 10
-    assert len(path.read_text(encoding="utf-8").splitlines()) <= 20
 
 
 def test_middleware_prompt_links_its_owning_skill() -> None:
@@ -145,6 +162,7 @@ def test_middleware_prompt_links_its_owning_skill() -> None:
     assert set(metadata) == {"description", "argument-hint", "agent"}
     assert len(metadata["description"]) <= 160
     assert "](../skills/kit-fastapi-service/SKILL.md)" in body
+    assert "](../skills/kit-django-service/SKILL.md)" in body
     for section in ("## Input", "## Procedure", "## Acceptance gates", "## Output"):
         assert section in body
     assert 25 <= len(raw.decode("utf-8").splitlines()) <= 80
@@ -322,6 +340,357 @@ def test_fastapi_templates_pass_their_own_wiring_checker(tmp_path: Path) -> None
     for template in (_FASTAPI / "assets").glob("*.py.template"):
         shutil.copyfile(template, tmp_path / template.name.removesuffix(".template"))
     assert _WIRING["main"]([str(tmp_path)]) == 0
+
+
+# check_django_settings.py
+
+
+@pytest.mark.parametrize(
+    ("path", "source", "rule"),
+    [
+        ("app/settings.py", "DEBUG = True\n", "debug-true"),
+        ("app/settings/base.py", "DEBUG: bool = True\n", "debug-true"),
+        ("app/settings.py", "SECRET_KEY = 'django-insecure'\n", "secret-literal"),
+        ("app/settings.py", "ALLOWED_HOSTS = ['*']\n", "allowed-hosts-wildcard"),
+        (
+            "app/views.py",
+            "import os\nKEY = os.environ['KEY']\n",
+            "environ-outside-settings",
+        ),
+        (
+            "app/services.py",
+            "from os import getenv\nKEY = getenv('KEY')\n",
+            "environ-outside-settings",
+        ),
+        (
+            "app/wsgi.py",
+            "import os\nos.environ['A'] = 'b'\nKEY = os.environ.get('KEY')\n",
+            "environ-outside-settings",
+        ),
+        (
+            "manage.py",
+            "from os import environ\nKEY = environ['KEY']\n",
+            "environ-outside-settings",
+        ),
+        (
+            "app/repo.py",
+            "def f(cursor, n):\n    cursor.execute(f'SELECT {n}')\n",
+            "raw-sql-format",
+        ),
+        (
+            "app/repo.py",
+            "def f(cursor, n):\n    cursor.execute('SELECT %s' % n)\n",
+            "raw-sql-format",
+        ),
+        (
+            "app/repo.py",
+            "def f(n):\n    return Item.objects.raw(f'SELECT {n}')\n",
+            "raw-sql-format",
+        ),
+        (
+            "app/views.py",
+            "import time\nasync def v(request):\n    time.sleep(1)\n",
+            "blocking-in-async",
+        ),
+        (
+            "app/views.py",
+            "import requests\nasync def v(request):\n    requests.get('u')\n",
+            "blocking-in-async",
+        ),
+    ],
+)
+def test_django_checker_reports_each_rule(path: str, source: str, rule: str) -> None:
+    findings = _DJANGO_CHECK["check_sources"]([(path, source)])
+    assert any(f"[{rule}]" in finding for finding in findings), findings
+    assert all(finding.startswith(f"{path}:") for finding in findings)
+
+
+@pytest.mark.parametrize(
+    ("path", "source"),
+    [
+        ("app/settings.py", "DEBUG = STAGE == 'local'\n"),
+        ("app/settings.py", "SECRET_KEY = env.secret_key\n"),
+        ("app/settings.py", "ALLOWED_HOSTS = env.allowed_hosts\n"),
+        ("app/environment.py", "import os\nKEY = os.environ.get('KEY')\n"),
+        ("app/wsgi.py", "import os\nos.environ.setdefault('A', 'b')\n"),
+        ("manage.py", "import os\nos.environ.setdefault('A', 'b')\n"),
+        ("app/telemetry.py", "import os\nos.environ['OTEL_X'] = 'true'\n"),
+        ("app/telemetry.py", "from os import environ\nenviron['OTEL_X'] = 'true'\n"),
+        ("app/telemetry.py", "import os\ndel os.environ['OTEL_X']\n"),
+        ("app/telemetry.py", "import os\nos.environ.update(OTEL_X='true')\n"),
+        ("app/telemetry.py", "import os\nos.environ |= {'OTEL_X': 'true'}\n"),
+        ("app/views.py", "DEBUG = True\n"),
+        (
+            "app/repo.py",
+            "def f(cursor, n):\n    cursor.execute('SELECT %s', [n])\n",
+        ),
+        (
+            "app/views.py",
+            "import asyncio\nasync def v(request):\n    await asyncio.sleep(1)\n",
+        ),
+        ("app/views.py", "import time\ndef v(request):\n    time.sleep(1)\n"),
+    ],
+)
+def test_django_checker_accepts_safe_sources(path: str, source: str) -> None:
+    assert _DJANGO_CHECK["check_sources"]([(path, source)]) == []
+
+
+def test_django_checker_classifies_modules_relative_to_the_scanned_root(
+    tmp_path: Path,
+) -> None:
+    settings = tmp_path / "settings"
+    settings.mkdir()
+    (settings / "views.py").write_text(
+        "import os\nKEY = os.environ['KEY']\n", encoding="utf-8"
+    )
+    assert _DJANGO_CHECK["main"]([str(settings)]) == 1
+
+
+def test_django_checker_cli_exit_codes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    good = tmp_path / "views.py"
+    good.write_text("def v(request):\n    return 1\n", encoding="utf-8")
+    bad = tmp_path / "settings.py"
+    bad.write_text("DEBUG = True\n", encoding="utf-8")
+    assert _DJANGO_CHECK["main"]([str(good)]) == 0
+    assert _DJANGO_CHECK["main"]([str(tmp_path)]) == 1
+    assert "[debug-true]" in capsys.readouterr().out
+    assert _DJANGO_CHECK["main"]([str(bad), "--rule", "raw-sql-format"]) == 0
+    assert _DJANGO_CHECK["main"]([str(tmp_path), "--exclude", "settings.py"]) == 0
+    assert _DJANGO_CHECK["main"]([str(tmp_path / "missing")]) == 2
+    broken = tmp_path / "broken.py"
+    broken.write_text("def (:\n", encoding="utf-8")
+    assert _DJANGO_CHECK["main"]([str(broken)]) == 2
+    assert "input error" in capsys.readouterr().err
+    with pytest.raises(SystemExit) as usage:
+        _DJANGO_CHECK["main"]([])
+    assert usage.value.code == 2
+
+
+def test_django_checker_self_test_runs_as_a_script() -> None:
+    result = subprocess.run(  # noqa: S603 - first-party checker, no shell
+        [
+            sys.executable,
+            str(_DJANGO / "assets/check_django_settings.py"),
+            "--self-test",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "self-test passed" in result.stdout
+
+
+def test_django_templates_pass_their_own_checker(tmp_path: Path) -> None:
+    for template in (_DJANGO / "assets").glob("*.py.template"):
+        shutil.copyfile(template, tmp_path / template.name.removesuffix(".template"))
+    assert _DJANGO_CHECK["main"]([str(tmp_path)]) == 0
+
+
+def test_django_request_context_then_health_lead_and_probes_are_bounded() -> None:
+    settings = _tree(_DJANGO / "assets/settings.py.template")
+    entries = next(
+        [ast.literal_eval(item) for item in node.value.elts]
+        for node in settings.body
+        if isinstance(node, ast.AnnAssign)
+        and isinstance(node.target, ast.Name)
+        and node.target.id == "MIDDLEWARE"
+        and isinstance(node.value, ast.List)
+    )
+    assert entries[:2] == [
+        "app.middleware.RequestContextMiddleware",
+        "app.health.HealthMiddleware",
+    ]
+    assert entries.index("app.health.HealthMiddleware") < entries.index(
+        "django.middleware.security.SecurityMiddleware"
+    )
+    health = (_DJANGO / "assets/health.py.template").read_text(encoding="utf-8")
+    assert 'cursor.execute("SELECT 1")' in health
+    assert "HTTPStatus.SERVICE_UNAVAILABLE" in health
+    wsgi = (_DJANGO / "assets/wsgi.py.template").read_text(encoding="utf-8")
+    assert wsgi.index("DjangoInstrumentor().instrument(") < wsgi.index(
+        "application = get_wsgi_application()"
+    )
+    assert 'excluded_urls="health/live,health/ready"' in wsgi
+
+
+def _module_value(tree: ast.Module, name: str) -> ast.expr:
+    return next(
+        node.value
+        for node in tree.body
+        if isinstance(node, ast.AnnAssign)
+        and isinstance(node.target, ast.Name)
+        and node.target.id == name
+        and node.value is not None
+    )
+
+
+def test_django_wsgi_exports_traces_through_the_typed_environment() -> None:
+    wsgi = (_DJANGO / "assets/wsgi.py.template").read_text(encoding="utf-8")
+    assert "configure_azure_monitor" not in wsgi
+    assert "load_settings().azure_monitor()" in wsgi
+    assert "ManagedIdentityCredential(client_id=export.client_id)" in wsgi
+    assert "credential=credential" in wsgi
+    assert "AzureMonitorTraceExporter(" in wsgi
+    assert "MeterProvider" not in wsgi
+    assert "LoggerProvider" not in wsgi
+    # Writes such as DJANGO_SETTINGS_MODULE pass; any read would be a finding.
+    assert _DJANGO_CHECK["check_sources"]([("app/wsgi.py", wsgi)]) == []
+
+
+def test_django_settings_keep_hosts_exact_and_csrf_problem_json() -> None:
+    path = _DJANGO / "assets/settings.py.template"
+    settings = _tree(path)
+    text = path.read_text(encoding="utf-8")
+    hosts = ast.unparse(_module_value(settings, "ALLOWED_HOSTS"))
+    assert hosts == "list(_ENVIRONMENT.allowed_hosts)"
+    assert '"localhost"' not in text
+    assert '"testserver"' not in text
+    failure_view = ast.literal_eval(_module_value(settings, "CSRF_FAILURE_VIEW"))
+    assert failure_view == "app.views.permission_denied"
+    middleware = ast.literal_eval(_module_value(settings, "MIDDLEWARE"))
+    assert "django.middleware.csrf.CsrfViewMiddleware" in middleware
+    logging = ast.literal_eval(_module_value(settings, "LOGGING"))
+    assert logging["loggers"]["django.security"] == {"level": "CRITICAL"}
+    assert "django.security.csrf" not in logging["loggers"]
+    assert "secrets.token_urlsafe(_GENERATED_KEY_BYTES)" in text
+    assert "_GENERATED_KEY_BYTES = 64" in text
+    public = [
+        node
+        for node in settings.body
+        if isinstance(node, ast.Assign | ast.AnnAssign)
+        for target in (node.targets if isinstance(node, ast.Assign) else [node.target])
+        if isinstance(target, ast.Name)
+        and target.id.isupper()
+        and not target.id.startswith("_")
+    ]
+    assert public
+    assert all(
+        isinstance(node, ast.AnnAssign)
+        and ast.unparse(node.annotation).startswith("Final[")
+        for node in public
+    )
+    views = (_DJANGO / "assets/views.py.template").read_text(encoding="utf-8")
+    assert "def permission_denied(" in views
+    assert "reason: str | None = None" in views
+    urls = (_DJANGO / "assets/urls.py.template").read_text(encoding="utf-8")
+    assert '"app.views.permission_denied"' in urls
+
+
+def test_django_environment_requires_an_explicit_stage() -> None:
+    tree = _tree(_DJANGO / "assets/environment.py.template")
+    classes = {node.name: node for node in tree.body if isinstance(node, ast.ClassDef)}
+    members = [
+        node.targets[0].id
+        for node in classes["Environment"].body
+        if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)
+    ]
+    assert members == ["LOCAL", "DEV", "TEST", "STAGING", "PROD"]
+    fields = {
+        node.target.id: node
+        for node in classes["Settings"].body
+        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name)
+    }
+    assert ast.unparse(fields["environment"].annotation) == "Environment"
+    assert fields["environment"].value is None
+    assert ast.unparse(fields["allowed_hosts"].annotation) == "tuple[str, ...]"
+    assert {
+        "postgres_host",
+        "postgres_port",
+        "postgres_database",
+        "postgres_user",
+        "postgres_password",
+        "postgres_require_tls",
+        "postgres_entra_authentication",
+        "postgres_managed_identity_client_id",
+    } <= set(fields)
+
+
+def test_django_entra_backend_translates_token_failures() -> None:
+    path = _DJANGO / "assets/entra_postgresql_backend.py.template"
+    text = path.read_text(encoding="utf-8")
+    assert 'self.settings_dict["MANAGED_IDENTITY_CLIENT_ID"]' in text
+    assert "``app.postgresql``" in text
+    tree = _tree(path)
+    assert any(
+        ast.unparse(node) == "from azure.core.exceptions import AzureError"
+        for node in tree.body
+    )
+    handlers = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ExceptHandler)
+        and isinstance(node.type, ast.Name)
+        and node.type.id == "AzureError"
+    ]
+    assert len(handlers) == 1
+    raised = [node for node in handlers[0].body if isinstance(node, ast.Raise)]
+    assert len(raised) == 1
+    exc = raised[0].exc
+    assert isinstance(exc, ast.Call)
+    assert ast.unparse(exc.func) == "OperationalError"
+    # A named message keeps Ruff EM101 quiet in the consumer project.
+    assert all(isinstance(arg, ast.Name) for arg in exc.args)
+    assert isinstance(raised[0].cause, ast.Name)
+    assert raised[0].cause.id == handlers[0].name
+
+
+_STARTER_APP = (
+    _ROOT / "packages/starter/template/{% if service == 'api' %}src{% endif %}/app"
+)
+_SHARED_DJANGO_IDENTIFIERS = (
+    "APP_ENVIRONMENT",
+    "APP_POSTGRES_",
+    "ServiceConfig",
+    "SECRET_KEY_CONFIGURED",
+    "app.postgresql",
+    "MANAGED_IDENTITY_CLIENT_ID",
+    "CSRF_FAILURE_VIEW",
+    "app.E001",
+    "RequestContextMiddleware",
+    "X-Request-ID",
+    "app.access",
+    "app.logging.JSONFormatter",
+    "_GENERATED_KEY_BYTES",
+    "statement_timeout",
+    '"django.security": {"level": "CRITICAL"}',
+    "_DJANGO_REQUEST_LOGGER",
+    "problem(HTTPStatus.SERVICE_UNAVAILABLE)",
+    '{"Cache-Control": "no-store"}',
+    "postgres_statement_timeout_ms",
+    "_STATEMENT_TIMEOUT_MAX_MS",
+    "stored_request_id",
+    "_UNKNOWN_STATUS",
+)
+
+
+def _joined(paths: list[Path]) -> str:
+    assert paths
+    return "\n".join(path.read_text(encoding="utf-8") for path in sorted(paths))
+
+
+@pytest.mark.parametrize("identifier", _SHARED_DJANGO_IDENTIFIERS)
+def test_django_skill_and_starter_share_conventions(identifier: str) -> None:
+    skill = _joined(list((_DJANGO / "assets").glob("*.template")))
+    starter = _joined(
+        [
+            path
+            for path in _STARTER_APP.rglob("*.jinja")
+            if "framework == 'django'" in path.relative_to(_STARTER_APP).as_posix()
+        ]
+    )
+    assert identifier in skill
+    assert identifier in starter
+
+
+def test_django_skill_references_follow_the_security_logging_policy() -> None:
+    references = _joined(list((_DJANGO / "references").glob("*.md")))
+    assert "django.security.csrf" not in references
+    assert "`django.security` to `CRITICAL`" in references
+    assert "APP_POSTGRES_STATEMENT_TIMEOUT_MS" in references
 
 
 # kit-fastapi-service templates

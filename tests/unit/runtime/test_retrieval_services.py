@@ -26,8 +26,6 @@ from platform_kit_runtime.retrieval import (
     SourceDocument,
 )
 
-pytestmark = pytest.mark.unit
-
 FIRST: Final[str] = "# Intro\n\nFirst page text."
 SECOND: Final[str] = "# Terms\n\nSecond page text."
 CONTENT: Final[str] = f"{FIRST}\n\n<!-- PageBreak -->\n\n{SECOND}"

@@ -1,3 +1,4 @@
+# Every issue starts from a form so reports arrive with the details triage needs.
 blank_issues_enabled: false
 contact_links:
   - name: Report a security vulnerability privately

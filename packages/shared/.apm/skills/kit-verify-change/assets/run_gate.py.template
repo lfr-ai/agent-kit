@@ -36,6 +36,12 @@ _DURATION_DECIMAL_PLACES = 2
 _REPORT_INDENT_SPACES = 2
 _DEFAULT_TIMEOUT_SECONDS = 1800.0
 _USAGE_EXIT = 2
+# Column widths of the summary table and the --list output.
+_STATUS_WIDTH = 11
+_NAME_WIDTH = 20
+_PHASE_WIDTH = 5
+_TIER_WIDTH = 5
+_SECONDS_WIDTH = 7
 
 
 class UnknownStepError(ValueError):
@@ -328,8 +334,9 @@ def _summarize(results: Sequence[Result]) -> int:
     print("\nSummary")
     for result in results:
         print(
-            f"  {result.status:<11} {result.name:<20} "
-            f"{result.phase:<5} {result.seconds:>7.2f}s"
+            f"  {result.status:<{_STATUS_WIDTH}} {result.name:<{_NAME_WIDTH}} "
+            f"{result.phase:<{_PHASE_WIDTH}} "
+            f"{result.seconds:>{_SECONDS_WIDTH}.{_DURATION_DECIMAL_PLACES}f}s"
         )
     failed = [
         result for result in results if result.status not in {"passed", "skipped"}
@@ -345,7 +352,10 @@ def _list_steps() -> None:
     """Print configured steps with their tiers, evidence claims and fixer availability."""
     for step in STEPS:
         fixer = " (fixable)" if step.fix else ""
-        print(f"{step.name:<20} {step.tier:<5} {step.proves}{fixer}")
+        print(
+            f"{step.name:<{_NAME_WIDTH}} {step.tier:<{_TIER_WIDTH}} "
+            f"{step.proves}{fixer}"
+        )
 
 
 def main(argv: list[str] | None = None) -> int:

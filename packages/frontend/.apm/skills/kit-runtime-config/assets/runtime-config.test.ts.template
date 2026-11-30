@@ -14,9 +14,11 @@ const valid = {
 };
 
 function fetchReturning(body: unknown, status = 200): typeof fetch {
-  return vi.fn<typeof fetch>().mockResolvedValue(
-    new Response(typeof body === "string" ? body : JSON.stringify(body), { status }),
-  );
+  return vi
+    .fn<typeof fetch>()
+    .mockResolvedValue(
+      new Response(typeof body === "string" ? body : JSON.stringify(body), { status }),
+    );
 }
 
 describe("parseRuntimeConfig", () => {
@@ -45,13 +47,15 @@ describe("parseRuntimeConfig", () => {
     })();
 
     expect(error).toBeInstanceOf(RuntimeConfigError);
-    expect((error as RuntimeConfigError).issues.some((issue) => issue.startsWith(path))).toBe(true);
+    expect(
+      (error as RuntimeConfigError).issues.some((issue) => issue.startsWith(path)),
+    ).toBe(true);
   });
 
   it("allows plain http only for localhost", () => {
-    expect(parseRuntimeConfig({ ...valid, apiBaseUrl: "http://localhost:8000" }).apiBaseUrl).toBe(
-      "http://localhost:8000/",
-    );
+    expect(
+      parseRuntimeConfig({ ...valid, apiBaseUrl: "http://localhost:8000" }).apiBaseUrl,
+    ).toBe("http://localhost:8000/");
   });
 });
 
@@ -63,14 +67,21 @@ describe("loadRuntimeConfig", () => {
 
     await loadRuntimeConfig({ fetchImpl });
 
-    expect(fetchImpl).toHaveBeenCalledWith("/config.json", expect.objectContaining({ cache: "no-store" }));
+    expect(fetchImpl).toHaveBeenCalledWith(
+      "/config.json",
+      expect.objectContaining({ cache: "no-store" }),
+    );
     expect(getRuntimeConfig().environment).toBe("staging");
   });
 
   it.each([
     ["HTTP failure", fetchReturning({}, 404), /status 404/],
     ["non-JSON body", fetchReturning("<html>"), /not valid JSON/],
-    ["network error", vi.fn<typeof fetch>().mockRejectedValue(new TypeError("offline")), /could not be fetched/],
+    [
+      "network error",
+      vi.fn<typeof fetch>().mockRejectedValue(new TypeError("offline")),
+      /could not be fetched/,
+    ],
   ])("fails clearly on %s", async (_name, fetchImpl, message) => {
     await expect(loadRuntimeConfig({ fetchImpl })).rejects.toThrow(message);
   });

@@ -74,7 +74,7 @@ __all__: Final[list[str]] = [
     "TextChunk",
     "azure_search_index_definition",
     "chunk_markdown",
-    "create_litellm_embedder",
+    "create_azure_openai_embedder",
     "evaluate_retrieval",
     "open_azure_search",
     "recall_at_k",
@@ -82,23 +82,23 @@ __all__: Final[list[str]] = [
 ]
 
 
-def create_litellm_embedder(
+def create_azure_openai_embedder(
     *, config: EmbeddingConfig, token_provider: AsyncTokenProvider | None = None
 ) -> Embedder:
-    """Return a batched embedder with strict vector validation over LiteLLM.
+    """Return a batched embedder over the Azure OpenAI v1 API.
 
-    No SDK settings or callbacks are set globally. SDK loading can raise
-    ``RetrievalDependencyError`` when the optional AI SDK is unavailable or
-    incompatible. For keyless Microsoft Entra authentication, pass a provider
+    It uses the optional OpenAI SDK's embeddings against the configured Azure
+    OpenAI or Foundry ``/openai/v1/`` endpoint, validates every vector and sets
+    no SDK settings globally. For keyless Microsoft Entra authentication, pass a provider
     such as ``azure.identity.aio``
     ``get_bearer_token_provider(credential, "https://ai.azure.com/.default")``.
 
     Args:
         config (EmbeddingConfig): Explicit provider and authentication settings.
         token_provider (AsyncTokenProvider | None): Required only with
-            ``config.entra_authentication``. Called once per SDK call within
-            that call's deadline; the caller owns credential renewal and
-            cleanup.
+            ``config.entra_authentication``. Awaited before each SDK request
+            attempt within the call's deadline; the caller owns credential
+            renewal and cleanup.
 
     Returns:
         Embedder: Embedding port with typed, content-free errors.
@@ -107,19 +107,24 @@ def create_litellm_embedder(
         RetrievalConfigurationError: The authentication mode and token provider
             disagree, or the token provider is not callable. Raised before the
             SDK is loaded.
+        RetrievalDependencyError: The optional SDK is unavailable or
+            incompatible.
     """
     if config.entra_authentication != (token_provider is not None):
         raise RetrievalConfigurationError
     if token_provider is not None and not callable(token_provider):
         raise RetrievalConfigurationError
+    from platform_kit_runtime.infrastructure.azure_openai import (  # noqa: PLC0415 - SDK adapter is opt-in composition only
+        load_openai,
+    )
     from platform_kit_runtime.infrastructure.retrieval.embeddings import (  # noqa: PLC0415 - SDK adapter is opt-in composition only
-        LiteLLMEmbedder,
-        load_litellm_embeddings,
+        AzureOpenAIEmbedder,
     )
 
-    return LiteLLMEmbedder(
-        config=config, sdk=load_litellm_embeddings(), token_provider=token_provider
-    )
+    sdk = load_openai()
+    if sdk is None:
+        raise RetrievalDependencyError from RetrievalError()
+    return AzureOpenAIEmbedder(config=config, sdk=sdk, token_provider=token_provider)
 
 
 @asynccontextmanager

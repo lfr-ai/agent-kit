@@ -11,7 +11,7 @@ Write a comment, in the file's own comment syntax, with a marker keyword,
 optional metadata in parentheses, a colon and a reason:
 
 ```python
-# DEBT(owner=@orders-team, revisit=2026-09-30): cache is per-process; replace with a shared cache before running more than one instance
+# DEBT(owner=@orders-team, revisit=2026-09-30): cache is per-process; share it before scaling out
 ```
 
 ```typescript

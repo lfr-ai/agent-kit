@@ -26,6 +26,8 @@ describe("pseudoLocalize", () => {
 
 describe("pseudoCatalog", () => {
   it("transforms every message and keeps keys", () => {
-    expect(pseudoCatalog({ "orders.title": "Orders" })).toEqual({ "orders.title": "[Ørdérs~~~]" });
+    expect(pseudoCatalog({ "orders.title": "Orders" })).toEqual({
+      "orders.title": "[Ørdérs~~~]",
+    });
   });
 });

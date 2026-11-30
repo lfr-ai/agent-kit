@@ -22,7 +22,6 @@ from tests.unit.runtime.test_identity import MemoryStore
 from platform_kit_runtime.core.identity.ports import IdentityStore
 from platform_kit_runtime.infrastructure.identity.redis import RedisIdentityStore
 
-pytestmark = pytest.mark.integration
 _URL_ERROR = (
     "RUNTIME_REDIS_TEST_URL must be a credential-free redis/rediss loopback URL "
     "with a valid port and optional numeric database, without query overrides."

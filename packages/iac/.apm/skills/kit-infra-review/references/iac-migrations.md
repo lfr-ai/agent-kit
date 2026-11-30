@@ -8,8 +8,9 @@ no-change preview for the same resources. Facts checked 2026-10.
 
 1. **Freeze.** Stop applies from the old tool for the resources in scope;
    announce the window and disable scheduled runs.
-2. **Back up.** Copy the state (or export the stack template and resource
-   list) and enable versioning on the state store. Record checksums.
+2. **Back up.** Copy the Terraform state (or export the deployment stack
+   template and resource list) and enable blob versioning on the state
+   storage account. Record checksums.
 3. **Adopt.** Bring resources under the new tool with import blocks, a state
    conversion tool, or a native import operation. Never recreate a stateful
    resource to adopt it.
@@ -21,36 +22,23 @@ no-change preview for the same resources. Facts checked 2026-10.
 6. **Roll back** if the preview cannot reach zero changes: restore the
    backup, return write access to the old owner, and record why.
 
-## Terraform to OpenTofu
+## ARM JSON to Bicep
 
-1. Confirm the Terraform version in use is one OpenTofu can read. OpenTofu
-   reads Terraform 1.x state; Terraform may not read state written by
-   OpenTofu, especially after OpenTofu-only features are used.
-2. Back up state and commit all configuration.
-3. Install OpenTofu, pin it in CI (`opentofu/setup-opentofu`), and run
-   `tofu init` in a migration branch. Providers resolve from
-   `registry.opentofu.org`; review the regenerated `.terraform.lock.hcl` and
-   record new checksums for every platform CI uses
-   (`tofu providers lock -platform=linux_amd64 -platform=darwin_arm64`).
-4. Run `tofu plan` with the same variables and backend. Expect no changes.
-5. Run `tofu apply` once (even with no changes) so state is written by
-   OpenTofu, then make a small tag change to prove the full cycle.
-6. For root modules connected by `terraform_remote_state`, migrate the
-   consumers first and the producers last, so a configuration still on
-   Terraform never reads state written by OpenTofu.
+Follow the five Bicep migration phases: convert, migrate, refactor, test,
+and deploy.
 
-Caveats:
-
-- Avoid enabling OpenTofu state encryption, `.tofu` files, or other
-  OpenTofu-only features until rollback to Terraform is no longer needed.
-  Encryption in particular makes state unreadable by Terraform.
-- HCP Terraform features (remote runs, Sentinel, Stacks, private registry)
-  need a replacement: a TACOS platform, self-hosted CI, or a private registry.
-- Language features added to Terraform after the fork may not exist in
-  OpenTofu, and the reverse. Run `tofu validate` and `tofu test` in CI before
-  switching.
-- Third-party CI actions, linters, and scanners must support the `tofu`
-  binary; TFLint and Trivy read HCL regardless of CLI.
+1. **Convert.** Export the template (or use the existing JSON) and run
+   `az bicep decompile --file main.json`. Decompilation is best effort; the
+   output is a draft, not a deployable file.
+2. **Migrate.** Create a new Bicep file and copy each resource across,
+   fixing names, API versions, and hard-coded values flagged by the
+   `decompiler-cleanup` linter rule.
+3. **Refactor.** Split modules, add parameter decorators, and prefer Azure
+   Verified Modules where they fit.
+4. **Test.** Run `az deployment group what-if` against a test environment;
+   expect no change for resources that already exist.
+5. **Deploy.** Run what-if against production with production parameters,
+   then deploy, preferably as a deployment stack.
 
 ## Terraform and Bicep on Azure
 
@@ -64,53 +52,34 @@ Coexistence rule: a resource is owned by Terraform or by Bicep, never both.
   write `import` blocks and run `terraform plan -generate-config-out=generated.tf`.
   Treat generated code as a draft: replace literals with variables, remove
   read-only properties, and split it into modules. Delete the deployment stack
-  with resources detached, not deleted, before Terraform takes over.
+  with `--action-on-unmanage detachAll` before Terraform takes over, so the
+  resources stay in place.
 - Terraform to Bicep: remove resources from Terraform with
   `removed { from = ... lifecycle { destroy = false } }`, then deploy Bicep
   that declares the same resources and confirm what-if reports no change.
-- `az bicep decompile` converts ARM JSON to Bicep; review the output for
-  hard-coded values before use.
 
-## Other import tools
+## AzureRM and AzAPI
+
+- `aztfmigrate` moves `azurerm_*` resources to `azapi_resource` and back. It
+  rewrites HCL and state without recreating Azure resources; run
+  `terraform plan` afterwards and expect no changes.
+- Move a resource to AzAPI when it needs a preview API version or a property
+  AzureRM does not expose yet; move it back once AzureRM supports it fully.
+- An `azapi_resource` import ID includes the API version as a query
+  parameter (`<resource-id>?api-version=<version>`).
+
+## Import tools
 
 - Terraform `import` blocks (1.5 and later; `for_each` from 1.7) are the
-  reviewed path for any provider. `terraform query` with list resources (1.14
-  and later) can discover existing objects and generate import configuration
-  where providers support it.
-- Google Cloud: `gcloud beta resource-config bulk-export
-  --resource-format=terraform` generates Terraform for a project, folder, or
-  organization through Config Connector.
-- AWS: the CloudFormation IaC generator scans an account and Region and
-  produces templates for CloudFormation import or CDK migration.
-- Terraformer (formerly a broad multi-cloud exporter) is archived; do not
-  choose it for new work.
-
-## CloudFormation to CDK
-
-- `cdk migrate` (preview feature) creates a CDK app from a deployed stack, a
-  local template, or resources found by the IaC generator. Review the result
-  and refactor into constructs.
-- To keep an existing stack and evolve it gradually, wrap the template with
-  the `cloudformation-include` module (`CfnInclude`) and replace resources one
-  at a time.
-- Keep logical IDs stable: a changed logical ID means a replacement. Compare
-  `cdk diff` and the change set before deploying.
-
-## Deployment Manager to Infrastructure Manager
-
-Deployment Manager support ended on 2026-03-31 and the service is turned down
-after 2027-06-30; migrate now.
-
-1. Convert configurations and templates with DM Convert to Terraform. Some
-   Deployment Manager concepts have no Terraform equivalent; list them and
-   redesign.
-2. Import the existing resources into Terraform state (import blocks or
-   generated import commands) and run a preview until it reports no changes.
-3. Deploy through Infrastructure Manager (or your own Terraform CI) with a
-   preview first. Infrastructure Manager rolls forward by redeploying a prior
-   configuration; there is no automatic rollback.
-4. Abandon the Deployment Manager deployment without deleting its resources,
-   then remove Deployment Manager permissions.
+  reviewed path. `terraform query` with list resources (1.14 and later) can
+  discover existing objects and generate import configuration where the
+  AzureRM provider supports it.
+- `aztfexport` exports a resource, a resource group, or an Azure Resource
+  Graph query result to AzureRM or AzAPI configuration and state; the Azure
+  portal offers the same export for many resource types.
+- Bicep has no state to import into: declare the existing resource and
+  confirm what-if reports no change, or reference it with the `existing`
+  keyword when another owner manages it.
 
 ## Migration plan checklist
 
@@ -123,18 +92,12 @@ after 2027-06-30; migrate now.
 
 ## Sources
 
-- <https://opentofu.org/docs/intro/migration/migration-guide/>
-- <https://opentofu.org/docs/intro/migration/multiple-configurations/>
-- <https://opentofu.org/docs/language/state/encryption/>
 - <https://developer.hashicorp.com/terraform/language/import>
 - <https://developer.hashicorp.com/terraform/language/import/generating-configuration>
 - <https://developer.hashicorp.com/terraform/language/resources/syntax#removing-resources>
-- <https://learn.microsoft.com/en-us/azure/developer/terraform/azure-export-for-terraform/export-terraform-overview>
-- <https://learn.microsoft.com/en-us/azure/azure-resource-manager/bicep/decompile>
-- <https://cloud.google.com/docs/terraform/resource-management/export>
-- <https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/generate-IaC.html>
-- <https://docs.aws.amazon.com/cdk/v2/guide/migrate.html>
-- <https://docs.aws.amazon.com/cdk/api/v2/docs/aws-cdk-lib.cloudformation_include-readme.html>
-- <https://cloud.google.com/deployment-manager/docs/deprecations>
-- <https://cloud.google.com/deployment-manager/docs/dm-convert>
-- <https://github.com/GoogleCloudPlatform/terraformer>
+- <https://learn.microsoft.com/azure/developer/terraform/azure-export-for-terraform/export-terraform-overview>
+- <https://learn.microsoft.com/azure/developer/terraform/how-to-migrate-between-azurerm-and-azapi>
+- <https://learn.microsoft.com/azure/developer/terraform/overview-azapi-provider>
+- <https://learn.microsoft.com/azure/azure-resource-manager/bicep/migrate>
+- <https://learn.microsoft.com/azure/azure-resource-manager/bicep/decompile>
+- <https://learn.microsoft.com/azure/azure-resource-manager/bicep/deployment-stacks>

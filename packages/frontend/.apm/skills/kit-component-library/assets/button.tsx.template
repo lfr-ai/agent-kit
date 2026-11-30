@@ -7,7 +7,10 @@ import type { ButtonHTMLAttributes, ReactElement, ReactNode, Ref } from "react";
 export type ButtonVariant = "primary" | "secondary" | "danger" | "ghost";
 export type ButtonSize = "sm" | "md" | "lg";
 
-type NativeProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children" | "aria-label" | "disabled">;
+type NativeProps = Omit<
+  ButtonHTMLAttributes<HTMLButtonElement>,
+  "children" | "aria-label" | "disabled"
+>;
 
 type CommonProps = NativeProps &
   Readonly<{
