@@ -914,3 +914,5 @@ optionalhook
 sysconf
 ulonglong
 scancode
+pathspecs
+surrogateescape

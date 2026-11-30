@@ -30,6 +30,7 @@ from scripts.workload import WorkloadError, hold_workload
 _ROOT = Path(__file__).resolve().parents[1]
 _TIMEOUT_SECONDS = 120
 _CLEANUP_TIMEOUT_SECONDS = 30
+_GROUP_POLL_SECONDS = 0.05
 _GIT_GUARD = "git_guard.py"
 _RUNTIMES = ",".join(NativeRuntime)
 # Each selection must fit the profile description budget; together they cover
@@ -250,6 +251,20 @@ def _stop_process_tree(process: subprocess.Popen[bytes]) -> None:
     with suppress(ProcessLookupError):
         process.kill()
     process.wait(timeout=_CLEANUP_TIMEOUT_SECONDS)
+    if sys.platform != "win32" and not _group_exited(process.pid):
+        sys.stderr.write(f"Process group {process.pid} outlived cleanup\n")
+
+
+def _group_exited(group: int) -> bool:
+    """Wait until every SIGKILLed member of ``group`` is gone; delivery is async."""
+    deadline = time.monotonic() + _CLEANUP_TIMEOUT_SECONDS
+    while time.monotonic() < deadline:
+        try:
+            os.killpg(group, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(_GROUP_POLL_SECONDS)
+    return False
 
 
 def run(

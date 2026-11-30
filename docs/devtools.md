@@ -98,6 +98,13 @@ file. Its pre-commit stage skips `no-commit-to-branch`, `uv-lock`,
 `dependency-audit` and `dependency-licenses`, which guard local commits or run
 in the audit job and verify matrix; its pre-push stage skips `toolkit-static`,
 because the verify matrix runs the same registry.
+
+The local `executables-have-shebangs` hook reads Git index modes instead of
+working-tree permissions, which differ on Windows and Linux. It checks text
+files marked executable in Git, preserves literal filenames, and decodes Git's
+NUL-delimited paths as UTF-8. The reverse shebang-to-executable check remains
+the upstream hook.
+
 Existing clones run `task bootstrap` again to
 install the pre-push hook. Local hooks reuse the bootstrapped environment
 (`uv run --locked --no-sync`); only `dependency-licenses` syncs, and only after

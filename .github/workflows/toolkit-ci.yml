@@ -49,6 +49,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Runner images ship an older Bicep first on PATH; the IaC tests require the pin
+      # (BICEP_FLOOR in tests/integration/delivery/infra/iac.py).
+      - name: Install the pinned Bicep CLI ahead of the runner's copy
+        shell: pwsh
+        env:
+          BICEP_VERSION: "0.49.2"
+        run: |
+          az bicep install --version "v$env:BICEP_VERSION"
+          $bin = Join-Path $HOME .azure bin
+          & (Join-Path $bin bicep) --version
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
       - name: Same check-only gate as task verify
         uses: $/packages/delivery/actions/python-check
         with:

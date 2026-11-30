@@ -19,6 +19,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 from typing import TYPE_CHECKING, Final
 
 import pytest
@@ -44,6 +45,7 @@ RESOURCE_TYPES: Final[re.Pattern[str]] = re.compile(
 )
 _TASKKILL = Path(os.environ.get("SYSTEMROOT", r"C:\Windows")) / "System32/taskkill.exe"
 _STOP_TIMEOUT_SECONDS = 60
+_GROUP_POLL_SECONDS = 0.05
 _FAILED_CASE = re.compile(r"^case(\d+)\.tftest\.hcl\.\.\. fail$", re.MULTILINE)
 # Rejected Bicep cases each run their own snapshot; a few run at once.
 SNAPSHOT_WORKERS: Final[int] = 4
@@ -134,8 +136,21 @@ def _complete(
         except subprocess.TimeoutExpired:
             _stop_tree(process)
             process.communicate(timeout=_STOP_TIMEOUT_SECONDS)
+            if sys.platform != "win32":
+                _await_group_exit(process.pid)
             raise
     return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+
+
+def _await_group_exit(group: int) -> None:
+    """Wait for SIGKILLed group members, whose exit is asynchronous, to be gone."""
+    deadline = time.monotonic() + _STOP_TIMEOUT_SECONDS
+    while time.monotonic() < deadline:
+        try:
+            os.killpg(group, 0)
+        except ProcessLookupError:
+            return
+        time.sleep(_GROUP_POLL_SECONDS)
 
 
 def run(

@@ -1,7 +1,7 @@
 """Require a shebang on every file the git index marks executable.
 
 Upstream ``check-executables-have-shebangs`` selects files by the working-tree
-executable bit, so it checks every file on Windows and none on a Linux checkout
+executable bit, so it selects every file on Windows and none on a Linux checkout
 without executables. Reading index modes gives the same verdict on every OS.
 """
 
@@ -46,10 +46,11 @@ def _index(paths: Iterable[str]) -> str:
         msg = "git is required to read index file modes"
         raise FileNotFoundError(msg)
     return subprocess.run(  # noqa: S603 - fixed git arguments, no shell
-        [git, "ls-files", "-z", "--stage", "--", *paths],
+        [git, "--literal-pathspecs", "ls-files", "-z", "--stage", "--", *paths],
         check=True,
         capture_output=True,
-        text=True,
+        encoding="utf-8",
+        errors="surrogateescape",
     ).stdout
 
 
