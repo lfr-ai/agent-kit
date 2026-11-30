@@ -21,7 +21,7 @@ dependencies:
 
 `backend` is a compact meta-package whose pinned dependencies are the catalog's
 `shared` plus `backend` source packages and the two native role packages.
-Each native dependency uses APM 0.35.0 object-form `targets` selection and the
+Each native dependency uses APM 0.35.1 object-form `targets` selection and the
 same reviewed tag. Do not list those transitive packages in the
 consumer manifest: APM resolves them through the profile reference. The
 resulting `apm.lock.yaml` records the resolved source revisions and hashes.
@@ -64,7 +64,7 @@ selected MCP configuration directly, so the template relies on APM's default
 `mcp.trust_transitive: false`.
 
 The Copier starter renders this allowlist for its selected profile closure,
-rather than permitting every toolkit package and MCP server. APM 0.35.0 matches
+rather than permitting every toolkit package and MCP server. APM 0.35.1 matches
 canonical package identities without `#ref` here; manifests and locks retain
 the version pins. Its `*` wildcard matches one path segment, so
 `profiles/*` does not cover `profiles/starters/<slug>` or `profiles/native/<host>`.
@@ -86,7 +86,7 @@ For a source-free consumer, declare `includes: []` and retain
 but rejects missing or automatic includes. Do not also put `includes` in
 `required_fields`: that separate rule requires a nonempty value.
 
-APM 0.35.0 does not automatically apply every local policy file during
+APM 0.35.1 does not automatically apply every local policy file during
 installation. Run `apm policy status --policy-source ./apm-policy.yml --check
 --json` and `apm audit --ci --policy ./apm-policy.yml` in CI. Where available,
 enforce the same rules through organization-managed APM policy; a local file

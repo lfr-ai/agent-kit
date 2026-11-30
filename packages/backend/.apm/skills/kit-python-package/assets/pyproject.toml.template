@@ -15,6 +15,7 @@ requires-python = ">=3.12"
 license = "MIT"
 authors = [{ name = "Example Maintainers", email = "maintainers@example.com" }]
 keywords = ["orders", "export", "cli"]
+# PyPI metadata tags.
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Environment :: Console",

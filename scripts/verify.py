@@ -27,10 +27,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from agent_kit.infrastructure.apm import APM_ENVIRONMENT_FLAGS
 from scripts.workload import (
-    LOCAL_WORKER_LIMIT,
     WAIT_SECONDS,
     WorkloadError,
     hold_workload,
+    physical_memory_bytes,
+    worker_count,
 )
 
 _ROOT = Path(__file__).resolve().parent.parent
@@ -44,7 +45,7 @@ _GATE_TIMEOUT_SECONDS = 900
 # pytest stops itself first so failures, counts and durations still print; coverage
 # does not report on that interrupt. Workers check the deadline between tests, so
 # the margin covers one per-test timeout plus collection. Local runs allow twice
-# the CI time because they use at most two workers.
+# the CI time because they keep headroom for the editor and may have few workers.
 _TESTS_SESSION_TIMEOUT_SECONDS = 4500 if os.environ.get("CI") == "true" else 9000
 _TESTS_SUMMARY_MARGIN_SECONDS = 900
 # pytest's session clock starts after its workload-slot wait, so allow that time too.
@@ -58,8 +59,12 @@ _TESTS_TIMEOUT_SECONDS = (
 _SLOWEST_TESTS_REPORTED = 25
 _SLOW_TEST_REPORT_SECONDS = 5
 # Dedicated CI runners use every CPU; local runs leave headroom for the editor.
-_CPUS = os.cpu_count() or 1
-_WORKERS = _CPUS if os.environ.get("CI") == "true" else min(LOCAL_WORKER_LIMIT, _CPUS)
+try:
+    _WORKERS = worker_count(
+        cpus=os.cpu_count(), memory_bytes=physical_memory_bytes(), environ=os.environ
+    )
+except ValueError as _error:
+    raise SystemExit(str(_error)) from None
 _DRAIN_SECONDS = 10
 # Column widths of the static-gate summary table.
 _SUMMARY_GATE_WIDTH = 14
@@ -110,10 +115,8 @@ _CHECKS = {
         _PYTHON,
         "-m",
         "pytest",
-        # An explicit count, because -n auto counts physical cores once psutil is
-        # installed; the later --maxprocesses overrides the pytest.ini cap.
+        # The same count that tests/conftest.py gives -n auto, stated explicitly.
         f"--numprocesses={_WORKERS}",
-        f"--maxprocesses={_WORKERS}",
         # Test durations span milliseconds to minutes; idle workers steal queued tests.
         "--dist=worksteal",
         f"--session-timeout={_TESTS_SESSION_TIMEOUT_SECONDS}",

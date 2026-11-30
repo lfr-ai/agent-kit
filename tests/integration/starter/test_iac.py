@@ -1,5 +1,6 @@
 """Offline starter composition proof; no checkout mutation, installation or Azure."""
 
+import functools
 import hashlib
 import json
 import os
@@ -24,8 +25,11 @@ _MODULES = (
     "container-registry",
 )
 _TIMEOUT = 120
-# The generated root's ``~> 1.16.6`` admits [1.16.6, 1.17.0).
-_ROOT_TERRAFORM_RANGE = ((1, 16, 6), (1, 17, 0))
+# The pinned compiler; older ones lack BCP452-free snapshots with outputs.
+_BICEP_FLOOR = (0, 49, 2)
+_BICEP_VERSION = re.compile(r"version (\d+)\.(\d+)\.(\d+)")
+# The generated root's ``~> 1.17.2`` admits [1.17.2, 1.18.0).
+_ROOT_TERRAFORM_RANGE = ((1, 17, 2), (1, 18, 0))
 
 
 def _meets_root_terraform(version: str) -> bool:
@@ -93,14 +97,33 @@ def test_one_workspace_and_explicit_telemetry(
         assert re.search(r"unmonitored\s*=\s*var.alerts_unmonitored", main)
 
 
+@functools.cache
+def _bicep_version(path: str) -> str:
+    return subprocess.run(  # noqa: S603 - the resolved installed compiler
+        [path, "--version"],
+        capture_output=True,
+        text=True,
+        timeout=_TIMEOUT,
+        check=False,
+    ).stdout.strip()
+
+
 def _tool(name: str) -> str:
-    executable = shutil.which(name)
-    if executable:
-        return executable
     fallback = Path.home() / ".azure/bin/bicep.exe"
-    if name == "bicep" and fallback.is_file():
-        return str(fallback)
-    pytest.skip(f"Installed {name} unavailable; no installation attempted")
+    executable = shutil.which(name) or (
+        str(fallback) if name == "bicep" and fallback.is_file() else None
+    )
+    if executable is None:
+        pytest.skip(f"Installed {name} unavailable; no installation attempted")
+    if name == "bicep":
+        reported = _bicep_version(executable)
+        found = _BICEP_VERSION.search(reported)
+        if found is None or tuple(map(int, found.groups())) < _BICEP_FLOOR:
+            pytest.fail(
+                f"requires pinned Bicep >= {'.'.join(map(str, _BICEP_FLOOR))}; "
+                f"found {reported or 'no version'} at {executable}"
+            )
+    return executable
 
 
 def _run(name: str, cwd: Path, *args: str, timeout: int = _TIMEOUT) -> str:
@@ -122,6 +145,52 @@ def _run(name: str, cwd: Path, *args: str, timeout: int = _TIMEOUT) -> str:
     )
     assert result.returncode == 0, result.stdout + result.stderr
     return result.stdout
+
+
+def _snapshot(
+    directory: Path, name: str, header: str, expressions: dict[str, str]
+) -> tuple[subprocess.CompletedProcess[str], dict[str, object]]:
+    """Evaluate guard expressions offline as template variables.
+
+    Bicep 0.49 rejects guards that call fail() inside .bicepparam files
+    (BCP452), so bicep snapshot evaluates them in a generated template instead;
+    the snapshot file it writes is read and removed.
+
+    Returns:
+        tuple[subprocess.CompletedProcess[str], dict[str, object]]: The finished
+            tool and each evaluated value by name; empty when evaluation failed.
+    """
+    body = "".join(
+        f"var {key} = {expression}\noutput {key} object = {{ value: {key} }}\n"
+        for key, expression in expressions.items()
+    )
+    (directory / f"{name}.bicep").write_bytes((header + body).encode())
+    parameters = directory / f"{name}.bicepparam"
+    parameters.write_bytes(f"using './{name}.bicep'\n".encode())
+    result = subprocess.run(  # noqa: S603 - installed compiler and synthetic offline inputs
+        [_tool("bicep"), "snapshot", parameters.name, "--mode", "overwrite"],
+        cwd=directory,
+        capture_output=True,
+        text=True,
+        timeout=_TIMEOUT,
+        check=False,
+    )
+    generated = directory / f"{name}.snapshot.json"
+    values: dict[str, object] = {}
+    if generated.is_file():
+        snapshot = json.loads(generated.read_text(encoding="utf-8"))
+        generated.unlink()
+        missing = sorted(set(expressions) - set(snapshot.get("outputs", {})))
+        # A compiler that exits 0 without outputs must not read as an empty pass.
+        assert result.returncode != 0 or not missing, (
+            f"bicep snapshot succeeded without outputs for {missing}"
+        )
+        values = {
+            key: output["value"] for key, output in snapshot.get("outputs", {}).items()
+        }
+    else:
+        assert result.returncode != 0, f"bicep snapshot wrote no {generated.name}"
+    return result, values
 
 
 @pytest.mark.parametrize(
@@ -153,8 +222,8 @@ def test_selected_iac_is_a_real_pinned_foundation(
         versions = (root / "infra/versions.tf").read_text(encoding="utf-8")
         assert 'backend "azurerm" {}' in versions
         assert 'version = "= 2.13.0"' in versions
-        # Workstation installs (winget 1.16.6) and CI's exact pin share one line.
-        assert 'required_version = "~> 1.16.6"' in versions
+        # Workstation installs (winget 1.17.2) and CI's exact pin share one line.
+        assert 'required_version = "~> 1.17.2"' in versions
         pipelines = "".join(
             path.read_text(encoding="utf-8")
             for path in [
@@ -167,8 +236,8 @@ def test_selected_iac_is_a_real_pinned_foundation(
         )
         assert pins
         assert all(_meets_root_terraform(pin) for pin in pins), pins
-        assert not _meets_root_terraform("1.16.5")
-        assert not _meets_root_terraform("1.17.0")
+        assert not _meets_root_terraform("1.17.1")
+        assert not _meets_root_terraform("1.18.0")
         assert not (root / "scripts/vendor_bicep.py").exists()
     else:
         assert not (root / "infra/vendor").exists()
@@ -386,22 +455,15 @@ def test_starter_accepts_teams_through_existing_action_group(
     root = _render(renders, tmp_path / "consumer", "bicep")
     _fixture_vendor(root, monkeypatch)
     group = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/alerts/providers/Microsoft.Insights/actionGroups/operations"
-    (root / "infra/teams.bicepparam").write_text(
-        "using none\nimport { requireAlerts } from './main.bicep'\n"
-        f"param enabled = requireAlerts('{stage}', [], '{group}', false)\n",
-        encoding="utf-8",
-    )
-    output = _run(
-        "bicep",
+    result, values = _snapshot(
         root / "infra",
-        "build-params",
-        "teams.bicepparam",
-        "--no-restore",
-        "--stdout",
+        "teams",
+        "import { requireAlerts } from './main.bicep'\n",
+        {"enabled": f"requireAlerts('{stage}', [], '{group}', false)"},
     )
-    parameters = json.loads(json.loads(output)["parametersJson"])["parameters"]
-    assert parameters["enabled"]["value"] is True
-    assert "webhook" not in output.lower()
+    assert result.returncode == 0, result.stderr
+    assert values == {"enabled": True}
+    assert "webhook" not in (json.dumps(values) + result.stdout).lower()
 
 
 def test_starter_compiled_root_forwards_runtime_settings_unchanged(
@@ -721,26 +783,14 @@ def test_native_bicep_rejects_unmonitored_production_like_stages(
     root = _render(renders, tmp_path / "consumer", "bicep")
     _fixture_vendor(root, monkeypatch)
     directory = root / "infra"
-    (directory / "invalid.bicepparam").write_text(
-        "using none\nimport { requireAlerts } from './main.bicep'\n"
-        f"param enabled = requireAlerts('{stage}', [], '', {unmonitored})\n",
-        encoding="utf-8",
-    )
-    result = subprocess.run(  # noqa: S603 - installed compiler and synthetic offline parameters
-        [
-            _tool("bicep"),
-            "build-params",
-            "invalid.bicepparam",
-            "--no-restore",
-            "--stdout",
-        ],
-        cwd=directory,
-        capture_output=True,
-        text=True,
-        timeout=_TIMEOUT,
-        check=False,
+    result, _ = _snapshot(
+        directory,
+        "invalid",
+        "import { requireAlerts } from './main.bicep'\n",
+        {"enabled": f"requireAlerts('{stage}', [], '', {unmonitored})"},
     )
     assert result.returncode != 0
+    assert "The template variable 'enabled' is not valid: " in result.stderr
     assert "require emailReceivers or existingActionGroupResourceId" in result.stderr
 
 

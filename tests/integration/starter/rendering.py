@@ -1,26 +1,94 @@
-"""Session cache that runs Copier once per distinct starter answers mapping."""
+"""Session cache that runs Copier once per distinct starter answers mapping.
 
-from collections.abc import Mapping
+Under xdist the cache lives beside the per-worker base temporary directories, so
+each distinct render runs once per session rather than once per worker.
+"""
+
+from collections.abc import Callable, Generator, Mapping
+from contextlib import contextmanager
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
+import stat
 
 from copier import Settings, run_copy
+from filelock import FileLock
 import pytest
 
 _ROOT = Path(__file__).resolve().parents[3]
+
+# A short digest keeps rendered paths under the Windows MAX_PATH limit.
+_DIGEST_LENGTH = 12
 
 type _Snapshot = dict[str, bytes | None]
 
 
 def copy_template(destination: Path) -> Path:
     """Copy only generator sources into ``destination``, without Git or local state."""
+    destination.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(_ROOT / "copier.yml", destination / "copier.yml")
     shutil.copytree(
         _ROOT / "packages/starter/template", destination / "packages/starter/template"
     )
     return destination
+
+
+def shared_root(factory: pytest.TempPathFactory) -> Path:
+    """Return the session directory that every xdist worker of this run shares."""
+    base = factory.getbasetemp()
+    return base.parent if os.environ.get("PYTEST_XDIST_WORKER") else base
+
+
+def _clear_read_only(
+    function: Callable[[str], object], path: str, _error: BaseException
+) -> None:
+    """Retry a removal that failed on a read-only file, such as a Git object."""
+    Path(path).chmod(stat.S_IWRITE)
+    function(path)
+
+
+def build_once(target: Path, build: Callable[[Path], object]) -> Path:
+    """Build ``target`` once per session across worker processes and return it.
+
+    A completion marker beside the tree distinguishes a finished build from one an
+    interrupted worker left behind, which the next caller removes and rebuilds.
+    """
+    done = target.with_name(f"{target.name}.done")
+    with FileLock(target.with_name(f"{target.name}.lock")):
+        if not done.exists():
+            if target.exists():
+                shutil.rmtree(target, onexc=_clear_read_only)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            build(target)
+            done.touch()
+    return target
+
+
+def _inside_git_work_tree(path: Path) -> bool:
+    """Return whether Git could treat ``path`` as part of a repository."""
+    redirected = "GIT_DIR" in os.environ or "GIT_WORK_TREE" in os.environ
+    return redirected or any((parent / ".git").exists() for parent in path.parents)
+
+
+@contextmanager
+def _without_git_index_sync(destination: Path) -> Generator[None]:
+    """Skip Copier's per-file Git index sync when no repository holds ``destination``.
+
+    The sync only rewrites index modes of tracked files, so outside a repository it
+    is a no-op that still spawns Git for every rendered file (about half a second
+    each on Windows). Patching by name fails loudly if Copier renames the method.
+    """
+    if _inside_git_work_tree(destination):
+        yield
+        return
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(
+            "copier._main.Worker._sync_git_index_executable_bit",
+            lambda *_: None,
+        )
+        yield
 
 
 def _snapshot(root: Path) -> _Snapshot:
@@ -54,9 +122,9 @@ class Renders:
         source: Template copy that every render reads.
     """
 
-    def __init__(self, source: Path, factory: pytest.TempPathFactory) -> None:
+    def __init__(self, source: Path, root: Path) -> None:
         self.source = source
-        self._factory = factory
+        self._root = root
         self._trees: dict[str, tuple[Path, _Snapshot]] = {}
 
     def shared(
@@ -67,15 +135,20 @@ class Renders:
             {"answers": answers, "settings": repr(settings)}, sort_keys=True
         )
         if key not in self._trees:
-            destination = self._factory.mktemp("render") / "app"
-            run_copy(
-                str(self.source),
-                destination,
-                data=dict(answers),
-                defaults=True,
-                quiet=True,
-                settings=settings,
-            )
+            digest = hashlib.sha256(key.encode()).hexdigest()[:_DIGEST_LENGTH]
+
+            def render(destination: Path) -> None:
+                with _without_git_index_sync(destination):
+                    run_copy(
+                        str(self.source),
+                        destination,
+                        data=dict(answers),
+                        defaults=True,
+                        quiet=True,
+                        settings=settings,
+                    )
+
+            destination = build_once(self._root / digest / "app", render)
             self._trees[key] = (destination, _snapshot(destination))
         return self._trees[key][0]
 

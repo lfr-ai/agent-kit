@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -339,7 +340,7 @@ def test_packaged_sources_are_self_contained(packaged: Path) -> None:
 
 
 def test_bicep_native_format_lint_compile_and_policy(
-    packaged: Path, compiled: dict
+    packaged: Path, relocated: Path, compiled: dict
 ) -> None:
     directory = packaged / "bicep"
     for path in [*directory.rglob("*.bicep"), *directory.rglob("*.bicepparam")]:
@@ -405,16 +406,8 @@ def test_bicep_native_format_lint_compile_and_policy(
     assert "OTEL_EXPORTER_OTLP_HEADERS" not in env
     assert "'http/protobuf'" in env
     assert "reference(variables('checkedIdentityId'), '2024-11-30').clientId" in env
-    iac.ok(
-        _run(
-            "bicep",
-            directory,
-            "build-params",
-            "tests/dev.bicepparam",
-            "--no-restore",
-            "--stdout",
-        )
-    )
+    # Snapshots write next to the examples, so they run on a writable copy.
+    iac.build_examples(relocated / "bicep", _run)
 
 
 def test_bicep_sizing_linked_networks_and_custom_domain(
@@ -656,117 +649,172 @@ def test_bicep_workspace_reuse_owns_only_the_dedicated_workspace(
     ), "Diagnostics and the workspace output must use the same effective workspace"
 
 
-def _compile_cases(
-    directory: Path, name: str, header: str, expressions: Sequence[str]
-) -> tuple[subprocess.CompletedProcess[str], dict[int, list[str]]]:
-    """Compile each expression as its own parameter and group errors by case."""
-    cases = [f"param case{index} = {text}\n" for index, text in enumerate(expressions)]
-    fixture = directory / f"{name}.bicepparam"
-    fixture.write_text(header + "".join(cases), encoding="utf-8")
-    result = _run(
-        "bicep", directory, "build-params", fixture.name, "--no-restore", "--stdout"
-    )
-    # Bicep evaluates every parameter and reports each failure on its own lines.
-    owners: dict[int, int] = {}
+def _case_owners(header: str, expressions: Mapping[str, str]) -> dict[int, str]:
+    """Map each generated template line to its case.
+
+    iac.evaluate() writes a variable line and an output line per case after
+    the header, so a compile error's line identifies the case.
+    """
+    owners: dict[int, str] = {}
     line = header.count("\n")
-    for index, case in enumerate(cases):
-        for _ in range(case.count("\n")):
+    for key, text in expressions.items():
+        for _ in range(text.count("\n") + 2):
             line += 1
-            owners[line] = index
-    errors: dict[int, list[str]] = {}
-    pattern = rf"{re.escape(fixture.name)}\((\d+),\d+\) : Error (BCP\d+: .*)"
+            owners[line] = key
+    return owners
+
+
+def _evaluate_cases(
+    directory: Path, name: str, header: str, expressions: Mapping[str, str]
+) -> tuple[subprocess.CompletedProcess[str], dict[str, object], dict[str, list[str]]]:
+    """Snapshot the cases in one template and group its errors by owning case.
+
+    A compile error on a case's lines in <name>.bicep, or a guard failure that
+    names the case's variable, belongs to that case.
+    """
+    result, values = iac.evaluate(directory, _run, header, expressions, name)
+    owners = _case_owners(header, expressions)
+    errors: dict[str, list[str]] = {}
+    pattern = rf"{re.escape(name)}\.bicep\((\d+),\d+\) : Error (BCP\d+: .*)"
     for number, message in re.findall(pattern, result.stderr):
         if int(number) in owners:
             errors.setdefault(owners[int(number)], []).append(message)
-    return result, errors
+    guards = r"The template variable '(case\d+)' is not valid: (.*)"
+    for key, message in re.findall(guards, result.stderr):
+        if key in expressions:
+            errors.setdefault(key, []).append(message)
+    return result, values, errors
 
 
 def _accepted_values(
     directory: Path, header: str, expressions: Sequence[str]
 ) -> list[object]:
-    """Assert every expression compiles in one file and return the values in order."""
-    result, errors = _compile_cases(directory, "accepted", header, expressions)
+    """Assert every expression evaluates in one template; return values in order."""
+    cases = {f"case{index}": text for index, text in enumerate(expressions)}
+    result, values, errors = _evaluate_cases(directory, "accepted", header, cases)
     rejected = "".join(
-        f"{expressions[index]} was rejected: {errors[index]}\n"
-        for index in sorted(errors)
+        f"{cases[key]} was rejected: {messages}\n" for key, messages in errors.items()
     )
     assert result.returncode == 0, rejected + result.stderr
-    parameters = json.loads(json.loads(result.stdout)["parametersJson"])["parameters"]
-    return [parameters[f"case{index}"]["value"] for index in range(len(expressions))]
+    return [values[key] for key in cases]
 
 
 def _guard_outcomes(
     directory: Path, header: str, cases: Sequence[tuple[str, bool]]
 ) -> tuple[list[object], list[tuple[str, str]]]:
-    """Compile accepted and rejected cases in one file each.
+    """Evaluate accepted cases together and each rejected case alone.
+
+    The snapshot stops at the first failing variable, so every rejected case
+    gets its own template and must fail on its own lines or its own guard.
 
     Returns:
         tuple[list[object], list[tuple[str, str]]]: The accepted values in case
-            order, and each rejected expression with the errors on its own lines.
+            order, and each rejected expression with the errors it owns.
     """
     values = _accepted_values(directory, header, [text for text, ok in cases if ok])
     rejected = [text for text, ok in cases if not ok]
-    result, errors = _compile_cases(directory, "rejected", header, rejected)
+
+    def one(index: int) -> list[str]:
+        key = f"case{index}"
+        name = f"rejected-{key}"
+        _, _, errors = _evaluate_cases(directory, name, header, {key: rejected[index]})
+        return errors.get(key, [])
+
+    with ThreadPoolExecutor(max_workers=iac.SNAPSHOT_WORKERS) as pool:
+        errors = list(pool.map(one, range(len(rejected))))
     accepted = "".join(
         f"{text} was accepted; expected a Bicep error\n"
-        for index, text in enumerate(rejected)
-        if index not in errors
+        for text, owned in zip(rejected, errors, strict=True)
+        if not owned
     )
-    assert result.returncode != 0, result.stdout
-    assert not accepted, accepted + result.stderr
+    assert not accepted, accepted
     return values, [
-        (text, "\n".join(errors[index])) for index, text in enumerate(rejected)
+        (text, "\n".join(owned)) for text, owned in zip(rejected, errors, strict=True)
     ]
 
 
 def _stub_bicep(
-    monkeypatch: pytest.MonkeyPatch, failing: Mapping[str, Sequence[int]]
+    monkeypatch: pytest.MonkeyPatch,
+    compile_errors: Mapping[str, Sequence[int]] | None = None,
+    guard_failures: Sequence[str] = (),
 ) -> None:
-    """Replace Bicep with a stub that reports one error per listed fixture line."""
+    """Replace Bicep with a stub snapshot.
+
+    It reports a compile error on each listed line of a named template, fails
+    the first variable whose expression is listed in guard_failures, and
+    otherwise writes a snapshot that returns every variable's expression.
+    """
 
     def run(
         name: str, workdir: Path, *arguments: str, timeout: int
     ) -> subprocess.CompletedProcess[str]:
         assert (name, timeout) == ("bicep", TIMEOUT_SECONDS)
-        fixture = workdir / arguments[1]
-        lines = failing.get(fixture.name, ())
-        stderr = "".join(f"{fixture}({line},1) : Error BCP338: bad\n" for line in lines)
-        source = fixture.read_text(encoding="utf-8")
-        cases = re.findall(r"^param (case\d+) = (.*)$", source, re.MULTILINE)
-        parameters = {key: {"value": text} for key, text in cases}
-        stdout = json.dumps({"parametersJson": json.dumps({"parameters": parameters})})
-        return subprocess.CompletedProcess(arguments, int(bool(lines)), stdout, stderr)
+        assert arguments[0] == "snapshot"
+        parameters = workdir / arguments[1]
+        template = parameters.with_suffix(".bicep")
+        lines = (compile_errors or {}).get(template.name, ())
+        stderr = "".join(
+            f"{template}({line},1) : Error BCP338: bad\n" for line in lines
+        )
+        source = template.read_text(encoding="utf-8")
+        cases = re.findall(r"^var (case\d+) = (.*)$", source, re.MULTILINE)
+        failing = [key for key, text in cases if text in guard_failures]
+        if failing and not lines:
+            stderr = f"{iac.rejection(failing[0])}bad guard.\n"
+        if stderr:
+            return subprocess.CompletedProcess(arguments, 1, "", stderr)
+        outputs = {key: {"value": text} for key, text in cases}
+        parameters.with_name(f"{parameters.stem}.snapshot.json").write_text(
+            json.dumps({"outputs": outputs}), encoding="utf-8"
+        )
+        return subprocess.CompletedProcess(arguments, 0, "", "")
 
     monkeypatch.setattr(iac, "run", run)
 
 
-def test_compile_cases_attributes_errors_to_the_owning_case(
+def test_evaluate_cases_attributes_errors_to_the_owning_case(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Line 1 is the header, case0 is line 2, case1 spans lines 3-4, case2 is line 5.
-    _stub_bicep(monkeypatch, {"rejected.bicepparam": [1, 4, 5]})
-    _, errors = _compile_cases(
-        tmp_path, "rejected", "using none\n", ["first", "second\nmore", "third"]
-    )
-    assert errors == {1: ["BCP338: bad"], 2: ["BCP338: bad"]}
+    # Line 1 is the header; case0 is lines 2-3, case1 spans 4-6, case2 is 7-8.
+    _stub_bicep(monkeypatch, {"rejected.bicep": [1, 5, 7]})
+    cases = {"case0": "first", "case1": "second\nmore", "case2": "third"}
+    _, _, errors = _evaluate_cases(tmp_path, "rejected", "// header\n", cases)
+    assert errors == {"case1": ["BCP338: bad"], "case2": ["BCP338: bad"]}
 
 
-def test_guard_outcomes_fails_when_a_rejected_case_compiles(
+def test_evaluate_cases_attributes_guard_failures_to_their_case(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Only case1 (line 3) fails, so the mislabelled case0 must be reported.
-    _stub_bicep(monkeypatch, {"rejected.bicepparam": [3]})
+    _stub_bicep(monkeypatch, guard_failures=["second"])
+    cases = {"case0": "first", "case1": "second"}
+    _, values, errors = _evaluate_cases(tmp_path, "rejected", "", cases)
+    assert (values, errors) == ({}, {"case1": ["bad guard."]})
+
+
+def test_guard_outcomes_fails_when_a_rejected_case_evaluates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Only refused fails, so the mislabelled case must be reported.
+    _stub_bicep(monkeypatch, guard_failures=["refused"])
     cases = [("kept", True), ("mislabelled", False), ("refused", False)]
     with pytest.raises(AssertionError, match="mislabelled was accepted"):
-        _guard_outcomes(tmp_path, "using none\n", cases)
+        _guard_outcomes(tmp_path, "", cases)
 
 
 def test_guard_outcomes_fails_when_an_accepted_case_is_rejected(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _stub_bicep(monkeypatch, {"accepted.bicepparam": [2]})
+    _stub_bicep(monkeypatch, guard_failures=["kept"])
     with pytest.raises(AssertionError, match="kept was rejected"):
-        _guard_outcomes(tmp_path, "using none\n", [("kept", True), ("no", False)])
+        _guard_outcomes(tmp_path, "", [("kept", True), ("no", False)])
+
+
+def test_guard_outcomes_returns_values_and_owned_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _stub_bicep(monkeypatch, guard_failures=["no"])
+    values, rejected = _guard_outcomes(tmp_path, "", [("kept", True), ("no", False)])
+    assert (values, rejected) == (["kept"], [("no", "bad guard.")])
 
 
 def test_bicep_workspace_id_guard(relocated: Path, compiled: dict) -> None:
@@ -777,7 +825,7 @@ def test_bicep_workspace_id_guard(relocated: Path, compiled: dict) -> None:
     ]
     values, rejected = _guard_outcomes(
         relocated / "bicep",
-        f"using none\nimport {{ {name} }} from './{source}'\n",
+        f"import {{ {name} }} from './{source}'\n",
         [(f"{name}({literal})", ok) for literal, ok in literals],
     )
     assert values == [value for value, ok in _WORKSPACE_IDS if ok]
@@ -943,7 +991,6 @@ def _input_guard_cases() -> list[tuple[str, bool]]:
 def test_bicep_native_input_guards(relocated: Path) -> None:
     _guard_outcomes(
         relocated / "bicep",
-        "using none\n"
         "import { requireDigest, requireName, requireIdentity, requireRegistry, "
         "requireSecrets, requireTelemetry, requireEnvironment, requireResources "
         "} from './app.bicep'\n"
@@ -982,7 +1029,7 @@ def _availability_cases() -> list[tuple[str, int, int, bool, bool, str | None, b
 def test_bicep_native_availability_guards(relocated: Path) -> None:
     _guard_outcomes(
         relocated / "bicep",
-        "using none\nimport { requireAvailability } from './environment.bicep'\n",
+        "import { requireAvailability } from './environment.bicep'\n",
         [
             (
                 (
@@ -1032,7 +1079,7 @@ def _private_endpoint_cases() -> list[tuple[str, str, str, bool]]:
 def test_bicep_native_private_endpoint_guard(relocated: Path) -> None:
     _guard_outcomes(
         relocated / "bicep",
-        "using none\nimport { requirePrivateEndpoint } from './environment.bicep'\n",
+        "import { requirePrivateEndpoint } from './environment.bicep'\n",
         [
             (f"requirePrivateEndpoint('{stage}', '{location}', {network})", accepted)
             for stage, location, network, accepted in _private_endpoint_cases()
@@ -1041,7 +1088,6 @@ def test_bicep_native_private_endpoint_guard(relocated: Path) -> None:
 
 
 _AUTH_HEADER = (
-    "using none\n"
     "import { requireAuthentication, authProperties, callbackUrl } "
     "from './auth.bicep'\n"
 )
@@ -1588,7 +1634,7 @@ def _bicep_environment_cases() -> list[tuple[str, bool]]:
 def test_bicep_environment_map_guards(relocated: Path) -> None:
     _, rejected = _guard_outcomes(
         relocated / "bicep",
-        "using none\nimport { requireEnvironment } from './app.bicep'\n",
+        "import { requireEnvironment } from './app.bicep'\n",
         _bicep_environment_cases(),
     )
     for expression, errors in rejected:

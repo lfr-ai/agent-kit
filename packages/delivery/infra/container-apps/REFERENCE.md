@@ -293,8 +293,7 @@ module rejects that ambiguity.
 
 **Why not the managed OpenTelemetry agent.** The environment-level
 `appInsightsConfiguration`/`openTelemetryConfiguration` agent first appears in
-the stable `Microsoft.App` 2026-07-01 API; the 2025-07-01 API used here and the
-pinned Bicep 0.39.26 type index do not have it, and Microsoft's examples still
+the stable `Microsoft.App` 2026-07-01 API; the 2025-07-01 API used here does not have it, and Microsoft's examples still
 use preview API versions. Independent of API status, its documented
 limitations conflict with this toolkit: the Application Insights destination
 requires local authentication (test and prod disable it), the agent exports
@@ -326,7 +325,7 @@ and [self-hosting overview](https://langfuse.com/self-hosting).
 
 ## Offline checks and pins
 
-Checked tool baseline: **Bicep 0.39.26**, **Terraform 1.11.3**.
+Checked tool pins: **Bicep 0.49.2**, **Terraform 1.17.2** (declared minimum **1.11.3**).
 Terraform allows **Azure/azapi 2.x from 2.13.0**; it uses no non-Azure providers.
 Every delivery infra module is deliberately `azapi`-only, an exemption from the
 kit's "azurerm first" Terraform rule: one provider and one mirror cover all
@@ -341,7 +340,7 @@ root with existing tools only; it includes both native format checks.
 
 The tests ZIP and relocate the exact source closure; run Bicep format, lint,
 `build --no-restore --stdout` and `build-params --no-restore --stdout`; exercise
-exported production/input guards using Bicep's native parameter evaluator; and
+exported production/input guards using `bicep snapshot`; and
 run Terraform `validate -json` / `test -no-color` against the **unchanged
 variables.tf alone** for positive/negative inputs without any provider.
 Native Bicep guards remain in the deployed template too; normal compilation

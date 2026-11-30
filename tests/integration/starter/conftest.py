@@ -6,16 +6,21 @@ import shutil
 import subprocess
 
 import pytest
-from tests.integration.starter.rendering import Renders, copy_template
+from tests.integration.starter.rendering import (
+    Renders,
+    build_once,
+    copy_template,
+    shared_root,
+)
 
 _TIMEOUT_SECONDS = 180
 
 
 @pytest.fixture(scope="session")
 def template_source(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """Copy only generator sources, without Git or repository-local state."""
+    """Copy only generator sources once per session, without Git or local state."""
     # A short name keeps rendered paths under the Windows MAX_PATH limit.
-    return copy_template(tmp_path_factory.mktemp("source"))
+    return build_once(shared_root(tmp_path_factory) / "src", copy_template)
 
 
 @pytest.fixture(scope="session")
@@ -23,7 +28,7 @@ def renders(
     template_source: Path, tmp_path_factory: pytest.TempPathFactory
 ) -> Iterator[Renders]:
     """Share renders read-only and fail the session if a test modified one."""
-    cache = Renders(template_source, tmp_path_factory)
+    cache = Renders(template_source, shared_root(tmp_path_factory) / "r")
     yield cache
     mutated = cache.mutated()
     assert not mutated, f"Tests modified shared renders: {mutated}"

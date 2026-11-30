@@ -1,4 +1,4 @@
-# Use this file only; do not search parent directories.
+# Stop searching parent directories so formatting is consistent across machines.
 root = true
 
 [*]
@@ -13,7 +13,7 @@ indent_size = 2
 indent_size = 4
 max_line_length = 88
 
-[*.{ts,ts.jinja,ts.template,tsx,tsx.jinja,tsx.template}]
+[*.{js,jsx,mjs,cjs,ts,ts.jinja,ts.template,tsx,tsx.jinja,tsx.template}]
 max_line_length = 88
 
 [*.{ps1,ps1.template,sql,sql.template}]

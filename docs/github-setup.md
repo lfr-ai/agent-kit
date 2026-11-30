@@ -31,7 +31,7 @@ That command checks ownership and reporting metadata only.
 | Dependency review | Runs on pull requests; merge queue is covered by the CI matrix |
 | Dependency graph | Disabled; dependency review fails until enabled. The required audit job does not need it |
 | Force/deletion protection | In the branch ruleset; the PR-only bypass never permits direct or force pushes |
-| Release tags | [rulesets/release-tags.json](../.github/rulesets/release-tags.json) blocks update and deletion with no bypass, but not creation; a write collaborator can create a `v*` tag |
+| Release tags | [rulesets/release-tags.json](../.github/rulesets/release-tags.json) blocks update and deletion with no bypass, but not creation; a write collaborator can create a `v*` or `delivery-v*` tag |
 | Immutable releases | Enable; the workflow creates drafts, editable until publication |
 | Actions policy | Require full-SHA pins; same-repository `$/` calls already comply. Consider an allow-list after review. As of 2026-11-17: all actions allowed, SHA pinning not required |
 | Release environment | Create `release`, restrict to approved tags, require independent approval. Absent as of 2026-11-17 (no environments, releases or tags) |
@@ -66,7 +66,7 @@ repositories get summaries only. Under 10 stars, trigger reviews manually.
 4. On a test PR comment `@coderabbitai configuration`, then `@coderabbitai review`.
 5. Do not make its status a required check.
 
-The configuration: assertive reviews, no request-changes or self-approval,
+The configuration: assertive reviews, no request-changes workflow,
 generated outputs and locks excluded, focused path instructions, and Ruff,
 markdownlint, yamllint, ShellCheck, actionlint, zizmor, Hadolint, Betterleaks
 (`gitleaks` key), OSV-Scanner and LanguageTool enabled; Flake8 and Pylint off.

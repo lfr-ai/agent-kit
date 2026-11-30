@@ -7,7 +7,7 @@ adapters, layered core) are defined in [architecture](architecture.md).
 ## Sources and selection
 
 - **APM (Agent Package Manager)**: The external CLI that installs and compiles agent primitives for Copilot and
-  Claude. The toolkit pins `apm-cli==0.35.0` as a development dependency and
+  Claude. The toolkit pins `apm-cli==0.35.1` as a development dependency and
   invokes it only through explicit, non-interactive commands.
 - **Primitive**: An APM-authored unit: a skill, an instruction, or a resource inside a skill.
 - **Skill**: A folder `skills/kit-<topic>/` with a `SKILL.md` (frontmatter `name`,

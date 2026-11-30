@@ -1,8 +1,10 @@
 {
+  "python.languageServer": "None",
   "python.defaultInterpreterPath": "${workspaceFolder}/.venv",
   "python.testing.pytestEnabled": true,
 
   "ruff.configurationPreference": "filesystemFirst",
+  "ty.diagnosticMode": "workspace",
 
   "editor.formatOnSave": true,
 

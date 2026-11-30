@@ -11,9 +11,9 @@
 #                traffic weight, automatic rollback on a failed check
 #
 # Every environment deploys the same image@digest; nothing is rebuilt. Each
-# environment defines AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID and
-# AZURE_RESOURCE_GROUP as environment variables, and the Entra application for
-# that environment trusts only the subject
+# environment defines AZURE_DEPLOY_CLIENT_ID, AZURE_TENANT_ID,
+# AZURE_SUBSCRIPTION_ID and AZURE_RESOURCE_GROUP as environment variables, and
+# the Entra application for that environment trusts only the subject
 # repo:<owner>/<repo>:environment:<name>.
 name: cd-container-apps
 
@@ -164,7 +164,7 @@ jobs:
       - name: Azure login (OIDC, environment-scoped subject)
         uses: azure/login@PIN_FULL_COMMIT_SHA # v3
         with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          client-id: ${{ vars.AZURE_DEPLOY_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 

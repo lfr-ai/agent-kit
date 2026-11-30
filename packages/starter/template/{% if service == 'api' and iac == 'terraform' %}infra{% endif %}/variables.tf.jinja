@@ -122,6 +122,17 @@ variable "registry_sku" {
     error_message = "registry_sku must be Premium in staging and prod, and Basic or Standard in dev and test."
   }
 }
+
+variable "image_push_principal_id" {
+  type        = string
+  description = "Object (principal) ID of this environment's image-publishing CI identity (azure-image-<env>), granted AcrPush; empty grants no push. Never the deploy identity."
+  default     = ""
+  nullable    = false
+  validation {
+    condition     = var.image_push_principal_id == "" || can(regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", var.image_push_principal_id))
+    error_message = "image_push_principal_id must be empty or a GUID object (principal) ID."
+  }
+}
 {% else %}
 variable "container_image" {
   type        = string

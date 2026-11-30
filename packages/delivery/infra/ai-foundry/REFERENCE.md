@@ -107,7 +107,7 @@ not this Foundry resource:
 
 ## Offline checks and pins
 
-Checked tool baseline: **Bicep 0.39.26** and **Terraform 1.11.3**. Terraform
+Checked tool pins: **Bicep 0.49.2** and **Terraform 1.17.2** (declared minimum **1.11.3**). Terraform
 allows **Azure/azapi 2.x from 2.13.0**, like every other delivery composition; there is no
 azurerm constraint to match, and azapi mirrors the ARM body so the Bicep and
 Terraform sources stay comparable property by property. azurerm 5.x has
@@ -116,7 +116,7 @@ equivalent resources (`azurerm_cognitive_account`,
 is a reviewed change with state migration.
 
 API versions: `Microsoft.CognitiveServices` 2025-09-01, the newest GA version
-in the local Bicep type index (newer GA versions exist; adopt them once Bicep
+in the Bicep 0.39.26 type index (newer GA versions exist; adopt them once Bicep
 ships their types), `Microsoft.Network` 2025-01-01 (same reason), role
 assignments 2022-04-01, locks 2020-05-01 and
 `Microsoft.Insights/diagnosticSettings` 2021-05-01-preview (the newest version
@@ -125,7 +125,7 @@ modules, restore or provider download.
 
 The integration test relocates the exact source closure, then runs Bicep
 format, lint, `build`, and `build-params` for the dev and prod examples. It
-evaluates every exported guard with Bicep's native parameter evaluator,
+evaluates every exported guard with `bicep snapshot`,
 including the production rejections. Terraform runs `fmt -check` and runs
 `validate -json` / `test -no-color` against the **unchanged variables.tf
 alone** with the same positive and negative cases as Bicep.

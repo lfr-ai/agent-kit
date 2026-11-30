@@ -14,12 +14,15 @@ docstring-code-format = true
 line-ending = "lf"
 
 [lint]
-# Preview applies only to preview rules selected by exact code below.
+# Preview also enables preview fixes, preview behavior of stable rules and the
+# preview-only default rules listed below; explicit-preview-rules keeps every
+# other preview rule off unless selected below by exact code.
 explicit-preview-rules = true
 preview = true
-# Every Ruff linter is selected below, fully enabled by Ruff's default rules
-# (BLE, FAST, FLY, PIE, T10, YTT) or not selected beyond those defaults, for a reason
-# (`uv run ruff linter` lists them):
+# Every Ruff linter is selected below, fully enabled by Ruff 0.17's default rules
+# (BLE, FLY, PIE, T10, YTT; FAST only through `preview = true`, which also adds
+# default AIR, COM818, NPY and PD rules) or not selected beyond those defaults,
+# for a reason (`uv run ruff linter` lists them):
 #   AIR, NPY, PD: Airflow, NumPy and pandas are not used.
 #   COM, Q: the formatter owns commas and quotes; selecting them conflicts.
 #   CPY: the repository license covers every file; per-file headers add noise.
@@ -38,7 +41,7 @@ extend-select = [
   "D",     # pydocstyle: public docstrings
   "DJ",    # flake8-django: model and form pitfalls (inert for FastAPI code)
   "DTZ",   # flake8-datetimez: naive dates and times
-  "E",     # pycodestyle errors beyond the default rules
+  "E",     # pycodestyle errors: stable rules; preview-only E1/E2/E3 stay off
   "EM",    # flake8-errmsg: exception messages are not raw literals
   "ERA",   # eradicate: commented-out code
   "EXE",   # flake8-executable: shebangs match executable bits
@@ -72,7 +75,7 @@ extend-select = [
   "TID",   # flake8-tidy-imports: relative imports and banned APIs
   "TRY",   # tryceratops: exception-handling practices
   "UP",    # pyupgrade: modern syntax for the target Python version
-  "W",     # pycodestyle warnings
+  "W",     # pycodestyle warnings: stable rules; W505 is inert without max-doc-length
   # pydoclint (preview, exact codes) validates supplied sections, not their
   # presence: complete summaries may describe results without a section.
   "DOC102", # documented parameter is not in the signature
@@ -104,6 +107,7 @@ banned-from = [
 ban-relative-imports = "all"
 
 [lint.flake8-tidy-imports.banned-api]
+# Project-wide banned symbols with custom messages.
 "typing.Any".msg = "Use concrete types or object at parsing boundaries."
 "typing.cast".msg = "Do not use cast(); refactor the type boundary instead."
 

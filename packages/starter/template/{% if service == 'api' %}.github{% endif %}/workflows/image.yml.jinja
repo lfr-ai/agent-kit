@@ -36,7 +36,7 @@ on:
         description: Existing platform-owned Container App.
         value: ${{ jobs.image.outputs.container-app }}
       health-url:
-        description: Optional HTTPS readiness URL.
+        description: HTTPS readiness URL checked after the update.
         value: ${{ jobs.image.outputs.health-url }}
       deployment-client-id:
         description: Federated identity used only to update the existing app.
@@ -101,7 +101,7 @@ jobs:
             echo "::error::Existing Container App deployment is limited to reviewed main"
             exit 1
           }
-          for name in RESOURCE_GROUP CONTAINER_APP IMAGE_CLIENT_ID DEPLOY_CLIENT_ID TENANT_ID SUBSCRIPTION_ID; do
+          for name in RESOURCE_GROUP CONTAINER_APP HEALTH_URL IMAGE_CLIENT_ID DEPLOY_CLIENT_ID TENANT_ID SUBSCRIPTION_ID; do
             [[ -n "${!name}" ]] || {
               echo "::error::Set the protected environment variable AZURE_${name}"
               exit 1
@@ -117,10 +117,14 @@ jobs:
               exit 1
             }
           done
-          if [[ -n "$HEALTH_URL" && ! "$HEALTH_URL" =~ ^https://[^[:space:]]+$ ]]; then
-            echo "::error::AZURE_HEALTH_URL must be an HTTPS URL or unset"
+          [[ "$RESOURCE_GROUP" =~ ^[-_.()A-Za-z0-9]{0,89}[-_()A-Za-z0-9]$ ]] || {
+            echo "::error::AZURE_RESOURCE_GROUP must be a valid resource group name"
             exit 1
-          fi
+          }
+          [[ "$HEALTH_URL" =~ ^https://[^[:space:]@]+$ ]] || {
+            echo "::error::AZURE_HEALTH_URL must be an HTTPS readiness URL without credentials"
+            exit 1
+          }
 {% endraw %}
 {% endif %}
 {% raw %}

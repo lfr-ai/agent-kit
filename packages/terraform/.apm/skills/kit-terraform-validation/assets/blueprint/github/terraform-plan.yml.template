@@ -2,8 +2,9 @@
 # Copy to .github/workflows/terraform-plan.yml, then:
 #   1. Replace every PIN_FULL_COMMIT_SHA with the reviewed 40-character SHA.
 #   2. Create GitHub environments 'dev-plan' and 'prod-plan' holding the
-#      variables AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID; give
-#      'prod-plan' the deployment branch policy 'main'.
+#      variables AZURE_DEPLOY_CLIENT_ID, AZURE_TENANT_ID,
+#      AZURE_SUBSCRIPTION_ID; give 'prod-plan' the deployment branch policy
+#      'main'.
 #   3. Federate a read-only plan identity per environment with subject
 #      'repo:<owner>/<repo>:environment:<env>-plan' and grant it 'Reader' on
 #      the target scope plus 'Storage Blob Data Reader' on the state container.
@@ -96,7 +97,7 @@ jobs:
       id-token: write
     env:
       ARM_USE_OIDC: "true"
-      ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+      ARM_CLIENT_ID: ${{ vars.AZURE_DEPLOY_CLIENT_ID }}
       ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
       ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       TARGET_ENV: ${{ matrix.env }}

@@ -414,11 +414,15 @@ def test_bicep_format_lint_build_and_examples(relocated: Path) -> None:
 @pytest.mark.parametrize(
     ("pattern", "replacement", "error"),
     [
-        (r"\(stage, \{.*?\}\)", "(stage, null)", "prod_network"),
+        (
+            r"param privateEndpoint = \{.*?\n\}",
+            "param privateEndpoint = null",
+            "prod_network",
+        ),
         (r"\s*'[^']*privatelink\.openai\.azure\.com'", "", "network"),
         (
-            r"requireWorkspace\(\s*stage,\s*'[^']*'\s*\)",
-            "requireWorkspace(stage, null)",
+            r"param logAnalyticsWorkspaceId = '[^']*'",
+            "param logAnalyticsWorkspaceId = null",
             "prod_workspace",
         ),
     ],
@@ -460,25 +464,24 @@ def test_bicep_guards_accept_and_reject_shared_cases(relocated: Path) -> None:
         "inferenceName": (ACCOUNT, OPENAI_USER, "inference_access"),
         "projectName": (PROJECT, FOUNDRY_USER, "project_access"),
     }
-    rendered = iac.assert_bicep_guards(
+    values = iac.assert_bicep_guards(
         relocated / "bicep",
         _run,
         imports,
         _bicep_cases(),
         MESSAGES,
         # Terraform's uuidv5() names (asserted in its mocked plan) equal Bicep guid().
-        extra="".join(
-            f"param {param} = guid('{scope}', '{PRINCIPAL}', '{role}')\n"
+        extra={
+            param: f"guid('{scope}', '{PRINCIPAL}', '{role}')"
             for param, (scope, role, _) in grants.items()
-        ),
+        },
     )
-    values = json.loads(json.loads(rendered)["parametersJson"])["parameters"]
     tftest = (SOURCE / "terraform/tests/ai-foundry.tftest.hcl").read_text(
         encoding="utf-8"
     )
     for param, (scope, role, resource) in grants.items():
         expected = uuid.uuid5(ARM_GUID_NAMESPACE, f"{scope}-{PRINCIPAL}-{role}")
-        assert values[param]["value"] == str(expected)
+        assert values[param] == str(expected)
         assert f'azapi_resource.{resource}.name == "{expected}"' in tftest
 
 

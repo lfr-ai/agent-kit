@@ -91,7 +91,7 @@ From the repository root using installed tools:
 uv run --locked --no-sync pytest tests\integration\delivery\infra\test_cosmos_db.py -q
 ```
 
-The tests use the Bicep 0.39.26 / Terraform 1.11.3 baseline and the
+The tests use the pinned Bicep 0.49.2 / Terraform 1.17.2 and the
 **Azure/azapi 2.13.0** baseline. Full Terraform validation reuses the
 `CONTAINER_APPS_AZAPI_MIRROR` provider mirror. Missing tools or providers are
 skips, not live validation.

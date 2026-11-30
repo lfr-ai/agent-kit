@@ -33,8 +33,10 @@ For GitHub Actions, create protected environments named `dev`, `test`,
 `staging` and `prod` as needed, and configure these environment variables:
 `AZURE_IMAGE_CLIENT_ID`, `AZURE_DEPLOY_CLIENT_ID`, `AZURE_TENANT_ID`,
 `AZURE_SUBSCRIPTION_ID`,
-`AZURE_ACR_LOGIN_SERVER`, `AZURE_RESOURCE_GROUP`, and `AZURE_CONTAINER_APP`.
-`AZURE_HEALTH_URL` is optional and must be an HTTPS readiness URL. Configure
+`AZURE_ACR_LOGIN_SERVER`, `AZURE_RESOURCE_GROUP`, `AZURE_CONTAINER_APP` and
+`AZURE_HEALTH_URL` (an HTTPS readiness URL, checked after each update). Both
+the image job and the deployment job use the environment, so required
+reviewers approve each run twice. Configure
 [GitHub OIDC federation](https://learn.microsoft.com/en-us/azure/developer/github/connect-from-azure-openid-connect)
 for both environment identities and put deployment approvals on the environment.
 Grant the image identity ACR push and app read access; grant
@@ -45,13 +47,15 @@ image.
 
 For Azure Pipelines, create a protected variable group named
 `<project>-<environment>` with `AZURE_ACR_LOGIN_SERVER`, `AZURE_RESOURCE_GROUP`,
-`AZURE_CONTAINER_APP` and `AZURE_HEALTH_URL` (set the last value to `none` to
-skip readiness checks). Create federated Azure Resource Manager service
+`AZURE_CONTAINER_APP` and `AZURE_HEALTH_URL` (an HTTPS readiness URL). Create federated Azure Resource Manager service
 connections `azure-image-<environment>` and `azure-deploy-<environment>` using
 [Azure Pipelines workload identity federation](https://learn.microsoft.com/en-us/azure/devops/pipelines/library/connect-to-azure).
 Authorize the image connection only for `image.yml` and the deploy connection
 only for `deploy.yml`; scope their permissions to ACR push/app read and app
-update respectively. Apply Required template checks only to the deploy
+update respectively. To follow another naming standard, change the deploy
+pipeline's `serviceConnection` pattern (default `azure-deploy-{environment}`,
+for example `sc-billing-{environment}-deploy`) and the image pipeline's
+`azureSubscription` together. Apply Required template checks only to the deploy
 connection, because the image pipeline is inline. Use an agent pool with
 private ACR/app network and DNS access when required; hosted runners cannot
 reach private endpoints.
@@ -277,8 +281,8 @@ parameter-to-template validation.
 
 ## Terraform: immutable modules, caller-owned state
 
-The root accepts Terraform `~> 1.16.6` (the workstation install); CI and
-deployment install exactly `1.16.7`. Azure DevOps verifies its SHA-256; GitHub
+The root accepts Terraform `~> 1.17.2` (the workstation install); CI and
+deployment install exactly `1.17.2`. Azure DevOps verifies its SHA-256; GitHub
 relies on the commit-pinned `hashicorp/setup-terraform` action. It pins AzAPI
 `2.13.0` and all selected delivery modules with full-SHA Git URLs. It declares
 an empty `azurerm` backend. No provider lock is
@@ -323,10 +327,15 @@ start of this guide instead.
    tags* (reviewed `main`). This starter calls delivery with `protected: true`; the preflight
    fails, naming each missing setting, when protection cannot be verified.
    Availability of required reviewers depends on the repository's GitHub plan.
-3. Configure environment variables `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and
+3. Configure environment variables `AZURE_DEPLOY_CLIENT_ID` (the deploy identity),
+   `AZURE_IMAGE_CLIENT_ID` (the separate image identity, ACR push only),
+   `AZURE_TENANT_ID` and
    `AZURE_SUBSCRIPTION_ID`; Terraform also needs `TFSTATE_STORAGE_ACCOUNT` and
    optionally `TFSTATE_CONTAINER` (default `tfstate`). Set up environment-scoped
-   OIDC federation and least-privilege Azure roles out of band. Staging and prod
+   OIDC federation and least-privilege Azure roles out of band, or with
+   [bootstrap](../delivery/docs/bootstrap.md#split-ci-identities-and-naming) run once
+   with `--purpose deploy --access deploy` and once with `--purpose image`. Never
+   reuse one identity for both. Staging and prod
    create `CanNotDelete` locks, which Contributor and the constrained RBAC
    administrator cannot write: before their first deploy, assign the lock-writer
    custom role from [deletion locks](../delivery/docs/bootstrap.md#deletion-locks).
@@ -377,8 +386,9 @@ digits, globally unique: change the generated value if it is taken), and
 starter requires Premium for staging/prod because private endpoints need it (a
 Premium dev/test registry would deny public pulls without a private endpoint, so
 it is rejected too). Admin user and
-anonymous pull are disabled. The runtime identity gets **AcrPull**, the
-deploying principal gets **AcrPush**, and the app pulls through
+anonymous pull are disabled. The runtime identity gets **AcrPull**, the separate
+image identity named by `imagePushPrincipalId`/`image_push_principal_id` gets
+**AcrPush** (the deploy identity never does), and the app pulls through
 `registryServer` with that user-assigned identity; no registry password exists.
 Staging/prod registries are private (private endpoint and `containerRegistry` DNS
 zone) and use the module's prod stage, so they also get its lock and retention.
@@ -386,7 +396,7 @@ zone) and use the module's prod stage, so they also get its lock and retention.
 **`acr` with the existing target.** The platform team owns the existing ACR and
 its configuration. The image workflow validates the login server and pushes a
 digest-pinned image; it does not create the registry or alter registry
-permissions. The platform must authorize the CI identity to push and the
+permissions. The platform must authorize the image identity to push and the
 Container App's runtime identity to pull.
 
 - The image job runs in the selected GitHub environment with `id-token: write`,
@@ -406,9 +416,13 @@ Container App's runtime identity to pull.
   without the app and alerts. Then dispatch again normally. Bicep never removes
   an existing app in incremental mode; the Terraform root refuses an empty image
   once `<prefix>` already has an app, so bootstrap cannot destroy it.
-- The AcrPush grant uses the deploying principal as a service principal, so
-  deploy through CI, not as a user. [Bootstrap](../delivery/docs/bootstrap.md)
-  `--access deploy` already allows AcrPush and AcrPull in its constrained role list.
+- Set `imagePushPrincipalId` (Bicep) or `image_push_principal_id` (Terraform) in
+  each parameter file to the image identity's **principal (object) ID**, not its
+  client ID. The default empty value grants no push, so the image job fails at
+  `az acr login`/push until it is set. The deploy identity assigns AcrPush to
+  that service principal; [bootstrap](../delivery/docs/bootstrap.md) `--access
+  deploy` already allows AcrPush and AcrPull in its constrained role list. The
+  image identity itself needs only `--purpose image` (Reader on the group).
 
 **`ghcr`** keeps the public GHCR path and is for **dev or evaluation only**: the
 image must be publicly readable, as described below. Do not use it for staging
@@ -429,7 +443,7 @@ With `ci=azure-devops`, no `.github/` directory is generated. Instead:
 With `deployment_target=existing-container-app`, the generated `image.yml` and
 `deploy.yml` are manual and main-only; `iac.yml` is not generated. Create a
 variable group `<project>-<environment>` containing the ACR login server,
-resource group, Container App name and HTTPS readiness URL (`none` to skip it).
+resource group, Container App name and HTTPS readiness URL.
 Create federated service connections `azure-image-<environment>` and
 `azure-deploy-<environment>`, and an Azure DevOps environment with approvals
 and exclusive lock. Authorize the image connection only for `image.yml` and
@@ -453,17 +467,26 @@ and `pool` parameters of the selected Delivery template.
 
 1. Create a GitHub service connection named `agent-kit-github` (or edit `endpoint`)
    and authorize it for these pipelines only.
-2. Create one workload identity federation Azure Resource Manager service connection
-   per environment, named `azure-<environment>`, with the roles described above,
-   authorized for `image.yml` and `deploy.yml` only. For staging and prod, also
+2. Create two workload identity federation Azure Resource Manager service
+   connections per environment, backed by two separate identities:
+   `azure-deploy-<environment>` (the deploy identity, with the roles described
+   above, authorized for `deploy.yml` only) and `azure-image-<environment>` (the
+   image identity, whose AcrPush comes from `imagePushPrincipalId`/
+   `image_push_principal_id`, authorized for `image.yml` only). To follow another
+   naming standard, change the `serviceConnection` pattern in `deploy.yml` (for
+   example `sc-billing-{environment}-deploy`) and the `azureSubscription` in
+   `image.yml`, and pass the same patterns to
+   [bootstrap](../delivery/docs/bootstrap.md#split-ci-identities-and-naming)
+   `--ado-service-connection`. For staging and prod, also
    assign the lock-writer custom role from
    [deletion locks](../delivery/docs/bootstrap.md#deletion-locks) before the first
    deploy; the stack's `CanNotDelete` locks otherwise fail with `AuthorizationFailed`.
-3. On every `azure-<environment>` service connection, add *Branch control* (allow
+3. On every `azure-deploy-<environment>` service connection, add *Branch control* (allow
    only `refs/heads/main`, require branch protection) and *Required template*
    (`packages/delivery/azure-devops/extends/azure-deploy.yml` from the pinned
-   `delivery` repository). Keep approvals off the connection: its checks gate the
-   preview stage and `image.yml` too.
+   `delivery` repository). Add the same *Branch control* to every
+   `azure-image-<environment>` connection. Keep approvals off the connections: the
+   deploy connection's checks gate the preview stage too.
 4. Pre-create the `dev`, `test`, `staging` and `prod` environments with *Approvals*,
    *Exclusive lock*, *Branch control* and *Required template*, as in the
    [delivery setup](../delivery/docs/deploy.md#azure-devops). Environment approvals
@@ -489,7 +512,7 @@ and `pool` parameters of the selected Delivery template.
    `registryBootstrap` run skips it because it deploys no app.
 
 **Known gap: `image.yml` extends no toolkit template yet.** It is an inline
-deployment job, so the *Required template* checks in steps 3 and 4 block its
+deployment job, so the environment's *Required template* check in step 4 blocks its
 runs, and its main-only test is pipeline YAML that a branch can edit. Until the
 toolkit ships an image extends template, choose per environment: keep *Required
 template* and push images through another reviewed path, or leave it off and

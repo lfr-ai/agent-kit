@@ -53,14 +53,14 @@ redeployment of an existing dev resource that relied on the old default.
 
 ## Offline checks and pins
 
-Checked tool baseline: **Bicep 0.39.26** and **Terraform 1.11.3**. Terraform
+Checked tool pins: **Bicep 0.49.2** and **Terraform 1.17.2** (declared minimum **1.11.3**). Terraform
 allows **Azure/azapi 2.x from 2.13.0**. API versions: `Microsoft.Insights/components`
 2020-02-02 (newest GA) and `Microsoft.Authorization/roleAssignments`
 2022-04-01. No external modules, restore or provider download.
 
 The integration test relocates the source closure, then runs Bicep format,
 lint, `build` and `build-params` for the dev and prod examples, and evaluates
-every exported guard with Bicep's native parameter evaluator. Terraform runs
+every exported guard with `bicep snapshot`. Terraform runs
 `fmt -check` and a contract test against the **unchanged variables.tf alone**
 with the same positive and negative cases as Bicep.
 

@@ -96,39 +96,36 @@ def test_bicep_default_composition_satisfies_module_guards(
         r"(?m)^param ((?:alertEmailReceivers|alertActionGroupResourceId|alertsUnmonitored) = .+)$",
     )
     # Only the network module output is substituted; the rest is the rendered code.
-    harness = "\n".join(
+    header = "\n".join(
         [
-            "using none",
             "import { requireAvailability, requireInternalEnvironment, requirePublicNetworkAccess } from './vendor/container-apps/environment.bicep'",
             "import { requireAlerts } from './main.bicep'",
             f"var stage = '{stage}'",
             *variables,
             *(f"var {line}" for line in destinations),
             "var availability = " + availability.replace(_BICEP_SUBNET, f"'{_SUBNET}'"),
-            "param settings = requireAvailability(stage, availability)",
-            f"param internal = requireInternalEnvironment({internal}, availability.infrastructureSubnetId, null)",
-            f"param publicAccess = requirePublicNetworkAccess({public}, {internal}, null)",
-            "param monitored = requireAlerts(stage, alertEmailReceivers, alertActionGroupResourceId, alertsUnmonitored) || alertsUnmonitored",
+            "",
         ]
     )
-    (infra / "contract.bicepparam").write_text(harness + "\n", encoding="utf-8")
-    output = starter_iac._run(
-        "bicep",
+    result, values = starter_iac._snapshot(
         infra,
-        "build-params",
-        "contract.bicepparam",
-        "--no-restore",
-        "--stdout",
+        "contract",
+        header,
+        {
+            "settings": "requireAvailability(stage, availability)",
+            "internal": f"requireInternalEnvironment({internal}, availability.infrastructureSubnetId, null)",
+            "publicAccess": f"requirePublicNetworkAccess({public}, {internal}, null)",
+            "monitored": "requireAlerts(stage, alertEmailReceivers, alertActionGroupResourceId, alertsUnmonitored) || alertsUnmonitored",
+        },
     )
-    parameters = json.loads(json.loads(output)["parametersJson"])["parameters"]
+    assert result.returncode == 0, result.stderr
     prod_like = stage in _PROD_LIKE
-    settings = parameters["settings"]["value"]
+    settings = values["settings"]
+    assert isinstance(settings, dict)
     assert settings.get("infrastructureSubnetId") == (_SUBNET if prod_like else None)
-    assert parameters["internal"]["value"] is prod_like
-    assert parameters["publicAccess"]["value"] == (
-        "Disabled" if prod_like else "Enabled"
-    )
-    assert parameters["monitored"]["value"] is True
+    assert values["internal"] is prod_like
+    assert values["publicAccess"] == ("Disabled" if prod_like else "Enabled")
+    assert values["monitored"] is True
 
 
 def _terraform_harness(infra: Path, harness: Path) -> int:

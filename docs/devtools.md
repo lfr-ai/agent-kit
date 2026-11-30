@@ -66,8 +66,13 @@ Notes:
   that cost. On managed devices, Defender for Endpoint policy owns exclusions and
   [performance mode](https://learn.microsoft.com/defender-endpoint/microsoft-defender-endpoint-antivirus-performance-mode);
   request them from IT rather than turning protection off.
-- Workload queue, worker caps and session deadlines:
-  [tests/README.md](../tests/README.md#running).
+- Infrastructure tests use the host `bicep` and fail, rather than skip, below the
+  pinned floor; run `az bicep upgrade` when they report an older CLI. Keep
+  several GB free: each worker renders full projects under `%TEMP%`, and
+  `uv cache prune` reclaims unused cache entries.
+- Workload queue, worker sizing (`AGENT_KIT_TEST_WORKERS` overrides it) and
+  session deadlines: [tests/README.md](../tests/README.md#running). Iterate with
+  `task check`; run `task verify` once before handoff.
 - During local workload scopes, unset `GOMAXPROCS` and `RAYON_NUM_THREADS`
   default to at most two for child tools that honor those settings. Existing
   values remain unchanged, and CI receives no new defaults. These are
@@ -87,7 +92,7 @@ Notes:
 SHAs, image digests and stages: **pre-commit** by default for fast
 file-scoped checks, **pre-push** for one `toolkit-static` hook running
 `scripts/verify.py static` (every read-only gate, including ty, import
-contracts and pins; at most two at once locally) plus duplication and links,
+contracts and pins; as many at once as test workers) plus duplication and links,
 **commit-msg** for Commitizen, no manual stage. CI runs both stages on every
 file. Its pre-commit stage skips `no-commit-to-branch`, `uv-lock`,
 `dependency-audit` and `dependency-licenses`, which guard local commits or run
@@ -321,7 +326,7 @@ in disposable projects.
 - [Ruff print rule](https://docs.astral.sh/ruff/rules/print/)
 - [uv scripts](https://docs.astral.sh/uv/guides/scripts/)
 - [pre-commit](https://pre-commit.com/), [hooks v6.0.0](https://github.com/pre-commit/pre-commit-hooks/tree/v6.0.0), [identify](https://github.com/pre-commit/identify)
-- [CSpell hook manifest v10.3.0](https://github.com/streetsidesoftware/cspell-cli/blob/v10.3.0/.pre-commit-hooks.yaml)
+- [CSpell hook manifest v10.4.0](https://github.com/streetsidesoftware/cspell-cli/blob/v10.4.0/.pre-commit-hooks.yaml)
 - [Bun run](https://bun.sh/docs/runtime), [Bun lockfile](https://bun.sh/docs/pm/lockfile), [setup-bun](https://github.com/oven-sh/setup-bun/tree/v2.2.0)
 - [jscpd](https://github.com/kucherenko/jscpd/tree/v5.4.1), [lychee
   configuration](https://github.com/lycheeverse/lychee/blob/lychee-v0.24.2/lychee.example.toml),

@@ -32,9 +32,12 @@ def test_coderabbit_uses_strict_review_defaults_and_project_guidance() -> None:
     reviews = config["reviews"]
     assert isinstance(reviews, dict)
     assert reviews["profile"] == "assertive"
-    # Automatic approval is off by default; authors may not self-approve.
-    assert not {"request_changes_workflow", "allow_author_approval"} & set(reviews)
-    assert reviews["auto_approvals"] == {"allow_author_approval": False}
+    # Approval behavior stays at CodeRabbit defaults so the maintainer can self-approve.
+    assert not {
+        "request_changes_workflow",
+        "allow_author_approval",
+        "auto_approvals",
+    } & set(reviews)
     # Auto review of non-draft pull requests is the CodeRabbit default.
     assert "auto_review" not in reviews
     instructions = reviews["path_instructions"]

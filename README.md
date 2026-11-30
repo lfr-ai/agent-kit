@@ -33,7 +33,7 @@ requires a reviewed release and is not runnable with its placeholder.
 These steps are for a **consumer repository**—the application or service where
 you want to use the guidance. You need Git and the
 [APM CLI](https://github.com/microsoft/apm#installation); the maintainer-tested
-version is 0.35.0. You do not need this repository's Python/Bun toolchain.
+version is 0.35.1. You do not need this repository's Python/Bun toolchain.
 Choose a reviewed release containing the profile you need, then add one
 profile reference to your project's root `apm.yml`:
 
@@ -72,7 +72,7 @@ records the resolved source revisions and integrity data; review and commit
 `apm install --frozen` and `apm audit` so the reviewed lock and installed files
 are checked rather than refreshed silently.
 
-> **APM policy note:** APM 0.35.0 does not automatically apply every
+> **APM policy note:** APM 0.35.1 does not automatically apply every
 > project-local policy file during installation. A successful policy-status
 > check is not an install-time enforcement boundary; wire policy and audit
 > checks into CI. See [policy and trust boundaries](docs/policy.md).

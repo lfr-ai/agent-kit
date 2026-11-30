@@ -14,7 +14,7 @@ import subprocess
 import sys
 
 import pytest
-from tests.integration.starter.rendering import copy_template
+from tests.integration.starter.rendering import build_once, copy_template, shared_root
 import yaml
 
 # Git-backed renders query file modes per file on Windows; match the starter
@@ -159,27 +159,32 @@ def local_copier(tmp_path_factory: pytest.TempPathFactory) -> Iterator[LocalCopi
     git = shutil.which("git")
     if git is None:
         pytest.skip("Synthetic Copier update qualification requires local Git")
-    root = tmp_path_factory.mktemp("up")
-    environment = _environment(root / "home")
-    source = root / "template"
-    source.mkdir()
-    copy_template(source)
-    config = yaml.safe_load((source / "copier.yml").read_bytes())
-    for feature in ("_tasks", "_migrations", "_jinja_extensions"):
-        assert not config.get(feature), f"{feature} needs a separate safety review"
+    environment = _environment(tmp_path_factory.mktemp("up") / "home")
+    source = shared_root(tmp_path_factory) / "up" / "template"
     runner = LocalCopier(source=source, environment=environment, git_executable=git)
-    runner.git(source, "init", "--quiet")
-    runner.commit(source)
-    runner.git(source, "tag", _V1)
-    readme = source / "packages/starter/template/README.md.jinja"
-    original = readme.read_bytes()
-    title = b"# {{ project_name }}\n"
-    assert original.startswith(title), "Synthetic version delta needs the README title"
-    readme.write_bytes(
-        original.replace(title, b"# {{ project_name }} (synthetic v2)\n", 1)
-    )
-    runner.commit(source)
-    runner.git(source, "tag", _V2)
+
+    def tag_versions(source: Path) -> None:
+        copy_template(source)
+        config = yaml.safe_load((source / "copier.yml").read_bytes())
+        for feature in ("_tasks", "_migrations", "_jinja_extensions"):
+            assert not config.get(feature), f"{feature} needs a separate safety review"
+        runner.git(source, "init", "--quiet")
+        runner.commit(source)
+        runner.git(source, "tag", _V1)
+        readme = source / "packages/starter/template/README.md.jinja"
+        original = readme.read_bytes()
+        title = b"# {{ project_name }}\n"
+        assert original.startswith(title), (
+            "Synthetic version delta needs the README title"
+        )
+        readme.write_bytes(
+            original.replace(title, b"# {{ project_name }} (synthetic v2)\n", 1)
+        )
+        runner.commit(source)
+        runner.git(source, "tag", _V2)
+
+    # Every xdist worker shares one tagged template for the session.
+    build_once(source, tag_versions)
     commits = tuple(runner.git(source, "rev-parse", tag) for tag in (_V1, _V2))
     assert commits[0] != commits[1], "Qualification requires two distinct commits"
     yield runner
@@ -191,42 +196,46 @@ def local_copier(tmp_path_factory: pytest.TempPathFactory) -> Iterator[LocalCopi
 def seeds(
     local_copier: LocalCopier, tmp_path_factory: pytest.TempPathFactory
 ) -> dict[str, Path]:
-    root = tmp_path_factory.mktemp("seeds")
-    trees = {}
-    for case in ("django-react", "legacy-fastapi"):
-        destination = root / case
-        selection = (
-            ("--data", "framework=django", "--data", "web=react")
-            if case == "django-react"
-            else ()
-        )
-        local_copier.copier(
-            root,
-            "copy",
-            "--vcs-ref",
-            _V1,
-            "--data",
-            "project_name=update-app",
-            "--data",
-            "kind=fullstack",
-            "--data",
-            "service=api",
-            "--data",
-            f"kit_commit={_KIT_COMMIT}",
-            *selection,
-            str(local_copier.source),
-            str(destination),
-        )
-        if case == "legacy-fastapi":
-            # Model persisted pre-question answers, not a real historic release.
-            answers = _answers(destination)
-            del answers["framework"]
-            del answers["web"]
-            (destination / _ANSWERS).write_text(
-                yaml.safe_dump(answers), encoding="utf-8"
+    cases = ("django-react", "legacy-fastapi")
+
+    def render_seeds(root: Path) -> None:
+        root.mkdir()
+        for case in cases:
+            destination = root / case
+            selection = (
+                ("--data", "framework=django", "--data", "web=react")
+                if case == "django-react"
+                else ()
             )
-        trees[case] = destination
-    return trees
+            local_copier.copier(
+                root,
+                "copy",
+                "--vcs-ref",
+                _V1,
+                "--data",
+                "project_name=update-app",
+                "--data",
+                "kind=fullstack",
+                "--data",
+                "service=api",
+                "--data",
+                f"kit_commit={_KIT_COMMIT}",
+                *selection,
+                str(local_copier.source),
+                str(destination),
+            )
+            if case == "legacy-fastapi":
+                # Model persisted pre-question answers, not a real historic release.
+                answers = _answers(destination)
+                del answers["framework"]
+                del answers["web"]
+                (destination / _ANSWERS).write_text(
+                    yaml.safe_dump(answers), encoding="utf-8"
+                )
+
+    # Tests copy seeds before changing them, so every worker shares one render.
+    root = build_once(local_copier.source.with_name("seeds"), render_seeds)
+    return {case: root / case for case in cases}
 
 
 def _answers(root: Path) -> dict[str, object]:

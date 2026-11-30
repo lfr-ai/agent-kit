@@ -81,18 +81,18 @@ control plane changes such as key settings and role assignments.
 
 ## Offline checks and pins
 
-Checked tool baseline: **Bicep 0.39.26** and **Terraform 1.11.3**. Terraform
+Checked tool pins: **Bicep 0.49.2** and **Terraform 1.17.2** (declared minimum **1.11.3**). Terraform
 allows **Azure/azapi 2.x from 2.13.0**. API versions: `Microsoft.Storage` 2025-06-01,
 `Microsoft.Network` private endpoints 2025-01-01, role assignments 2022-04-01
-and locks 2020-05-01. `Microsoft.Storage` 2025-06-01 is
-the newest version in the local Bicep 0.39.26 type index. Azure/azapi 2.13.0
-also knows 2025-08-01 and 2026-04-01, and the REST specifications publish newer
-versions. Adopt one in both sources in a later reviewed change once Bicep knows
-it.
+and locks 2020-05-01. `Microsoft.Storage` 2025-06-01
+was the newest version in the Bicep 0.39.26 type index. Bicep 0.49.2 and
+Azure/azapi 2.13.0 both know 2025-08-01 and 2026-04-01, and the REST
+specifications publish newer versions. Adopt one in both sources in a later
+reviewed change.
 
 The integration test relocates the exact source closure, then runs Bicep
 format, lint, `build`, and `build-params` for the dev and prod examples. It
-evaluates the exported guard with Bicep's parameter evaluator and runs the same
+evaluates the exported guard with `bicep snapshot` and runs the same
 cases against the **unchanged variables.tf alone** with `terraform test`. Full
 resource validation and the mocked plans in `terraform/tests` need the reviewed
 Azure/azapi 2.13.0 mirror. Set `CONTAINER_APPS_AZAPI_MIRROR`; tests then run

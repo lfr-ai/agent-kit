@@ -60,11 +60,11 @@ parameters:
     default: 0.49.2
   - name: terraformVersion
     type: string
-    default: 1.17.1
+    default: 1.17.2
   # SHA-256 of terraform_<version>_linux_amd64.zip from SHA256SUMS.
   - name: terraformSha256
     type: string
-    default: 4638628058e71a55212b1c563712eac03b902128f40740f3dc8174df12135061
+    default: e6f16b2f0b137ee5729caa8c4e79a3bae4ee261acd198a1fcfa8584a6296605b
   # Full ref that preview and deploy require, for example refs/heads/main; empty skips the branch
   # test. Pull-request builds never preview or deploy: a what-if or plan runs consumer code with the
   # deploy identity. Environment and service connection checks remain the authoritative gate.

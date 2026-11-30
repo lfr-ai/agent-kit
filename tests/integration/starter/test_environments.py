@@ -86,6 +86,7 @@ def test_prebuild_alert_contract_is_checked_before_registry_lookup(
     ("field", "value"),
     [
         ("registry_sku", '"Premium"'),
+        ("image_push_principal_id", '"azure-image-dev"'),
         ("name_prefix", '"INVALID"'),
         ("network_address_prefix", '"10.44.1.1/22"'),
         ("environment_variables", '{ azure_client_id = "override" }'),
@@ -130,7 +131,7 @@ def test_prebuild_rejects_invalid_settings_and_owned_collisions(
     path.write_text(f"{text}\n{declaration} = {value}\n", encoding="utf-8")
     with pytest.raises(
         ValueError,
-        match=r"SKU|name prefix|host bits|provisioner-owned|Key Vault|Unknown|Duplicate|syntax|camelCase",
+        match=r"SKU|Image push principal|name prefix|host bits|provisioner-owned|Key Vault|Unknown|Duplicate|syntax|camelCase",
     ):
         namespace["validate"]("dev", root)
 
@@ -668,28 +669,18 @@ def test_bicep_provisioner_owned_names_reject_both_user_maps(
         ("{}", "['app_ai_api_base']", False),
     )
     for values, secrets, accepted in cases:
-        (infra / "collision.bicepparam").write_text(
-            "using none\nimport { requireUserEnvironment } from './main.bicep'\n"
-            f"param checked = requireUserEnvironment({values}, {secrets}, "
-            "['APP_ENVIRONMENT', 'APP_POSTGRES_HOST', 'APP_AI_API_BASE'])\n",
-            encoding="utf-8",
-        )
-        result = subprocess.run(  # noqa: S603 - installed compiler and synthetic offline parameters
-            [
-                starter_iac._tool("bicep"),
-                "build-params",
-                "collision.bicepparam",
-                "--no-restore",
-                "--stdout",
-            ],
-            cwd=infra,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=_TIMEOUT,
+        result, _ = starter_iac._snapshot(
+            infra,
+            "collision",
+            "import { requireUserEnvironment } from './main.bicep'\n",
+            {
+                "checked": f"requireUserEnvironment({values}, {secrets}, "
+                "['APP_ENVIRONMENT', 'APP_POSTGRES_HOST', 'APP_AI_API_BASE'])"
+            },
         )
         assert (result.returncode == 0) is accepted, result.stderr
         if not accepted:
+            assert "The template variable 'checked' is not valid: " in result.stderr
             assert "collide with provisioner-owned settings" in result.stderr
 
 
@@ -813,6 +804,8 @@ def test_terraform_service_matrix_first_plans_all_stages_offline(
         "registry_name": "sampleacr",
         # Public dev and test registries; prod-like runs override it with Premium.
         "registry_sku": "Basic",
+        # The separate image identity, never the deploying principal, gets AcrPush.
+        "image_push_principal_id": "55555555-5555-4555-8555-555555555555",
         "container_image": "sampleacr.azurecr.io/app@sha256:" + "a" * 64,
         "network_address_prefix": "10.44.0.0/22",
         "alert_action_group_resource_id": (
@@ -837,7 +830,7 @@ def test_terraform_service_matrix_first_plans_all_stages_offline(
         f"  {name} = {json.dumps(value)}" for name, value in variables.items()
     )
     # Data sources are read at plan time: the identity lookup needs a client ID and
-    # the registry's AcrPush grant needs the deploying principal's object ID.
+    # delivery modules (Key Vault, PostgreSQL) read the client tenant.
     mock = (
         'mock_provider "azapi" {\n'
         '  mock_data "azapi_resource" {\n'
@@ -857,6 +850,12 @@ def test_terraform_service_matrix_first_plans_all_stages_offline(
             f'  variables {{\n    stage = "{stage}"\n    registry_sku = "{sku}"\n  }}\n'
             "  expect_failures = [var.registry_sku]\n}\n"
             for stage, sku in _REGISTRY_SKU_MISMATCHES
+        ),
+        (
+            'run "reject_image_push_connection_name" {\n  command = plan\n'
+            '  variables {\n    stage = "dev"\n'
+            '    image_push_principal_id = "azure-image-dev"\n  }\n'
+            "  expect_failures = [var.image_push_principal_id]\n}\n"
         ),
     ]
     owned_names = (

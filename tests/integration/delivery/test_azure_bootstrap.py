@@ -1265,7 +1265,10 @@ def test_github_emit_prints_environment_policy_and_variables_only(
         for cmd in commands
         if cmd[1] == "variable"
     }
-    assert variables["prod", "AZURE_CLIENT_ID"] == "CLIENT_ID_FROM_IDENTITY"
+    assert variables["prod", "AZURE_DEPLOY_CLIENT_ID"] == "CLIENT_ID_FROM_IDENTITY"
+    assert not any(
+        name in {"AZURE_CLIENT_ID", "AZURE_IMAGE_CLIENT_ID"} for _, name in variables
+    )
     assert variables["dev", "AZURE_TENANT_ID"] == TENANT
     assert variables["dev", "AZURE_SUBSCRIPTION_ID"] == SUBSCRIPTION
 
@@ -1276,7 +1279,7 @@ def test_github_emit_after_apply_uses_real_client_id_and_runs_no_gh(
     runner = FakeAzure(replies=[*preflight(), [], *resources()])
     assert bootstrap.main(arguments("--apply", "--emit", "github"), execute=runner) == 0
     emit = json.loads(capsys.readouterr().out)["emit"]
-    client = [cmd[-1] for cmd in emit["commands"] if "AZURE_CLIENT_ID" in cmd]
+    client = [cmd[-1] for cmd in emit["commands"] if "AZURE_DEPLOY_CLIENT_ID" in cmd]
     assert client == [CLIENT]
     assert all(call[0] == "az" and "gh" not in call for call in runner.calls)
 
@@ -1296,7 +1299,7 @@ def test_ado_emit_prints_workload_identity_connection_and_checks(
         for cmd in commands
     )
     connection = emit["files"]["service-connection.json"]
-    assert connection["name"] == "billing-ci"
+    assert connection["name"] == "azure-deploy-billing-prod"
     assert connection["authorization"]["scheme"] == "WorkloadIdentityFederation"
     assert connection["authorization"]["parameters"] == {
         "tenantid": TENANT,
@@ -1315,6 +1318,103 @@ def test_ado_emit_prints_workload_identity_connection_and_checks(
     assert policy[policy.index("--minimum-approver-count") + 1] == "1"
     text = json.dumps(emit)
     assert "secret" not in text.lower()
+
+
+def test_github_emit_for_image_purpose_sets_only_the_image_client_id(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    no_processes(monkeypatch)
+    assert bootstrap.main(multi("--purpose", "image", "--emit", "github")) == 0
+    output = json.loads(capsys.readouterr().out)
+    assert output["purpose"] == "image"
+    emit = output["emit"]
+    names = {cmd[3] for cmd in emit["commands"] if cmd[1] == "variable"}
+    assert names == {
+        "AZURE_IMAGE_CLIENT_ID",
+        "AZURE_TENANT_ID",
+        "AZURE_SUBSCRIPTION_ID",
+    }
+    note = next(note for note in emit["notes"] if "AZURE_IMAGE_CLIENT_ID" in note)
+    assert "for the image identity only" in note
+    assert "--purpose deploy and its own --identity-name" in note
+
+
+def test_plan_reports_deploy_purpose_by_default(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert bootstrap.main(arguments()) == 0
+    assert json.loads(capsys.readouterr().out)["purpose"] == "deploy"
+    assert bootstrap.parse_options(arguments()).client_variable == (
+        "AZURE_DEPLOY_CLIENT_ID"
+    )
+
+
+@pytest.mark.parametrize(
+    ("extra", "expected"),
+    [
+        pytest.param((), "azure-deploy-billing-prod", id="deploy-default"),
+        pytest.param(
+            ("--purpose", "image"), "azure-image-billing-prod", id="image-default"
+        ),
+        pytest.param(
+            ("--ado-service-connection", "sc-billing-{environment}-deploy"),
+            "sc-billing-billing-prod-deploy",
+            id="org-pattern",
+        ),
+        pytest.param(
+            (
+                "--purpose",
+                "image",
+                "--ado-service-connection",
+                "{environment}.image",
+            ),
+            "billing-prod.image",
+            id="org-image-suffix",
+        ),
+        pytest.param(
+            ("--ado-service-connection", "billing-fixed"),
+            "billing-fixed",
+            id="explicit-name",
+        ),
+    ],
+)
+def test_ado_emit_names_connection_from_purpose_and_pattern(
+    extra: tuple[str, ...],
+    expected: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    no_processes(monkeypatch)
+    assert bootstrap.main(ado_arguments(*ADO_FLAGS, *extra)) == 0
+    emit = json.loads(capsys.readouterr().out)["emit"]
+    files = emit["files"]
+    assert files["service-connection.json"]["name"] == expected
+    references = files["service-connection.json"]["serviceEndpointProjectReferences"]
+    assert [reference["name"] for reference in references] == [expected]
+    assert any(f"Sets {expected} for the " in note for note in emit["notes"])
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        pytest.param(
+            deploy_arguments("--purpose", "image"), id="image-with-deploy-access"
+        ),
+        pytest.param(arguments("--purpose", "push"), id="purpose-choice"),
+        pytest.param(
+            ado_arguments(
+                *ADO_FLAGS, "--ado-service-connection", "sc-{environment}-{team}"
+            ),
+            id="unresolved-placeholder",
+        ),
+    ],
+)
+def test_purpose_and_connection_naming_validation(argv: list[str]) -> None:
+    runner = FakeAzure(replies=[])
+    with pytest.raises(SystemExit) as error:
+        bootstrap.main(argv, execute=runner)
+    assert error.value.code == 2
+    assert not runner.calls
 
 
 def with_subjects(subjects: tuple[str, ...], *extra: str) -> list[str]:

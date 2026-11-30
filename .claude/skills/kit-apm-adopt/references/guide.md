@@ -7,10 +7,11 @@ Compare names, effective scopes, tool exposure and owned outputs. Preserve
 consumer facts, application guards, private knowledge and independently owned
 files. A smaller package is not isolation from parent/global context.
 
-Compose the real stack plus only needed optional bundles into a new path.
-Inspect selection and provenance before running the pinned APM version.
-Use task-level skill selection for short sessions; role projections are
-intentionally absent from those deliveries.
+Pin exactly one generated profile meta-package to a reviewed release tag. APM
+resolves its pinned source-package closure and the target-selected native role
+packages; installation cannot narrow a profile to individual skills. Inspect
+the resolved selection and provenance before compiling. Use the host's skill
+selection for task focus.
 
 ## Executable approval
 
@@ -29,10 +30,10 @@ policy and audit checks; executable approval is not a replacement for them.
 
 Selected profile manifests deliver MCP definitions, including the shared
 defaults; an empty consumer `dependencies.mcp` adds no direct servers but
-does not remove the profile's declarations. Session compositions omit MCP.
-Delivered definitions are not evidence of approval, authentication, startup,
-or tool authorization. Review endpoints, authentication, tool permissions and
-native-host trust/startup separately before connecting a server.
+does not remove the profile's declarations. Delivered definitions are not
+evidence of approval, authentication, startup, or tool authorization. Review
+endpoints, authentication, tool permissions and native-host trust/startup
+separately before connecting a server.
 
 ## Quality gates
 
@@ -55,5 +56,5 @@ native settings. Roll back through the operator's reviewed workflow; do not
 delete unknown files or change personal settings. Record unavailable native
 checks and hosted protections as unverified.
 
-Sources: [APM 0.33.0](https://github.com/microsoft/apm/releases/tag/v0.33.0),
+Sources: [APM 0.35.1](https://github.com/microsoft/apm/releases/tag/v0.35.1),
 [Agent Skills specification](https://agentskills.io/specification).

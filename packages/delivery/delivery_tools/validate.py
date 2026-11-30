@@ -482,7 +482,7 @@ def _renovate(root: Path) -> None:
     default = read_json(root / "renovate/default.json")
     _require(
         "Release-age gate changed",
-        condition=default.get("minimumReleaseAge") == "7 days",
+        condition=default.get("minimumReleaseAge") == "14 days",
     )
     # Renovate's internalChecksFilter defaults to "strict"; only an override weakens it.
     _require(

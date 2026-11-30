@@ -60,6 +60,7 @@ _AUTH_REQUIRED = frozenset(
 _AUTH_PERMISSIONS = ("APP_AUTH_SCOPES", "APP_AUTH_ROLES")
 {%- endif %}
 _GROUP = r"/subscriptions/[^/\s]+/resourceGroups/[^/\s]+"
+_GUID = r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
 _MIN_NETWORK_PREFIX = 16
 _MAX_NETWORK_PREFIX = 24
 
@@ -314,6 +315,7 @@ def _validate_values(values: dict[str, object], stage: str) -> None:
 {%- if registry == 'acr' %}
         "registry_name",
         "registry_sku",
+        "image_push_principal_id",
 {%- endif %}
 {%- if data == 'postgresql' %}
         "postgres_administrator",
@@ -361,6 +363,11 @@ def _validate_values(values: dict[str, object], stage: str) -> None:
         sku in ("Basic", "Standard", "Premium")
         and (stage in ("staging", "prod")) == (sku == "Premium"),
         "Registry SKU must be Premium only in staging/prod; Basic or Standard otherwise.",
+    )
+    pusher = values.get("image_push_principal_id", "")
+    _require(
+        isinstance(pusher, str) and (not pusher or bool(re.fullmatch(_GUID, pusher))),
+        "Image push principal must be empty or the image identity's object ID.",
     )
 {%- endif %}
     network = values.get("network_address_prefix", "")

@@ -144,7 +144,7 @@ tasks:
   profiles:build:
     desc: Generate compact catalog-backed APM profile manifests
     cmds:
-      - uv run --locked python scripts/build_profiles.py --write
+      - uv run --locked --no-sync python scripts/build_profiles.py --write
 
   apm:smoke:
     desc: Exercise selected source-package delivery in disposable consumer projects

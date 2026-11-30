@@ -134,6 +134,8 @@ def test_default_service_keeps_the_onboarding_foundation_unchanged(
         f'dev = ["apm-cli=={APM_VERSION}"]\n'
         "\n"
         "[tool.uv]\n"
+        "# The floor provides the preview `uv audit` the checks run; the cap keeps"
+        " every machine on the tested uv minor.\n"
         'required-version = ">=0.12.0,<0.14"\n'
     )
     assert _text(foundation, ".gitignore") == (
@@ -775,8 +777,8 @@ def test_api_generated_project_passes_its_own_checks_offline(
     assert taskfile.endswith("uv run --locked --no-sync pytest {{.CLI_ARGS}}\n")
     assert yaml.safe_load(taskfile)["tasks"]["check"]["cmds"] == [
         {"task": "workspace:check"},
-        "uv run --locked --no-sync ruff format src tests scripts",
         "uv run --locked --no-sync ruff check --fix src tests scripts",
+        "uv run --locked --no-sync ruff format src tests scripts",
         {"task": "typecheck"},
         {"task": "test"},
     ]

@@ -12,6 +12,7 @@ import subprocess
 from typing import TYPE_CHECKING, Final, NamedTuple
 
 import pytest
+from tests.integration.delivery.infra import iac
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -153,16 +154,6 @@ GROUP_CASES: Final[tuple[_GroupCase, ...]] = (
 )
 
 
-def _executable(name: str) -> str:
-    fallback = Path.home() / ".azure/bin/bicep.exe"
-    found = shutil.which(name) or (
-        str(fallback) if name == "bicep" and fallback.is_file() else None
-    )
-    if found is None:
-        pytest.skip(f"{name} is not installed; nothing is downloaded or installed")
-    return found
-
-
 def _run(name: str, workdir: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
     offline = {
         "ARM_ENABLE_PREFLIGHT": "false",
@@ -171,7 +162,7 @@ def _run(name: str, workdir: Path, *arguments: str) -> subprocess.CompletedProce
         "TF_DATA_DIR": str(workdir / ".terraform"),
         "TF_IN_AUTOMATION": "1",
     }
-    command = [_executable(name), *arguments]
+    command = [iac.executable(name), *arguments]
     return subprocess.run(  # noqa: S603 - installed tools on synthetic offline inputs
         command,
         cwd=workdir,
@@ -736,8 +727,7 @@ def test_bicep_format_lint_build_and_examples(relocated: Path) -> None:
         if "__bicep.require" in str(value)
     }
     assert guarded == {"prefix", "appId", "emails", "existingGroupId"}
-    for example in ("tests/dev.bicepparam", "tests/prod.bicepparam"):
-        _ok(_run("bicep", folder, "build-params", example, "--no-restore", "--stdout"))
+    iac.build_examples(folder, _run)
 
 
 @pytest.mark.parametrize(
@@ -745,66 +735,32 @@ def test_bicep_format_lint_build_and_examples(relocated: Path) -> None:
     [
         (r"\['operations@example\.com'\]", "[]", "none_prod"),
         ("'operations@example.com'", "'operations'", "emails"),
-        (r"null, false\)", "null, true)", "unmonitored_prod"),
+        (
+            r"(param emailReceivers = .*)",
+            r"\1\nparam unmonitored = true",
+            "unmonitored_prod",
+        ),
         ("Microsoft.App/containerApps/", "Microsoft.App/managedEnvironments/", "app"),
     ],
 )
 def test_bicep_production_example_rejects_unsafe_values(
     relocated: Path, pattern: str, replacement: str, error: str
 ) -> None:
-    folder = relocated / "bicep/tests"
-    example = (folder / "prod.bicepparam").read_text(encoding="utf-8")
-    unsafe_text, replaced = re.subn(pattern, replacement, example, count=1)
-    assert replaced == 1
-    unsafe = folder / "unsafe.bicepparam"
-    unsafe.write_text(unsafe_text, encoding="utf-8")
-    result = _run(
-        "bicep", folder, "build-params", unsafe.name, "--no-restore", "--stdout"
-    )
-    assert result.returncode != 0
-    assert MESSAGES[error] in result.stderr, result.stderr
+    example = relocated / "bicep/tests/prod.bicepparam"
+    stderr = iac.rejected_example(example, _run, pattern, replacement)
+    assert MESSAGES[error] in stderr, stderr
 
 
 def test_bicep_guards_accept_and_reject_shared_cases(relocated: Path) -> None:
-    folder = relocated / "bicep"
-    header = (
-        "using none\n"
-        "import { requireName, requireContainerAppId, requireEmailReceivers,"
-        " requireActionGroup } from './main.bicep'\n"
+    imports = (
+        "requireName",
+        "requireContainerAppId",
+        "requireEmailReceivers",
+        "requireActionGroup",
     )
-    cases = _bicep_cases()
-    accepted = folder / "accepted.bicepparam"
-    accepted.write_text(
-        header
-        + "".join(
-            f"param case{index} = {expression}\n"
-            for index, (expression, error) in enumerate(cases)
-            if error is None
-        ),
-        encoding="utf-8",
+    iac.assert_bicep_guards(
+        relocated / "bicep", _run, imports, _bicep_cases(), MESSAGES
     )
-    _ok(
-        _run("bicep", folder, "build-params", accepted.name, "--no-restore", "--stdout")
-    )
-    rejected = [
-        (index, expression, MESSAGES[error])
-        for index, (expression, error) in enumerate(cases)
-        if error is not None
-    ]
-    fixture = folder / "rejected.bicepparam"
-    fixture.write_text(
-        header
-        + "".join(f"param case{i} = {expression}\n" for i, expression, _ in rejected),
-        encoding="utf-8",
-    )
-    result = _run(
-        "bicep", folder, "build-params", fixture.name, "--no-restore", "--stdout"
-    )
-    assert result.returncode != 0
-    assert result.stderr.count("Error BCP") == len(rejected), result.stderr
-    for index, _, message in rejected:
-        expected = f'Failed to evaluate parameter "case{index}": {message}'
-        assert expected in result.stderr, expected
 
 
 def test_terraform_sources_are_canonically_formatted(relocated: Path) -> None:

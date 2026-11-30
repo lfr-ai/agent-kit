@@ -181,12 +181,14 @@ in its environment, can therefore:
   Contributor can add a federated credential that trusts another repository,
   branch or issuer.
 
-The condition does not exclude the identity's own principal ID. The starter
-grants its deploy identity AcrPush on the registry it creates (`deployer()` in
-Bicep, the client configuration in Terraform), and a self-exclusion would deny
-that assignment. Moving that grant to an operator is the prerequisite for adding
-`@Request[Microsoft.Authorization/roleAssignments:PrincipalId] StringNotEquals <principal ID>`
-to the condition.
+The condition does not exclude the identity's own principal ID. The starter no
+longer grants its deploy identity AcrPush: the registry grants push only to the
+separate image identity named by `imagePushPrincipalId`/`image_push_principal_id`.
+Starters generated before that change still grant the deploy identity AcrPush
+(`deployer()` in Bicep, the client configuration in Terraform), and a
+self-exclusion would deny that assignment. Once every consumer uses the image
+identity, the condition can add
+`@Request[Microsoft.Authorization/roleAssignments:PrincipalId] StringNotEquals <principal ID>`.
 
 Bound the identity with controls it cannot change. Contributor excludes
 `Microsoft.Authorization/*/Write`, so it cannot create, change or exempt Azure

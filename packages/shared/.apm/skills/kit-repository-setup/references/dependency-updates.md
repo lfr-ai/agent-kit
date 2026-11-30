@@ -40,7 +40,7 @@ Decision:
   blocked by a group that fails for unrelated reasons.
 - **Schedule** weekly in a quiet window with a pull request limit, so review
   happens in batches.
-- **Delay new releases** (three to fourteen days) so compromised or broken
+- **Delay new releases** (fourteen days) so compromised or broken
   releases are usually yanked before they reach you; security fixes skip the
   delay.
 - **Pin and digest**: actions by commit SHA with a version comment, images by

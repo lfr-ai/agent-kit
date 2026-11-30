@@ -401,14 +401,14 @@ def test_bicep_network_operations_and_contract(relocated: Path) -> None:
     [
         ("'GeneralPurpose'", "'Burstable'", "prod_sku"),
         (
-            r"requirePrivateEndpoint\(stage, \{.*?\}\)",
-            "requirePrivateEndpoint(stage, null)",
+            r"param privateEndpoint = \{.*?\n\}",
+            "param privateEndpoint = null",
             "prod_network",
         ),
         ("postgres.database.azure.com'", "database.windows.net'", "network"),
         (
-            r"requireWorkspace\(\s*stage,\s*'[^']*'\s*\)",
-            "requireWorkspace(stage, null)",
+            r"param logAnalyticsWorkspaceId = '[^']*'",
+            "param logAnalyticsWorkspaceId = null",
             "prod_workspace",
         ),
     ],

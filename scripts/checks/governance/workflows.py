@@ -22,6 +22,7 @@ from scripts.checks.governance.ci import (
 from scripts.checks.governance.delivery import (
     DELIVERY_WORKFLOWS,
     DEPLOY_WORKFLOW,
+    EXISTING_APP_WORKFLOW,
     delivery_workflow,
     deploy_findings,
 )
@@ -82,6 +83,7 @@ _PERMISSIONS = {
     (DEPLOY_WORKFLOW, "preflight"): {"contents": "read", "actions": "read"},
     (DEPLOY_WORKFLOW, "plan"): _OIDC_READ,
     (DEPLOY_WORKFLOW, "deploy"): _OIDC_READ,
+    (EXISTING_APP_WORKFLOW, "deploy"): _OIDC_READ,
 }
 
 

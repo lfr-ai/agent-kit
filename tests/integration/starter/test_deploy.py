@@ -404,8 +404,12 @@ def test_azure_devops_deploy_and_image_target_one_environment_registry(
     assert parameters["iac"] == iac
     assert parameters["${{ if parameters.registryBootstrap }}"] == {"image": ""}
     assert parameters["${{ else }}"] == {"image": "${{ parameters.image }}"}
+    # One naming pattern selects each stage's deploy connection; the image
+    # pipeline uses the separate image connection.
+    assert parameters["serviceConnection"] == "azure-deploy-{environment}"
     (environment,) = parameters["environments"]
-    assert environment["serviceConnection"] == "azure-${{ parameters.environment }}"
+    assert "serviceConnection" not in environment
+    assert environment["name"] == "${{ parameters.environment }}"
     assert ("resourceGroup" in environment) == (iac == "bicep")
     assert ("tfstateStorageAccount" in environment) == (iac == "terraform")
     # The delivery step skips its readiness check only when healthUrl is empty,
@@ -431,7 +435,9 @@ def test_azure_devops_deploy_and_image_target_one_environment_registry(
     assert "--print-registry" in steps[1]["bash"]
     push = steps[2]
     assert push["task"] == "AzureCLI@2"
-    assert push["inputs"]["azureSubscription"] == "azure-${{ parameters.environment }}"
+    assert push["inputs"]["azureSubscription"] == (
+        "azure-image-${{ parameters.environment }}"
+    )
     assert "az acr login" in push["inputs"]["inlineScript"]
     _assert_named_builder_is_removed(push["inputs"]["inlineScript"])
     executable = _bash()

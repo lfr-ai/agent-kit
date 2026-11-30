@@ -22,7 +22,7 @@ jobs:
     uses: lfr-ai/agent-kit/.github/workflows/delivery-python-ci.yml@{{ kit_commit }} # reviewed toolkit commit
     with:
       python-version: "3.13"
-      uv-version: "0.13.3"
+      uv-version: "0.13.8"
       task: {{ 'ci:python' if web == 'react' else 'ci' }}
 {% if web == 'react' %}
 
@@ -32,7 +32,7 @@ jobs:
       contents: read
     uses: lfr-ai/agent-kit/.github/workflows/delivery-bun-ci.yml@{{ kit_commit }} # reviewed toolkit commit
     with:
-      bun-version: "1.4.5"
+      bun-version: "1.4.4"
       working-directory: web
       script: check
 {% endif %}
@@ -65,7 +65,7 @@ jobs:
       bicep-version: "0.49.2"
       path: infra
 {% else %}
-      terraform-version: "1.16.7"
+      terraform-version: "1.17.2"
       working-directory: infra
 {% endif %}
 {% endif %}

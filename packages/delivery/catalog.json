@@ -36,13 +36,18 @@
             "required": false,
             "type": "string"
           },
+          "serviceConnection": {
+            "default": "azure-deploy-{environment}",
+            "required": false,
+            "type": "string"
+          },
           "terraformSha256": {
-            "default": "4638628058e71a55212b1c563712eac03b902128f40740f3dc8174df12135061",
+            "default": "e6f16b2f0b137ee5729caa8c4e79a3bae4ee261acd198a1fcfa8584a6296605b",
             "required": false,
             "type": "string"
           },
           "terraformVersion": {
-            "default": "1.17.1",
+            "default": "1.17.2",
             "required": false,
             "type": "string"
           },
@@ -106,7 +111,8 @@
             "type": "string"
           },
           "serviceConnection": {
-            "required": true,
+            "default": "azure-deploy-{environment}",
+            "required": false,
             "type": "string"
           }
         },
@@ -455,12 +461,12 @@
             "type": "string"
           },
           "terraformSha256": {
-            "default": "4638628058e71a55212b1c563712eac03b902128f40740f3dc8174df12135061",
+            "default": "e6f16b2f0b137ee5729caa8c4e79a3bae4ee261acd198a1fcfa8584a6296605b",
             "required": false,
             "type": "string"
           },
           "terraformVersion": {
-            "default": "1.17.1",
+            "default": "1.17.2",
             "required": false,
             "type": "string"
           },
@@ -970,7 +976,7 @@
           "type": "string"
         },
         "terraform-version": {
-          "default": "1.17.1",
+          "default": "1.17.2",
           "description": "Exact Terraform version.",
           "required": false,
           "type": "string"

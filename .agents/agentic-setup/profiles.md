@@ -79,9 +79,11 @@ The catalog composer still resolves role assets so this repository can render
 its own Copilot and Claude projections from
 [self.json](self.json). Each generated consumer profile pins the two native role
 packages as dependencies; their files are not copied into each profile
-directory. The APM smoke verifies source-package installation and resource
-bytes; it does not test profile dependency resolution or claim consumer role
-discovery.
+directory. The APM smoke resolves the generated `shared` profile locally and
+compares the role files APM installs for each target selection with the shared
+renderer; it does not fetch a released tag, resolve every profile's closure, or
+prove role discovery in a native host. See
+[compatibility](../../docs/compatibility.md).
 
 ## Maintainer workflow
 
@@ -107,7 +109,7 @@ file. The regular `task verify` includes the source and package checks.
 | --- | --- | --- |
 | Source budgets and metadata | `task verify -- source` | Catalog, bundle manifests, resources, policy, and profile budgets are valid |
 | Generated profiles | `task verify -- profiles` | Each compact manifest and ownership hash matches the catalog |
-| APM delivery | `task apm:smoke` | Source packages install, compile and replay in disposable projects; it does not test a released profile dependency closure |
+| APM delivery | `task apm:smoke` | The local `shared` profile installs native roles, then source packages install, compile and replay in disposable projects; it does not test a released profile dependency closure |
 | Resource depth | `uv run --locked python -m scripts.checks.resources --json` | Linked references, assets and Python resource syntax |
 | Inventory coverage | `uv run --locked python -m scripts.checks.coverage` | Original capabilities have replacements or recorded exclusions |
 | Repository-owned roles | `task verify -- roles` | Native role projections match their source and ownership ledger |

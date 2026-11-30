@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from delivery_tools.catalog import ROOT, parameters
 from delivery_tools.documents import mapping, read_catalog_yaml, read_yaml
@@ -10,9 +10,11 @@ from delivery_tools.documents import mapping, read_catalog_yaml, read_yaml
 if TYPE_CHECKING:
     from pathlib import Path
 
-REPOSITORY = ROOT.parents[1]
-GITHUB = REPOSITORY / ".github/workflows/delivery-existing-container-app.yml"
-ADO = ROOT / "azure-devops/extends/azure-existing-container-app.yml"
+REPOSITORY: Final[Path] = ROOT.parents[1]
+GITHUB: Final[Path] = (
+    REPOSITORY / ".github/workflows/delivery-existing-container-app.yml"
+)
+ADO: Final[Path] = ROOT / "azure-devops/extends/azure-existing-container-app.yml"
 
 
 def _named_steps(job: dict[str, object]) -> list[dict[str, object]]:
@@ -87,8 +89,11 @@ def test_github_validates_before_login_and_only_updates_existing_image() -> None
         "AZURE_TENANT_ID",
         "AZURE_SUBSCRIPTION_ID",
         "sha256:[0-9a-f]{64}",
+        "guid_pattern",
+        "AZURE_CONFIG_DIR=${RUNNER_TEMP}/azure-cli",
     ):
         assert requirement in validation
+    assert '-n "$CLIENT_ID"' not in validation
 
     update = scripts["Verify target and update image"]
     assert "az containerapp show" in update
@@ -115,7 +120,6 @@ def test_ado_contract_uses_protected_environment_wif_and_serialized_main_deploy(
     contract = parameters(document)
     for required in (
         "environmentName",
-        "serviceConnection",
         "registry",
         "resourceGroup",
         "containerApp",
@@ -123,10 +127,14 @@ def test_ado_contract_uses_protected_environment_wif_and_serialized_main_deploy(
         "healthUrl",
     ):
         assert contract[required]["required"] is True
+    assert contract["serviceConnection"]["default"] == "azure-deploy-{environment}"
+    assert contract["serviceConnection"]["required"] is False
     assert contract["pool"]["default"] == "hosted"
     assert contract["deployBranch"]["default"] == "refs/heads/main"
 
-    stage = mapping(document["stages"][0])
+    stages = document["stages"]
+    assert isinstance(stages, list)
+    stage = mapping(stages[0])
     assert stage["lockBehavior"] == "sequential"
     condition = " ".join(str(stage["condition"]).split())
     assert "refs/heads/main" in condition
@@ -137,15 +145,28 @@ def test_ado_contract_uses_protected_environment_wif_and_serialized_main_deploy(
     assert isinstance(jobs, list)
     deployment = mapping(jobs[0])
     assert deployment["environment"] == "${{ parameters.environmentName }}"
-    steps = _named_steps(mapping(mapping(deployment["strategy"])["runOnce"]["deploy"]))
+    run_once = mapping(mapping(deployment["strategy"])["runOnce"])
+    steps = _named_steps(mapping(run_once["deploy"]))
     assert steps[0]["checkout"] == "none"
     assert steps[1]["displayName"] == "Validate deployment inputs"
     ado_validation = str(steps[1]["bash"])
-    assert 'SERVICE_CONNECTION" == "azure-deploy-${ENVIRONMENT}"' in ado_validation
-    assert steps[2]["task"] == "AzureCLI@2"
-    assert mapping(steps[2]["inputs"])["azureSubscription"] == (
+    assert "azure-deploy-${ENVIRONMENT}" not in ado_validation
+    assert "[[ \"$SERVICE_CONNECTION_NAMING\" == *'{environment}'* ]]" in ado_validation
+    assert (
+        '[[ "$SERVICE_CONNECTION" == '
+        "\"${SERVICE_CONNECTION_NAMING//'{environment}'/$ENVIRONMENT}\" ]]"
+    ) in ado_validation
+    resolved = (
+        "${{ replace(parameters.serviceConnection, "
+        "'{environment}', parameters.environmentName) }}"
+    )
+    validation_env = mapping(steps[1]["env"])
+    assert validation_env["SERVICE_CONNECTION_NAMING"] == (
         "${{ parameters.serviceConnection }}"
     )
+    assert validation_env["SERVICE_CONNECTION"] == resolved
+    assert steps[2]["task"] == "AzureCLI@2"
+    assert mapping(steps[2]["inputs"])["azureSubscription"] == resolved
     assert mapping(steps[2]["inputs"])["addSpnToEnvironment"] is False
 
 

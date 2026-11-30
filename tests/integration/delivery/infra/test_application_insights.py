@@ -208,13 +208,13 @@ def test_bicep_format_lint_build_and_examples(relocated: Path) -> None:
     [
         ("OperationalInsights", "Insights", "workspace"),
         (
-            r"requirePrincipalId\('[^']*'\)",
-            "requirePrincipalId('not-a-guid')",
+            r"param principalId = '[^']*'",
+            "param principalId = 'not-a-guid'",
             "principal",
         ),
         (
-            r"requireLocalAuth\(stage, false\)",
-            "requireLocalAuth(stage, true)",
+            r"param allowLocalAuth = false",
+            "param allowLocalAuth = true",
             "local_auth",
         ),
     ],
@@ -232,17 +232,16 @@ def test_bicep_guards_accept_and_reject_shared_cases(relocated: Path) -> None:
     expected_name = uuid.uuid5(
         ARM_GUID_NAMESPACE, f"{COMPONENT}-{PRINCIPAL}-{PUBLISHER_ROLE}"
     )
-    rendered = iac.assert_bicep_guards(
+    values = iac.assert_bicep_guards(
         relocated / "bicep",
         _run,
         imports,
         _bicep_cases(),
         MESSAGES,
         # Terraform's uuidv5() name (asserted in its mocked plan) equals Bicep guid().
-        extra=f"param roleName = guid('{COMPONENT}', '{PRINCIPAL}', '{PUBLISHER_ROLE}')\n",
+        extra={"roleName": f"guid('{COMPONENT}', '{PRINCIPAL}', '{PUBLISHER_ROLE}')"},
     )
-    values = json.loads(json.loads(rendered)["parametersJson"])["parameters"]
-    assert values["roleName"]["value"] == str(expected_name)
+    assert values["roleName"] == str(expected_name)
     tftest = (SOURCE / "terraform/tests/application-insights.tftest.hcl").read_text(
         encoding="utf-8"
     )

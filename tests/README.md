@@ -12,7 +12,7 @@ Every test lives in one tier; `tests/conftest.py` marks it from its directory.
 | Integration | `tests/integration/` | `integration` | Repository script process boundaries and composition/provenance behavior over synthetic or repository sources |
 | Integration, runtime | `tests/integration/runtime/` | `integration` | Runtime facades, offline SDK/HTTP flows and the installed wheel |
 | Integration, delivery | `tests/integration/delivery/` | `integration` | Imported shell gates, package relocation and the Azure bootstrap CLI |
-| Integration, delivery IaC | `tests/integration/delivery/infra/` | `integration` | One `test_<module>.py` per `packages/delivery/infra/<module>`, sharing the `iac.py` harness; tool-backed cases skip when Terraform or Bicep is not installed |
+| Integration, delivery IaC | `tests/integration/delivery/infra/` | `integration` | One `test_<module>.py` per `packages/delivery/infra/<module>`, sharing the `iac.py` harness; tool-backed cases skip when Terraform or Bicep is not installed and fail when Bicep is older than 0.49.2 |
 | Integration, starter | `tests/integration/starter/` | `integration` | Copier generation, rendered IaC, environments, deploy pipelines and the generated service |
 
 Unit layer folders follow the current `src/agent_kit/` layers; a layer without
@@ -73,7 +73,11 @@ launches (one Terraform test file with a `run` block per case, one Bicep build
 per parameter set, cached Copier renders, shared read-only trees), or mark it
 `slow` under the rule above. A module- or session-scoped fixture's setup counts
 against the first test that uses it and its teardown against the last, so keep
-shared trees cheap to build or mark their module `slow`. `task verify -- tests`
+shared trees cheap to build or mark their module `slow`. Session-scoped starter
+renders and the synthetic update repository are built once per run and shared
+by every xdist worker (`build_once` in `tests/integration/starter/rendering.py`);
+Copier's per-file Git index sync is skipped there because no repository holds
+those trees. `task verify -- tests`
 also lists the 25 slowest tests over 5 seconds. pytest stops itself after 150
 minutes locally or 75 minutes in CI, 15 minutes before the gate's kill (which
 also allows the 30-minute workload wait below), so the summary of every failure
@@ -104,13 +108,16 @@ and independent processes using different temporary directories are not
 controlled. pytest-cov erases the checkout's coverage files before the pytest
 lock is taken, so still start only one direct `--cov` run per checkout at a time.
 Preserve the complete output of a failed run before retrying; a passing retry
-does not identify the original failure. `pytest.ini` caps xdist at two workers
-per run. This leaves CPU headroom without changing test selection. The test
-gate of `task verify` (or `task verify -- tests` alone) sets its own worker
-count: at most two locally and every available CPU when `CI=true`; its static
-stage likewise runs at most two gates at once locally. Plain pytest
-runs stay serial; use `-n 0` with `task test` for a small test selection, or
-pass `--maxprocesses=4` to pytest to raise the cap deliberately.
+does not identify the original failure. `-n auto` (used by `task test` and `task check`)
+and the test gate of `task verify` size workers to the machine: every CPU when
+`CI=true`; locally one CPU fewer than available and at most one worker per
+4 GB of physical memory, but at least two (capped at the CPU count), or two
+when memory cannot be read. The memory budget keeps workers and their
+Bicep, Terraform, uv and Copier children from paging the editor out or failing
+new processes with WinError 1455 (paging file too small). Set
+`AGENT_KIT_TEST_WORKERS` to a positive integer to override the count, also in
+CI. The static stage of `task verify` runs that many gates at once. Plain
+pytest runs stay serial; use `-n 0` with `task test` for a small test selection.
 
 ## Adding a test
 

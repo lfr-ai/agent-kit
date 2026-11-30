@@ -1,6 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "Digest-pinned actions and images, 7-day release-age gate, OSV alerts, approved majors, weekly lock maintenance.",
+  "description": "Digest-pinned actions and images, 14-day release-age gate, OSV alerts, approved majors, weekly lock maintenance.",
   "extends": [
     "config:best-practices",
     "helpers:pinGitHubActionDigestsToSemver",
@@ -9,7 +9,7 @@
   "schedule": [
     "before 6am on monday"
   ],
-  "minimumReleaseAge": "7 days",
+  "minimumReleaseAge": "14 days",
   "osvVulnerabilityAlerts": true,
   "labels": [
     "dependencies"
@@ -28,11 +28,11 @@
   },
   "packageRules": [
     {
-      "description": "config:best-practices lowers npm (Bun) to 3 days; retain the 7-day gate.",
+      "description": "config:best-practices lowers npm (Bun) to 3 days; retain the 14-day gate.",
       "matchDatasources": [
         "npm"
       ],
-      "minimumReleaseAge": "7 days"
+      "minimumReleaseAge": "14 days"
     },
     {
       "description": "One reviewable PR for all GitHub Actions updates.",

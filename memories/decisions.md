@@ -18,7 +18,7 @@
 
 ## 2026-11-23: uv_build builds both Python packages
 
-- Both packages pin `uv_build==0.13.3`, the backend the CI uv bundles. It has
+- Both packages pin `uv_build==0.13.8`, the backend the CI uv bundles. It has
   no dependencies, so `build-constraint-dependencies` and the lock's
   `[manifest] build-constraints` were removed.
 - Hatchling packed the whole checkout into the root sdist (2,176 entries,

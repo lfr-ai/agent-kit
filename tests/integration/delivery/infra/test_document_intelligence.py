@@ -317,15 +317,19 @@ def test_bicep_format_lint_build_and_examples(relocated: Path) -> None:
 @pytest.mark.parametrize(
     ("pattern", "replacement", "error"),
     [
-        (r"\(stage, \{.*?\}\)", "(stage, null)", "prod_network"),
+        (
+            r"param privateEndpoint = \{.*?\n\}",
+            "param privateEndpoint = null",
+            "prod_network",
+        ),
         (
             "privatelink.cognitiveservices.azure.com'",
             "privatelink.openai.azure.com'",
             "network",
         ),
         (
-            r"requireWorkspace\(\s*stage,\s*'[^']*'\s*\)",
-            "requireWorkspace(stage, null)",
+            r"param logAnalyticsWorkspaceId = '[^']*'",
+            "param logAnalyticsWorkspaceId = null",
             "prod_workspace",
         ),
     ],
@@ -359,20 +363,20 @@ def test_bicep_guards_accept_and_reject_shared_cases(relocated: Path) -> None:
     expected_name = uuid.uuid5(
         ARM_GUID_NAMESPACE, f"{ACCOUNT}-{PRINCIPAL}-{COGNITIVE_SERVICES_USER}"
     )
-    rendered = iac.assert_bicep_guards(
+    values = iac.assert_bicep_guards(
         relocated / "bicep",
         _run,
         imports,
         _bicep_cases(),
         MESSAGES,
         # Terraform's uuidv5() name (asserted in its mocked plan) equals Bicep guid().
-        extra=(
-            f"param roleName = guid('{ACCOUNT}', '{PRINCIPAL}', "
-            f"'{COGNITIVE_SERVICES_USER}')\n"
-        ),
+        extra={
+            "roleName": (
+                f"guid('{ACCOUNT}', '{PRINCIPAL}', '{COGNITIVE_SERVICES_USER}')"
+            )
+        },
     )
-    values = json.loads(json.loads(rendered)["parametersJson"])["parameters"]
-    assert values["roleName"]["value"] == str(expected_name)
+    assert values["roleName"] == str(expected_name)
     tftest = (SOURCE / "terraform/tests/document-intelligence.tftest.hcl").read_text(
         encoding="utf-8"
     )

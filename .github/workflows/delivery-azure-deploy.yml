@@ -48,7 +48,7 @@ on:
       terraform-version:
         description: Exact Terraform version.
         type: string
-        default: 1.17.1
+        default: 1.17.2
       runs-on:
         description: Linux runner label with Bash 4.4+, Python 3, Azure CLI (Bicep) and network access to Azure.
         type: string
@@ -152,7 +152,7 @@ jobs:
             [[ -f "${WORKING_DIRECTORY}/.terraform.lock.hcl" ]] ||
               fail "Commit the provider lock file ${WORKING_DIRECTORY}/.terraform.lock.hcl"
             [[ "$TERRAFORM_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] ||
-              fail "terraform-version must be an exact version such as 1.17.1"
+              fail "terraform-version must be an exact version such as 1.17.2"
           fi
           if [[ -n "$IMAGE" && ! "$IMAGE" =~ $image_pattern ]]; then
             fail "image must be registry/repository@sha256: followed by 64 lowercase hex digits"
@@ -283,7 +283,7 @@ jobs:
     outputs:
       subscription: ${{ vars.AZURE_SUBSCRIPTION_ID }}
     env:
-      ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+      ARM_CLIENT_ID: ${{ vars.AZURE_DEPLOY_CLIENT_ID }}
       ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
       ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       ARM_USE_OIDC: "true"
@@ -314,7 +314,7 @@ jobs:
           require() {
             [[ "$2" =~ $guid ]] || fail "Set variable $1 (a GUID) on environment '${ENVIRONMENT}'"
           }
-          require AZURE_CLIENT_ID "$ARM_CLIENT_ID"
+          require AZURE_DEPLOY_CLIENT_ID "$ARM_CLIENT_ID"
           require AZURE_TENANT_ID "$ARM_TENANT_ID"
           require AZURE_SUBSCRIPTION_ID "$ARM_SUBSCRIPTION_ID"
           if [[ -n "${PREVIEWED_SUBSCRIPTION:-}" && "$PREVIEWED_SUBSCRIPTION" != "$ARM_SUBSCRIPTION_ID" ]]; then
@@ -332,7 +332,7 @@ jobs:
         if: inputs.iac == 'bicep'
         uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          client-id: ${{ vars.AZURE_DEPLOY_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       - name: Compile and what-if
@@ -413,7 +413,7 @@ jobs:
       contents: read
       id-token: write
     env:
-      ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+      ARM_CLIENT_ID: ${{ vars.AZURE_DEPLOY_CLIENT_ID }}
       ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
       ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       ARM_USE_OIDC: "true"
@@ -449,7 +449,7 @@ jobs:
           require() {
             [[ "$2" =~ $guid ]] || fail "Set variable $1 (a GUID) on environment '${ENVIRONMENT}'"
           }
-          require AZURE_CLIENT_ID "$ARM_CLIENT_ID"
+          require AZURE_DEPLOY_CLIENT_ID "$ARM_CLIENT_ID"
           require AZURE_TENANT_ID "$ARM_TENANT_ID"
           require AZURE_SUBSCRIPTION_ID "$ARM_SUBSCRIPTION_ID"
           if [[ -n "${PREVIEWED_SUBSCRIPTION:-}" && "$PREVIEWED_SUBSCRIPTION" != "$ARM_SUBSCRIPTION_ID" ]]; then
@@ -467,7 +467,7 @@ jobs:
         if: inputs.iac == 'bicep'
         uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          client-id: ${{ vars.AZURE_DEPLOY_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       - name: Deploy previewed template

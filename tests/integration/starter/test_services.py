@@ -1143,6 +1143,22 @@ def test_full_generated_service_passes_its_own_checks_offline(
         assert result.returncode == 0, result.stdout + result.stderr
 
 
+@pytest.mark.parametrize(("name", "value"), _OPTIONS.items(), ids=list(_OPTIONS))
+def test_single_lifespan_resource_passes_lint(
+    renders: Renders, name: str, value: str
+) -> None:
+    project = renders.shared(_answers(**{name: value}))
+    result = subprocess.run(
+        [sys.executable, "-m", "ruff", "check", "--no-cache", "src"],
+        cwd=project,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=_TIMEOUT_SECONDS,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 _DIAGNOSTIC_PROBE = """
 import json, logging
 from app.logging import configure_logging

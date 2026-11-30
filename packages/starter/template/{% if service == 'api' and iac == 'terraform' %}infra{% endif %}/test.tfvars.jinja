@@ -6,6 +6,10 @@ name_prefix       = "{{ project_name[:20].rstrip('-') }}-test"
 # Globally unique: change it if taken. Explicit cost toggle.
 registry_name = "{{ (project_name | replace('-', ''))[:40] }}testacr"
 registry_sku  = "Basic"
+
+# Object (principal) ID of the azure-image-test identity, granted AcrPush;
+# empty grants no push. Never the deploy identity.
+image_push_principal_id = ""
 {% endif %}
 
 {% if data == 'postgresql' or ai_service == 'text' %}

@@ -1,22 +1,17 @@
-# Packaging, dependencies and the uv workspace; each tool keeps its own config file.
-
+# Use the pinned uv_build backend to build this package.
 [build-system]
-# uv's own backend has no dependencies, so this exact pin is the whole build toolchain; bump it with the CI uv.
-requires = ["uv_build==0.13.3"]
+requires = ["uv_build==0.13.8"]
 build-backend = "uv_build"
 
 [project]
 name = "agent-kit"
 version = "0.1.0"
 description = "APM-first capability sources and repository validation library."
-# Capped at the tox and CI matrix; raise the cap when a new Python joins that matrix.
 requires-python = ">=3.13,<3.15"
 license = "MIT"
 license-files = ["LICENSE"]
-authors = [{ name = "Agent Kit contributors" }]  # Same holder as LICENSE; no personal emails.
-# Maintainer-only release asset: PyPI rejects every upload with a "Private ::" classifier.
-classifiers = ["Private :: Do Not Upload"]
-# A range lets installers combine it with other packages; uv.lock pins the tested version.
+authors = [{ name = "Laurits Fromberg" }]
+classifiers = ["Private :: Do Not Upload"] # Prevent accidental uploads to PyPI.
 dependencies = ["PyYAML>=6.0.2,<7"]
 
 [project.urls]
@@ -25,10 +20,9 @@ Documentation = "https://github.com/lfr-ai/agent-kit/tree/main/docs"
 Homepage = "https://github.com/lfr-ai/agent-kit"
 Issues = "https://github.com/lfr-ai/agent-kit/issues"
 
-# Maintainer tools: uv syncs "dev" by default and never writes groups into built metadata.
 [dependency-groups]
 dev = [
-  "apm-cli==0.35.0",
+  "apm-cli==0.35.1",
   "commitizen==4.19.2",
   "copier==9.19.1",
   "coverage==7.16.2",
@@ -54,13 +48,12 @@ dev = [
 ]
 
 [tool.uv]
-# The floor supplies the uv audit JSON and preview-feature names the dependency gate uses; the cap follows the CI uv and uv_build pins.
 required-version = ">=0.12.0,<0.14"
 
-# Installs the dev-group runtime from the workspace member, never from a package index.
+# Resolve platform-kit-runtime from packages/runtime instead of a package index.
 [tool.uv.sources]
 platform-kit-runtime = { workspace = true }
 
-# Locks, syncs and builds the runtime together with the root: one uv.lock, one environment.
+# Include platform-kit-runtime in agent-kit's workspace so both share one lockfile.
 [tool.uv.workspace]
 members = ["packages/runtime"]

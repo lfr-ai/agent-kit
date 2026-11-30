@@ -1,8 +1,9 @@
 """Coordinate resource-intensive maintainer commands across local sessions."""
 
-from collections.abc import Generator
+from collections.abc import Generator, Mapping
 from contextlib import ExitStack, closing, contextmanager
 from contextvars import ContextVar
+import ctypes
 import json
 import math
 import os
@@ -19,13 +20,76 @@ from filelock import FileLock, Timeout
 _OWNER = "" if sys.platform == "win32" else f"-{os.getuid()}"
 LOCK_PATH: Final[Path] = Path(tempfile.gettempdir()) / f"agent-kit-pytest{_OWNER}.lock"
 WAIT_SECONDS: Final[int] = 1800
-LOCAL_WORKER_LIMIT: Final[int] = 2
+TEST_WORKERS_ENV: Final[str] = "AGENT_KIT_TEST_WORKERS"
+# Child tools that honor a thread setting default to this many threads locally.
+_LOCAL_THREAD_LIMIT = 2
+# A local worker plus its Bicep, Terraform, uv and Copier children can peak near
+# this much RAM. Oversubscribing memory pages the editor out and fails new child
+# processes on Windows with WinError 1455 (paging file too small).
+_GB_PER_LOCAL_WORKER = 4
+_GB = 1 << 30
+_UNKNOWN_MEMORY_WORKERS = 2
 _POLL_SECONDS = 1.0
 _LOCK_MODE = 0o600
 _LOCAL_THREAD_VARIABLES = ("GOMAXPROCS", "RAYON_NUM_THREADS")
 _LEASE_ENV = "AGENT_KIT_WORKLOAD_LEASE"
 _INHERITED_LEASE = os.environ.get(_LEASE_ENV)
 _HELD = ContextVar[tuple[tuple[Path, FileLock, int], ...]]("workload_locks", default=())
+
+
+class _MemoryStatus(ctypes.Structure):
+    _fields_ = (
+        ("length", ctypes.c_ulong),
+        ("memory_load", ctypes.c_ulong),
+        ("total_physical", ctypes.c_ulonglong),
+        ("available_physical", ctypes.c_ulonglong),
+        ("total_page_file", ctypes.c_ulonglong),
+        ("available_page_file", ctypes.c_ulonglong),
+        ("total_virtual", ctypes.c_ulonglong),
+        ("available_virtual", ctypes.c_ulonglong),
+        ("available_extended_virtual", ctypes.c_ulonglong),
+    )
+
+
+def physical_memory_bytes() -> int | None:
+    """Return the installed physical memory, or ``None`` when it cannot be read."""
+    if sys.platform == "win32":
+        status = _MemoryStatus()
+        status.length = ctypes.sizeof(_MemoryStatus)
+        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+            return None
+        return int(status.total_physical)
+    try:
+        return os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+    except (AttributeError, OSError, ValueError):
+        return None
+
+
+def worker_count(
+    *, cpus: int | None, memory_bytes: int | None, environ: Mapping[str, str]
+) -> int:
+    """Return the pytest worker count for this machine.
+
+    ``AGENT_KIT_TEST_WORKERS`` wins when set. CI runners are dedicated, so they use
+    every CPU. Local runs leave one CPU for the editor and budget memory per
+    worker; without a memory reading they fall back to two workers.
+
+    Raises:
+        ValueError: ``AGENT_KIT_TEST_WORKERS`` is not a positive integer.
+    """
+    override = environ.get(TEST_WORKERS_ENV)
+    if override is not None:
+        if not override.isdigit() or int(override) < 1:
+            message = f"{TEST_WORKERS_ENV} must be a positive integer, not {override!r}"
+            raise ValueError(message)
+        return int(override)
+    available = cpus or 1
+    if environ.get("CI") == "true":
+        return available
+    if memory_bytes is None:
+        return min(_UNKNOWN_MEMORY_WORKERS, available)
+    budget = min(available - 1, memory_bytes // (_GB_PER_LOCAL_WORKER * _GB))
+    return min(available, max(2, budget))
 
 
 class WorkloadError(RuntimeError):
@@ -226,7 +290,7 @@ def _restore_thread_default(name: str, value: str) -> None:
 def _limit_local_threads(stack: ExitStack) -> None:
     if os.environ.get("CI") == "true":
         return
-    limit = str(min(LOCAL_WORKER_LIMIT, os.cpu_count() or 1))
+    limit = str(min(_LOCAL_THREAD_LIMIT, os.cpu_count() or 1))
     for name in _LOCAL_THREAD_VARIABLES:
         if name not in os.environ:
             os.environ[name] = limit

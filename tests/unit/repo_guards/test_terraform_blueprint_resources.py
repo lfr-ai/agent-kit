@@ -317,8 +317,12 @@ def test_plan_workflow_uses_azure_oidc_with_least_privilege() -> None:
     plan = jobs["plan"]
     assert plan["permissions"] == {"contents": "read", "id-token": "write"}
     assert plan["env"]["ARM_USE_OIDC"] == "true"
-    for name in ("CLIENT_ID", "TENANT_ID", "SUBSCRIPTION_ID"):
-        assert plan["env"][f"ARM_{name}"] == f"${{{{ vars.AZURE_{name} }}}}"
+    for arm, variable in (
+        ("CLIENT_ID", "DEPLOY_CLIENT_ID"),
+        ("TENANT_ID", "TENANT_ID"),
+        ("SUBSCRIPTION_ID", "SUBSCRIPTION_ID"),
+    ):
+        assert plan["env"][f"ARM_{arm}"] == f"${{{{ vars.AZURE_{variable} }}}}"
     steps = [step for job in jobs.values() for step in job["steps"]]
     uses = [step["uses"] for step in steps if "uses" in step]
     assert uses

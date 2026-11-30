@@ -227,23 +227,30 @@ def test_bicep_format_lint_build_and_examples(relocated: Path) -> None:
     nat_production = (
         "[and(equals(parameters('stage'), 'prod'), variables('natGatewayEnabled'))]"
     )
-    for name, scope, condition in (
+    for name, kind, target, condition in (
+        ("protection", "virtualNetworks", "parameters('name')", production),
         (
-            "protection",
-            "Microsoft.Network/virtualNetworks/{0}', parameters('name'))]",
+            "zoneProtection",
+            "privateDnsZones",
+            "variables('zoneNames')[variables('zoneKeys')[copyIndex()]]",
             production,
         ),
-        ("zoneProtection", "Microsoft.Network/privateDnsZones/{0}'", production),
-        ("natProtection", "Microsoft.Network/natGateways/{0}'", nat_production),
+        (
+            "natProtection",
+            "natGateways",
+            "format('{0}-nat', parameters('name'))",
+            nat_production,
+        ),
         (
             "natIpProtection",
-            "Microsoft.Network/publicIPAddresses/{0}'",
+            "publicIPAddresses",
+            "format('{0}-nat-pip', parameters('name'))",
             nat_production,
         ),
     ):
         lock = resources[name]
         assert lock["condition"] == condition
-        assert scope in lock["scope"]
+        assert lock["scope"] == f"[resourceId('Microsoft.Network/{kind}', {target})]"
         assert lock["properties"] == {"level": "CanNotDelete"}
     assert resources["zoneProtection"]["copy"]["count"] == zones["count"]
     zone_names = template["variables"]["zoneNames"]
@@ -276,17 +283,7 @@ def test_bicep_format_lint_build_and_examples(relocated: Path) -> None:
         "egressMode",
         "natGatewayPublicIpResourceId",
     }
-    for example in ("dev", "prod"):
-        _ok(
-            _run(
-                "bicep",
-                folder,
-                "build-params",
-                f"tests/{example}.bicepparam",
-                "--no-restore",
-                "--stdout",
-            )
-        )
+    iac.build_examples(folder, _run)
 
 
 def test_bicep_egress_and_nat_gateway(relocated: Path) -> None:
@@ -422,45 +419,15 @@ def test_bicep_shared_input_guards(relocated: Path) -> None:
         )
     )
     cases.extend(_egress_guard_cases())
-    header = (
-        "using none\n"
-        "import { requireAddressPrefix, requireEgress, requirePrivateDnsZones } "
-        "from './main.bicep'\n"
-    )
-    fixture = folder / "guards.bicepparam"
-    for accepted in (True, False):
-        selected = [
-            (i, expr, error)
-            for i, (expr, error) in enumerate(cases)
-            if (error is None) == accepted
-        ]
-        fixture.write_text(
-            header + "".join(f"param case{i} = {expr}\n" for i, expr, _ in selected),
-            encoding="utf-8",
-        )
-        result = _run(
-            "bicep", folder, "build-params", fixture.name, "--no-restore", "--stdout"
-        )
-        if accepted:
-            _ok(result)
-        else:
-            assert result.returncode != 0
-            assert result.stderr.count("Error BCP") == len(selected), result.stderr
-            for index, _, error in selected:
-                assert error is not None
-                assert (
-                    f'Failed to evaluate parameter "case{index}": {MESSAGES[error]}'
-                    in result.stderr
-                )
+    imports = ("requireAddressPrefix", "requireEgress", "requirePrivateDnsZones")
+    iac.assert_bicep_guards(folder, _run, imports, cases, MESSAGES)
     # Unknown keys and modes fail the union types at compile time, before evaluation.
+    header = f"import {{ {', '.join(imports)} }} from './main.bicep'\n"
     for unknown, code in (
         ("requirePrivateDnsZones(['sql'])", "BCP033"),
         ("requireEgress({ mode: 'firewall' })", "BCP036"),
     ):
-        fixture.write_text(header + f"param case0 = {unknown}\n", encoding="utf-8")
-        result = _run(
-            "bicep", folder, "build-params", fixture.name, "--no-restore", "--stdout"
-        )
+        result, _ = iac.evaluate(folder, _run, header, {"case0": unknown}, "unknown")
         assert result.returncode != 0, unknown
         assert f"Error {code}" in result.stderr, unknown
 
@@ -470,7 +437,7 @@ def test_bicep_shared_input_guards(relocated: Path) -> None:
     [
         (r"'10\.30\.0\.0/24'", "'10.30.0.0/25'", MESSAGES["prefix"]),
         (r"\['keyVault', ", "['keyVault', 'keyVault', ", MESSAGES["duplicate"]),
-        (r"'containerApps'", "'sql'", "Error BCP033"),
+        (r"'containerApps'", "'sql'", "Error BCP034"),
         (
             r"mode: 'natGateway' \}",
             f"mode: 'natGateway', routeTableId: '{ROUTE_TABLE}' }}",
@@ -482,16 +449,9 @@ def test_bicep_shared_input_guards(relocated: Path) -> None:
 def test_bicep_production_example_rejects_unsafe_inputs(
     relocated: Path, pattern: str, replacement: str, error: str
 ) -> None:
-    folder = relocated / "bicep/tests"
-    example = (folder / "prod.bicepparam").read_text(encoding="utf-8")
-    unsafe, count = re.subn(pattern, replacement, example, count=1)
-    assert count == 1
-    (folder / "unsafe.bicepparam").write_text(unsafe, encoding="utf-8")
-    result = _run(
-        "bicep", folder, "build-params", "unsafe.bicepparam", "--no-restore", "--stdout"
-    )
-    assert result.returncode != 0
-    assert error in result.stderr
+    example = relocated / "bicep/tests/prod.bicepparam"
+    stderr = iac.rejected_example(example, _run, pattern, replacement)
+    assert error in stderr, stderr
 
 
 def _terraform_cases() -> list[tuple[dict[str, object], str | None]]:

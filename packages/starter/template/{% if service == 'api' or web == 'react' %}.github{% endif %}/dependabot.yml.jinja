@@ -4,6 +4,7 @@
 # Each update arrives as a reviewable pull request.
 # Toolkit pins (reusable workflows, IaC modules, provider and tool versions) move
 # together with kit_commit through `copier update`, never one file at a time.
+# Dependency PRs get Conventional Commit prefixes (build; ci for Actions), like other commits.
 version: 2
 
 updates:
@@ -14,6 +15,9 @@ updates:
     # Let new releases settle before proposing them; security updates are exempt.
     cooldown:
       default-days: 14
+    commit-message:
+      prefix: ci
+      include: scope
     labels: [dependencies, ci]
     ignore:
       - dependency-name: lfr-ai/agent-kit*
@@ -30,6 +34,9 @@ updates:
       interval: weekly
     cooldown:
       default-days: 14
+    commit-message:
+      prefix: build
+      include: scope
     labels: [dependencies]
     groups:
       base-images:
@@ -44,6 +51,9 @@ updates:
       interval: weekly
     cooldown:
       default-days: 14
+    commit-message:
+      prefix: build
+      include: scope
     labels: [dependencies]
     groups:
       compose-images:
@@ -57,7 +67,15 @@ updates:
       interval: weekly
     cooldown:
       default-days: 14
+    commit-message:
+      prefix: build
+      include: scope
     labels: [dependencies]
+{%- if service == 'api' %}
+    ignore:
+      # uv_build moves with the Dockerfile's uv pin and required-version, not on its own.
+      - dependency-name: uv-build
+{%- endif %}
     groups:
       python-security:
         applies-to: security-updates
@@ -74,6 +92,9 @@ updates:
       interval: weekly
     cooldown:
       default-days: 14
+    commit-message:
+      prefix: build
+      include: scope
     labels: [dependencies]
     ignore:
       # Node type definitions follow the engines floor in web/package.json.

@@ -370,16 +370,16 @@ def test_bicep_network_operations_and_contract(relocated: Path) -> None:
 @pytest.mark.parametrize(
     ("pattern", "replacement", "error"),
     [
-        (r"requireReplicas\(stage, 3\)", "requireReplicas(stage, 1)", "prod_replicas"),
+        (r"param replicaCount = 3", "param replicaCount = 1", "prod_replicas"),
         (
-            r"requirePrivateEndpoint\(stage, \{.*?\}\)",
-            "requirePrivateEndpoint(stage, null)",
+            r"param privateEndpoint = \{.*?\n\}",
+            "param privateEndpoint = null",
             "prod_network",
         ),
         ("search.windows.net'", "blob.core.windows.net'", "network"),
         (
-            r"requireWorkspace\(\s*stage,\s*'[^']*'\s*\)",
-            "requireWorkspace(stage, null)",
+            r"param logAnalyticsWorkspaceId = '[^']*'",
+            "param logAnalyticsWorkspaceId = null",
             "prod_workspace",
         ),
     ],

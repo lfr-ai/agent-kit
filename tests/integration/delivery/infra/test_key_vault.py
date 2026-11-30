@@ -297,10 +297,14 @@ def _assert_inputs(
 @pytest.mark.parametrize(
     ("pattern", "replacement", "error"),
     [
-        (r"\(stage, \{.*?\}\)", "(stage, null)", "prod_network"),
         (
-            r"requireWorkspace\(\s*stage,\s*'[^']*'\s*\)",
-            "requireWorkspace(stage, null)",
+            r"param privateEndpoint = \{.*?\n\}",
+            "param privateEndpoint = null",
+            "prod_network",
+        ),
+        (
+            r"param logAnalyticsWorkspaceId = '[^']*'",
+            "param logAnalyticsWorkspaceId = null",
             "prod_workspace",
         ),
         ("privatelink.vaultcore.azure.net'", "privatelink.azurecr.io'", "network"),

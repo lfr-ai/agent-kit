@@ -5,11 +5,12 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import tomllib
 
 from copier import Settings
 import pytest
-from tests.integration.starter.rendering import Renders
+from tests.integration.starter.rendering import Renders, build_once
 import yaml
 
 _COMMIT = "1234567890abcdef1234567890abcdef12345678"
@@ -39,16 +40,14 @@ def _remove_dir(project: Path) -> None:
 
 
 @pytest.fixture
-def project(
-    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
-) -> tuple[Renders, Path]:
+def project(tmp_path: Path) -> tuple[Renders, Path]:
     source = tmp_path / "source"
     source.mkdir()
     (source / "copier.yml").write_text("name:\n  default: sample\n", encoding="utf-8")
     (source / "notes.txt").write_text("one\n", encoding="utf-8")
     (source / "sub").mkdir()
     (source / "sub" / "inner.txt").write_text("inner\n", encoding="utf-8")
-    cache = Renders(source, tmp_path_factory)
+    cache = Renders(source, tmp_path / "renders")
     return cache, cache.shared({})
 
 
@@ -80,6 +79,28 @@ def test_content_changes_name_the_changed_paths(
     cache, tree = project
     change(tree)
     assert list(cache.mutated().values()) == [paths]
+
+
+def test_build_once_reuses_a_finished_build_and_replaces_an_interrupted_one(
+    tmp_path: Path,
+) -> None:
+    builds: list[Path] = []
+
+    def build(target: Path) -> None:
+        builds.append(target)
+        target.mkdir()
+        (target / "done.txt").write_text("built\n", encoding="utf-8")
+
+    interrupted = tmp_path / "tree"
+    interrupted.mkdir()
+    (interrupted / "partial.txt").write_text("partial\n", encoding="utf-8")
+    # Git writes read-only objects, which an interrupted repository build leaves.
+    (interrupted / "partial.txt").chmod(stat.S_IREAD)
+
+    assert build_once(interrupted, build) == interrupted
+    assert build_once(interrupted, build) == interrupted
+    assert builds == [interrupted]
+    assert sorted(path.name for path in interrupted.iterdir()) == ["done.txt"]
 
 
 @pytest.fixture(params=["django", "fastapi"])

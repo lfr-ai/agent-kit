@@ -176,10 +176,8 @@ module "insights" {
 {% endif %}
 
 {% if registry == 'acr' %}
-data "azapi_client_config" "current" {}
-
-# Private registry in the stack: the runtime identity pulls (AcrPull) and the CI
-# deployment identity, which also builds the image, pushes (AcrPush).
+# Private registry in the stack: the runtime identity pulls (AcrPull) and only the
+# separate image-publishing CI identity pushes (AcrPush); the deploy identity never does.
 module "registry" {
   source     = "git::https://github.com/lfr-ai/agent-kit.git//packages/delivery/infra/container-registry/terraform?ref={{ kit_commit }}"
   depends_on = [azapi_resource.telemetry]
@@ -191,7 +189,7 @@ module "registry" {
   # delete lock and retention policy the module reserves for prod.
   stage             = local.prod_like ? "prod" : var.stage
   pull_principal_id = azapi_resource.runtime_identity.output.properties.principalId
-  push_principal_id = data.azapi_client_config.current.object_id
+  push_principal_id = var.image_push_principal_id == "" ? null : var.image_push_principal_id
   sku               = var.registry_sku
   # Basic and Standard cannot be private: dev and test keep the Entra-only public
   # endpoint the hosted CI pushes to; production-like stages use the endpoint.

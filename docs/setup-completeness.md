@@ -38,7 +38,7 @@ The steps below run in the **consumer repository**, not this Agent Kit source
 checkout. Choose a [profile](../README.md#choose-a-profile), then add its pinned
 package reference to the consumer's root `apm.yml`. For example:
 
-```powershell
+```yaml
 name: my-service
 version: "0.1.0"
 targets: [copilot, claude]
@@ -67,7 +67,7 @@ Review the installed output and commit `apm.lock.yaml`. In CI, use
 `apm install --frozen --target copilot,claude --no-trust-bin`; it refuses a
 missing or stale lock. Use the consumer's reviewed APM policy and keep the audit
 in CI. A project-local policy file is not automatically enforced by every APM
-0.35.0 install path.
+0.35.1 install path.
 
 Choose the smallest profile that fits the repository. APM installation does not
 narrow a profile to one skill, and a subfolder cannot suppress parent, user or

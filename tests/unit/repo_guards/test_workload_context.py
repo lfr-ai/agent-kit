@@ -9,7 +9,12 @@ import sys
 
 from filelock import FileLock
 import pytest
-from scripts.workload import WorkloadTimeoutError, hold_workload
+from scripts.workload import (
+    TEST_WORKERS_ENV,
+    WorkloadTimeoutError,
+    hold_workload,
+    worker_count,
+)
 
 _CHILD_TIMEOUT_SECONDS = 60
 _THREAD_VARIABLES = ("GOMAXPROCS", "RAYON_NUM_THREADS")
@@ -85,3 +90,11 @@ def test_workload_sets_local_child_thread_defaults_without_overriding_user_setti
     assert {name: os.environ.get(name) for name in _THREAD_VARIABLES} == {
         name: overrides.get(name) for name in _THREAD_VARIABLES
     }
+
+
+@pytest.mark.parametrize("override", ["0", "-1", "two", " 3", ""])
+def test_worker_override_rejects_values_that_are_not_positive_integers(
+    override: str,
+) -> None:
+    with pytest.raises(ValueError, match=TEST_WORKERS_ENV):
+        worker_count(cpus=8, memory_bytes=None, environ={TEST_WORKERS_ENV: override})

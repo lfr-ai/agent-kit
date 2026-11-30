@@ -21,6 +21,9 @@ param registryName string
 
 @description('Basic or Standard in dev and test; Premium in staging and prod, where the registry is private.')
 param registrySku 'Basic' | 'Standard' | 'Premium'
+
+@description('Object (principal) ID of this environment\'s image-publishing CI identity (azure-image-<env>), granted AcrPush; empty grants no push. Never the deploy identity.')
+param imagePushPrincipalId string = ''
 {%- else %}
 @description('Supplied by delivery-azure-deploy from the image build output, never a tag.')
 param containerImage string
@@ -284,8 +287,8 @@ module insights './vendor/application-insights/main.bicep' = {
 
 {%- if registry == 'acr' %}
 
-// Private registry in the stack: the runtime identity pulls (AcrPull) and the CI
-// deployment identity, which also builds the image, pushes (AcrPush).
+// Private registry in the stack: the runtime identity pulls (AcrPull) and only the
+// separate image-publishing CI identity pushes (AcrPush); the deploy identity never does.
 module registry './vendor/container-registry/main.bicep' = {
   name: '${namePrefix}-registry'
   params: {
@@ -295,7 +298,7 @@ module registry './vendor/container-registry/main.bicep' = {
     // delete lock and retention policy the module reserves for prod.
     stage: prodLike ? 'prod' : stage == 'test' ? 'test' : 'dev'
     pullPrincipalId: runtimeIdentity.properties.principalId
-    pushPrincipalId: deployer().objectId
+    pushPrincipalId: optionalId(imagePushPrincipalId)
     sku: checkedRegistrySku
     // Basic and Standard cannot be private: dev and test keep the Entra-only public
     // endpoint the hosted CI pushes to; production-like stages use the endpoint.

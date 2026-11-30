@@ -54,7 +54,7 @@ Evidence: the Sphinx reStructuredText Primer and the `kit-python-service` checke
 ## A local policy filename is not automatic enforcement
 
 APM native policy discovery can depend on remote organization configuration
-(observed on 0.33.0; the pinned 0.35.0 still discovers org-level policy from
+(observed on 0.33.0; 0.35.0 still discovers org-level policy from
 the Git host).
 The supported workflow checks the local file explicitly; direct vendor invocation
 is not a mandatory-policy boundary.
@@ -69,7 +69,7 @@ Evidence: [compatibility](../docs/compatibility.md) and composition tests.
 ## Native delivery hashes differ from raw source hashes
 
 APM 0.33.0 normalized CRLF to LF for UTF-8, non-NUL per-file delivery hashes
-(not re-observed separately on the pinned 0.35.0).
+(not re-observed separately on 0.35.0).
 Source provenance keeps authored bytes exact; native ledger verification uses
 the released normalization without removing lone carriage returns.
 Evidence: provenance tests and the real install/compile/frozen smoke gate.
@@ -83,7 +83,7 @@ unsupported platforms fail explicitly. Evidence: output race and containment tes
 ## A successful legacy pack can contain no first-party capabilities
 
 APM 0.33.0 `pack --format apm` returned zero for a root-only package but its ZIP
-contained only a lockfile (not rechecked on the pinned 0.35.0). Distribution
+contained only a lockfile (not rechecked on 0.35.0). Distribution
 uses an inspected, licensed source ZIP;
 extract before installation. Evidence: source-archive tests and compatibility notes.
 
@@ -175,7 +175,7 @@ of the synced folder. Evidence: provenance took 5s directly and 56-77s through
 instructions to `~/.claude/rules` and `~/.copilot/instructions`, and prompts to
 `~/.claude/commands` and `~/.copilot/prompts`. Native agent roles were not
 delivered; Claude drops the `agent:` prompt field with a warning. Not rechecked
-on the pinned 0.35.0. Evidence: a
+on 0.35.0. Evidence: a
 throwaway `USERPROFILE` install.
 
 ## Reproduce the Ubuntu CI leg in a container before pushing
@@ -248,8 +248,9 @@ probe with the pinned detect-secrets 1.5.0 hook.
 
 `task apm:smoke` failed three times with `WinError 5 Access is denied`: twice
 in APM's staged-activation rename and once in the native fixture relocation.
-This is upstream microsoft/apm#3386, fixed in APM 0.35.1. Retry the smoke, and
-upgrade only through the reviewed dependency workflow once the cooldown allows.
+This is upstream microsoft/apm#3386, fixed in APM 0.35.1. The pin moved to
+0.35.1 through the reviewed dependency workflow after the cooldown; its
+2026-11-26 smoke passed without access-denied failures. Retry timeouts.
 Evidence: [compatibility notes](../docs/compatibility.md#smoke-process-boundaries).
 
 ## A failing Terraform variable validation hides dependent checks

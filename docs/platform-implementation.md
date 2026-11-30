@@ -93,7 +93,7 @@ toolkit release-ready or production-certified.
 | Delivery | Reusable Python/Bun/IaC checks and Azure deployment for GitHub and Azure Pipelines, Renovate presets, and the [delivery infrastructure inventory](../packages/delivery/README.md) in Bicep and Terraform |
 | Runtime | Independent Python package with health/readiness, optional Entra BFF/bearer identity, Redis sessions, Graph profile access, Azure OpenAI v1 text inference, and installed-distribution tests |
 | Starter | APM onboarding; optional FastAPI or native Django with PostgreSQL/telemetry selections, optional React, Docker, Compose and CI. Redis, Entra bearer and text-generation runtime wiring is FastAPI-only. Optional Bicep/Terraform targets `dev`, `test`, `staging` and `prod`; cloud Redis is rejected until its keyless lifecycle is supported. No installation hooks |
-| Workstation | Separate source with native Windows manifests, read-only plans, explicit Windows apply with isolated tests and a read-only Windows CI workflow that has not run hosted; no machine configuration performed |
+| Workstation | Separate source with native Windows manifests, read-only plans, explicit Windows apply with isolated tests and a read-only Windows CI workflow that passed on GitHub-hosted `windows-2025` (2026-11-20, `main`); no machine configuration performed |
 
 The [compatibility contract](compatibility.md) records actual APM smoke evidence.
 The starter's development-tool license exception is documented below; it is not
@@ -111,6 +111,10 @@ settings justify a declarative document; it executes DSC resources and is not
 a sandbox. Review the file and resource sources before operator-approved
 application, request elevation only where required, and inspect every failure.
 Do not add installation or machine-setting changes to repository hooks.
+The workstation repository's read-only offline Windows tests passed on a
+GitHub-hosted `windows-2025` runner on 2026-11-20
+(private repository, Actions run 44748338325);
+that run applied nothing to a machine.
 
 Ansible can configure Azure VMs and Windows/Linux hosts, but that capability
 does not justify it for Compose, Container Apps or a single Windows workstation.

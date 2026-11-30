@@ -19,6 +19,9 @@ SOURCE: Final[Path] = (
     Path(__file__).resolve().parents[4] / "packages/delivery/infra/storage-account"
 )
 TIMEOUT_SECONDS: Final[int] = 900
+ACCOUNT_SCOPE: Final[str] = (
+    "[resourceId('Microsoft.Storage/storageAccounts', parameters('name'))]"
+)
 NAME_LENGTH: Final[tuple[int, int]] = (3, 24)
 CONTAINER_LENGTH: Final[tuple[int, int]] = (3, 63)
 PRINCIPAL_LENGTH: Final[int] = 36
@@ -230,7 +233,10 @@ def _assert_private_contract(resources: dict[str, dict[str, object]]) -> None:
     assert diagnostics["condition"] == (
         "[not(equals(variables('workspaceId'), null()))]"
     )
-    assert "/blobServices/" in str(diagnostics["scope"])
+    assert diagnostics["scope"] == (
+        "[resourceId('Microsoft.Storage/storageAccounts/blobServices', "
+        "parameters('name'), 'default')]"
+    )
     assert diagnostics["properties"] == {
         "workspaceId": "[variables('workspaceId')]",
         "logs": [
@@ -241,10 +247,7 @@ def _assert_private_contract(resources: dict[str, dict[str, object]]) -> None:
     }
     lock = resources["protection"]
     assert lock["condition"] == "[equals(parameters('stage'), 'prod')]"
-    assert (
-        lock["scope"]
-        == "[format('Microsoft.Storage/storageAccounts/{0}', parameters('name'))]"
-    )
+    assert lock["scope"] == ACCOUNT_SCOPE
     assert lock["properties"] == {"level": "CanNotDelete"}
 
 
@@ -271,7 +274,7 @@ def _assert_role_contract(resources: dict[str, dict[str, object]]) -> None:
         f"[guid({container_id}, parameters('principalId'), "
         "variables('blobContributorRoleId'))]"
     )
-    assert "/containers/" in str(containers["scope"])
+    assert containers["scope"] == f"[{container_id}]"
     assert containers["properties"] == properties
     account = resources["accountBlobContributor"]
     assert account["condition"] == "[empty(parameters('containers'))]"
@@ -279,10 +282,7 @@ def _assert_role_contract(resources: dict[str, dict[str, object]]) -> None:
         "[guid(resourceId('Microsoft.Storage/storageAccounts', parameters('name')), "
         "parameters('principalId'), variables('blobContributorRoleId'))]"
     )
-    assert (
-        account["scope"]
-        == "[format('Microsoft.Storage/storageAccounts/{0}', parameters('name'))]"
-    )
+    assert account["scope"] == ACCOUNT_SCOPE
     assert account["properties"] == properties
 
 
@@ -333,17 +333,7 @@ def test_bicep_format_lint_build_and_examples(relocated: Path) -> None:
         "blobEndpoint",
         "containerNames",
     }
-    for example in ("dev", "prod"):
-        _ok(
-            _run(
-                "bicep",
-                folder,
-                "build-params",
-                f"tests/{example}.bicepparam",
-                "--no-restore",
-                "--stdout",
-            )
-        )
+    iac.build_examples(folder, _run)
 
 
 def _bicep_string(value: str | None) -> str:
@@ -374,36 +364,8 @@ def test_bicep_shared_input_guards(relocated: Path) -> None:
         (f"requireWorkspace('{stage}', {_bicep_string(workspace)})", error)
         for stage, workspace, error in WORKSPACE_CASES
     )
-    header = (
-        "using none\n"
-        "import { requirePrivateEndpoint, requirePublicAccess, requireWorkspace }"
-        " from './main.bicep'\n"
-    )
-    for accepted in (True, False):
-        selected = [
-            (i, expr, error)
-            for i, (expr, error) in enumerate(cases)
-            if (error is None) == accepted
-        ]
-        fixture = folder / "guards.bicepparam"
-        fixture.write_text(
-            header + "".join(f"param case{i} = {expr}\n" for i, expr, _ in selected),
-            encoding="utf-8",
-        )
-        result = _run(
-            "bicep", folder, "build-params", fixture.name, "--no-restore", "--stdout"
-        )
-        if accepted:
-            _ok(result)
-        else:
-            assert result.returncode != 0
-            assert result.stderr.count("Error BCP") == len(selected), result.stderr
-            for index, _, error in selected:
-                assert error is not None
-                assert (
-                    f'Failed to evaluate parameter "case{index}": {MESSAGES[error]}'
-                    in result.stderr
-                )
+    imports = ("requirePrivateEndpoint", "requirePublicAccess", "requireWorkspace")
+    iac.assert_bicep_guards(folder, _run, imports, cases, MESSAGES)
 
 
 def test_bicep_guid_matches_terraform_assignment_names(relocated: Path) -> None:
@@ -446,10 +408,14 @@ def test_bicep_guid_matches_terraform_assignment_names(relocated: Path) -> None:
 @pytest.mark.parametrize(
     ("pattern", "replacement", "error"),
     [
-        (r"\(stage, \{.*?\}\)", "(stage, null)", "network"),
         (
-            r"requireWorkspace\(\s*stage,\s*'[^']*'\s*\)",
-            "requireWorkspace(stage, null)",
+            r"param privateEndpoint = \{.*?\n\}",
+            "param privateEndpoint = null",
+            "network",
+        ),
+        (
+            r"param logAnalyticsWorkspaceId = '[^']*'",
+            "param logAnalyticsWorkspaceId = null",
             "workspace",
         ),
         (
@@ -462,16 +428,9 @@ def test_bicep_guid_matches_terraform_assignment_names(relocated: Path) -> None:
 def test_bicep_production_example_rejects_unsafe_inputs(
     relocated: Path, pattern: str, replacement: str, error: str
 ) -> None:
-    folder = relocated / "bicep/tests"
-    example = (folder / "prod.bicepparam").read_text(encoding="utf-8")
-    unsafe, count = re.subn(pattern, replacement, example, count=1, flags=re.DOTALL)
-    assert count == 1
-    (folder / "unsafe.bicepparam").write_text(unsafe, encoding="utf-8")
-    result = _run(
-        "bicep", folder, "build-params", "unsafe.bicepparam", "--no-restore", "--stdout"
-    )
-    assert result.returncode != 0
-    assert MESSAGES[error] in result.stderr
+    example = relocated / "bicep/tests/prod.bicepparam"
+    stderr = iac.rejected_example(example, _run, pattern, replacement, flags=re.DOTALL)
+    assert MESSAGES[error] in stderr, stderr
 
 
 def _terraform_cases() -> list[tuple[dict[str, object], str | None]]:

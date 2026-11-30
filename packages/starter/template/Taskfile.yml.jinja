@@ -79,11 +79,12 @@ tasks:
       - uv sync --locked
 
   check:
-    desc: Fix formatting and lint, check types, then run the application tests
+    desc: Fix lint and formatting, check types, then run the application tests
     cmds:
       - task: workspace:check
-      - uv run --locked --no-sync ruff format {{ python_paths }}
+      # Lint fixes first, then the formatter has the final say on layout, as Ruff recommends.
       - uv run --locked --no-sync ruff check --fix {{ python_paths }}
+      - uv run --locked --no-sync ruff format {{ python_paths }}
       - task: typecheck
       - task: test
 {%- if web == 'react' %}

@@ -35,7 +35,7 @@ def _deploy_stage() -> dict[str, object]:
 
 
 def _stage(prefix: str) -> dict[str, object]:
-    (each,) = mapping(_stage_list()[0]).values()
+    (each,) = mapping(_stage_list()[-1]).values()
     assert isinstance(each, list)
     (stage,) = (
         mapping(item) for item in each if str(mapping(item)["stage"]).startswith(prefix)
@@ -52,6 +52,19 @@ def _stage_list() -> list[object]:
 def test_deploy_branch_defaults_to_main() -> None:
     assert _parameters(EXTENDS)["deployBranch"]["default"] == "refs/heads/main"
     assert _parameters(STEPS)["deployBranch"]["default"] == ""
+
+
+def test_connection_pattern_without_environment_fails_the_first_stage() -> None:
+    guard, each = _stage_list()
+    ((condition, stages),) = mapping(guard).items()
+    assert condition == (
+        "${{ if not(contains(parameters.serviceConnection, '{environment}')) }}"
+    )
+    assert isinstance(stages, list)
+    (stage,) = stages
+    assert mapping(stage)["stage"] == "invalid_service_connection"
+    assert "exit 1" in str(stage)
+    assert "${{ each environment in parameters.environments }}" in mapping(each)
 
 
 def test_deploy_stage_requires_branch_and_rejects_pull_requests() -> None:
@@ -112,13 +125,16 @@ def test_preview_deployment_keeps_guarded_template_and_saved_plan_wiring() -> No
     assert parameters["mode"] == "preview"
     for name in (
         "environment",
-        "serviceConnection",
         "parametersFile",
         "resourceGroup",
         "tfstateStorageAccount",
     ):
         field = "name" if name == "environment" else name
         assert parameters[name] == f"${{{{ environment.{field} }}}}"
+    assert parameters["serviceConnection"] == (
+        "${{ coalesce(environment.serviceConnection, "
+        "replace(parameters.serviceConnection, '{environment}', environment.name)) }}"
+    )
     for name in (
         "iac",
         "workingDirectory",
@@ -210,7 +226,15 @@ def test_environment_checks_stay_documented_as_defense_in_depth() -> None:
 def test_deploy_guide_documents_gated_preview_and_connection_checks() -> None:
     guide = " ".join(_text(ROOT / "docs/deploy.md").split())
     assert "Each `preview_<name>` and `deploy_<name>` stage runs only when" in guide
-    assert "On every `azure-<env>` service connection, add *Branch control*" in guide
+    assert (
+        "On every deploy service connection (`azure-deploy-<env>` by default), add *Branch control*"
+        in guide
+    )
+    assert (
+        "Give every image service connection (`azure-image-<env>` by default) the same *Branch control*"
+        in guide
+    )
+    assert "`azure-<env>`" not in guide
     assert "On the prod service connection" not in guide
 
 

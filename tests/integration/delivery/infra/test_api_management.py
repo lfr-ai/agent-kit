@@ -409,31 +409,53 @@ def test_bicep_template_applies_stage_rules(relocated: Path) -> None:
     assert lock["condition"] == "[equals(parameters('stage'), 'prod')]"
 
 
+# A deployable parameter file cannot pass an empty string: the parameter's
+# minLength rejects it at compile time, before the guard (which the shared
+# guard cases cover) runs.
+_EMPTY_REJECTED = "Error BCP333: The provided value (whose length will always be less than or equal to 0) is too short to assign to a target for which the minimum allowable length is 1."
+
+
 @pytest.mark.parametrize(
-    ("pattern", "replacement", "error"),
+    ("pattern", "replacement", "expected"),
     [
-        (r"requireBackendUrl\('https://", "requireBackendUrl('http://", "backend_url"),
-        (rf"'{TENANT}', entraAudience\)", "null, null)", "prod_token"),
-        (rf"'{TENANT}', entraAudience\)", "null, entraAudience)", "token_pair"),
-        (rf"'{TENANT}', entraAudience\)", "'', entraAudience)", "token_empty"),
         (
-            r"requireWorkspace\(\s*stage,\s*'[^']*'\s*\)",
-            "requireWorkspace(stage, null)",
-            "prod_workspace",
+            r"param backendUrl = 'https://",
+            "param backendUrl = 'http://",
+            MESSAGES["backend_url"],
         ),
         (
-            r"requireWorkspace\(\s*stage,\s*'[^']*'\s*\)",
-            "requireWorkspace(stage, '')",
-            "workspace_empty",
+            rf"param entraAudience = '[^']*'\nparam entraTenantId = '{TENANT}'",
+            "param entraAudience = null\nparam entraTenantId = null",
+            MESSAGES["prod_token"],
+        ),
+        (
+            rf"param entraTenantId = '{TENANT}'",
+            "param entraTenantId = null",
+            MESSAGES["token_pair"],
+        ),
+        (
+            rf"param entraTenantId = '{TENANT}'",
+            "param entraTenantId = ''",
+            _EMPTY_REJECTED,
+        ),
+        (
+            r"param logAnalyticsWorkspaceId = '[^']*'",
+            "param logAnalyticsWorkspaceId = null",
+            MESSAGES["prod_workspace"],
+        ),
+        (
+            r"param logAnalyticsWorkspaceId = '[^']*'",
+            "param logAnalyticsWorkspaceId = ''",
+            _EMPTY_REJECTED,
         ),
     ],
 )
 def test_bicep_production_example_rejects_unsafe_values(
-    relocated: Path, pattern: str, replacement: str, error: str
+    relocated: Path, pattern: str, replacement: str, expected: str
 ) -> None:
     example = relocated / "bicep/tests/prod.bicepparam"
     stderr = iac.rejected_example(example, _run, pattern, replacement, flags=re.DOTALL)
-    assert MESSAGES[error] in stderr, stderr
+    assert expected in stderr, stderr
 
 
 def test_bicep_guards_accept_and_reject_shared_cases(relocated: Path) -> None:

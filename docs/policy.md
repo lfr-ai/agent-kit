@@ -15,14 +15,14 @@
 
 ## Enforcement
 
-APM 0.35.0 defaults `enforcement` to `warn`, not `block`; the explicit
+APM 0.35.1 defaults `enforcement` to `warn`, not `block`; the explicit
 `enforcement: block` is an intentional override. `fetch_failure: block` separately
 rejects policy-fetch failures and does not replace rule enforcement.
 APM defaults `mcp.trust_transitive` to `false`; source and consumer templates omit
 it to use that default. The toolkit treats omission as `false`, accepts explicit
 `false` for compatibility, and rejects `true` and false-like values.
 Unknown policy keys are also rejected. These defaults are checked against the pinned
-APM parser and its [versioned policy schema](https://github.com/microsoft/apm/blob/v0.35.0/docs/src/content/docs/reference/policy-schema.md);
+APM parser and its [versioned policy schema](https://github.com/microsoft/apm/blob/v0.35.1/docs/src/content/docs/reference/policy-schema.md);
 recheck them when upgrading APM.
 
 ```powershell
@@ -44,12 +44,13 @@ enforcement boundary where available.
 
 `version` is a policy revision, not a minimum CLI version. The exact CLI version
 is pinned in the Python manifest and lock, then checked at the executable boundary.
-APM 0.35.0 is pinned after the documented 14-day cooldown ended on 2026-11-05
-([upgrade evidence](sources.md#pins)). Compared with 0.33.0, frozen
-installation no longer rewrites an incomplete lock and instead fails with the
-unrecorded paths. Version 0.35.0 also verifies local snapshots against locked
-hashes in frozen mode and fails closed when an explicitly supplied policy cannot
-be loaded. Before changing the pin again, test the current lock against frozen
+APM 0.35.1 is pinned after its 14-day cooldown ended on 2026-11-25
+([upgrade evidence](sources.md#pins)); its policy schema, discovery and
+workflow-runner sources are unchanged from 0.35.0. Since 0.35.0 (pinned
+2026-11-05; compared with 0.33.0), frozen installation no longer rewrites an
+incomplete lock and instead fails with the unrecorded paths, verifies local
+snapshots against locked hashes, and fails closed when an explicitly supplied
+policy cannot be loaded. Before changing the pin again, test the current lock against frozen
 install and rerun the APM smoke. Change the pin only through the reviewed
 dependency workflow.
 Every policy key this repository uses is valid in APM policy; APM also
@@ -59,10 +60,10 @@ baseline does not set.
 ## Scope
 
 - `APM_NO_SCRIPTS=1` disables APM lifecycle scripts in controlled processes.
-  APM describes it as a [test safety switch](https://github.com/microsoft/apm/blob/v0.35.0/docs/src/content/docs/reference/environment-variables.md),
+  APM describes it as a [test safety switch](https://github.com/microsoft/apm/blob/v0.35.1/docs/src/content/docs/reference/environment-variables.md),
   not a production trust policy or a general sandbox.
 - `APM_NON_INTERACTIVE=1` disables interactive authentication and executable
-  approval prompts, but not every APM prompt: the [APM workflow runner](https://github.com/microsoft/apm/blob/v0.35.0/src/apm_cli/workflow/runner.py)
+  approval prompts, but not every APM prompt: the [APM workflow runner](https://github.com/microsoft/apm/blob/v0.35.1/src/apm_cli/workflow/runner.py)
   can still request missing parameters. The APM adapter, verification gates,
   and smoke commands also close stdin and enforce timeouts.
 - Root first-party content is trusted by APM; review it as executable context.
@@ -98,7 +99,7 @@ allowlist for Agent Kit profile packages and their source dependencies. These
 sections do not mean "deny `git add`." The Git rules live in the delivered hook
 policy below.
 
-APM 0.35.0 policy `executables` rules are package-scoped, not a per-file
+APM 0.35.1 policy `executables` rules are package-scoped, not a per-file
 SHA-256 allowlist, and `executables.deny_all` would also block the hook and
 self-defined MCP servers this kit delivers, so the policy omits it. Executable content is constrained by the closed schemas
 that the repository's `task verify -- source` gate enforces (see below), not by

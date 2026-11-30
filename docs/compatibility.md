@@ -4,7 +4,7 @@
 
 | Surface | Current evidence |
 | --- | --- |
-| APM CLI 0.35.0 | Pinned distribution; real install/compile smoke gates |
+| APM CLI 0.35.1 | Pinned distribution; real install/compile smoke gates |
 | Copilot and Claude source-package delivery | Four composed selections passed installation, compilation, audit and frozen provenance/resource checks with the default 120-second deadline on the third 2026-11-12 attempt; earlier attempts timed out ([details](#smoke-process-boundaries)) |
 | Repository-owned Copilot and Claude roles | Native source projections and synthetic metadata/selection tests |
 | Consumer native agent roles | Released-APM installation, exact roster comparison, audits and frozen replay passed for all three target selections in the same 2026-11-12 default-deadline run |
@@ -62,7 +62,7 @@ no policy, integrity, trust or provenance check is disabled.
 `task apm:smoke` first tests native profile dependency resolution, then the
 composed source selections. `task apm:smoke -- --native` runs only the bounded
 native proof. It copies unchanged generated packages into a
-disposable catalog, relocates the fixture, and uses APM 0.35.0 root `replace`
+disposable catalog, relocates the fixture, and uses APM 0.35.1 root `replace`
 rules for the pinned profile and its transitive dependencies. APM alone installs
 the native files; the consumer starts without role files. The check compares
 actual filenames, full provider metadata and bodies to the shared renderer,
@@ -96,9 +96,12 @@ seconds, so the default deadline leaves little headroom on a loaded Windows
 host. Separate runs also failed with `WinError 5 Access is denied`, in APM's
 staged-activation rename and in the native fixture relocation. That matches
 [microsoft/apm#3386](https://github.com/microsoft/apm/issues/3386), fixed in
-APM 0.35.1, published 2026-11-11. The pin stays at 0.35.0 until its 14-day
-dependency cooldown ends on 2026-11-25; then upgrade with review
-(`uv add --no-sync`, then `task verify -- dependencies`) and rerun this smoke.
+APM 0.35.1, published 2026-11-11. After its 14-day cooldown ended on
+2026-11-25, the pin was upgraded with review (`uv add --no-sync`, then
+`task verify -- dependencies`). On 2026-11-26 with APM 0.35.1, two smoke
+attempts on a loaded host timed out at the default deadline in an `install`
+step; the third passed the full default smoke, including frozen install
+provenance verification, with no access-denied failure.
 A Windows timeout or access-denied failure is retried, not suppressed.
 
 APM 0.35.0 creates a local installation identity, separate from source and
@@ -271,7 +274,7 @@ not conflicting rules, because both copies come from the same source.
 The profile generator emits one compact APM meta-package manifest per portable
 catalog profile and two shared native packages under `profiles/native/`.
 Each profile pins its selected source-package closure and both native packages.
-Native dependency objects use `git`, `path`, `ref` and `targets` so APM 0.35.0
+Native dependency objects use `git`, `path`, `ref` and `targets` so APM 0.35.1
 selects only the provider-specific package for each target; a package's top-level
 `targets` declaration alone is not the dependency selection contract.
 The packages explicitly include `.apm/agents/`, containing the shared renderer's

@@ -102,7 +102,7 @@ For Terraform, use `iac: terraform` and omit `resource-group`. To promote a buil
 | `health-url` | string | none | Optional HTTPS URL that must answer `2xx` after deployment |
 | `protected` | boolean | `false` | Require reviewers; `prod` and `production` are always protected |
 | `bicep-version` | string | `0.49.2` | Exact Bicep CLI version |
-| `terraform-version` | string | `1.17.1` | Exact Terraform version |
+| `terraform-version` | string | `1.17.2` | Exact Terraform version |
 | `runs-on` | string | `ubuntu-24.04` | Linux runner with Bash, Python 3 and Azure CLI |
 | `timeout-minutes` | number | `60` | Plan and deploy job timeout |
 
@@ -113,7 +113,7 @@ credentials.
 
 | Variable | Required | Value |
 | --- | --- | --- |
-| `AZURE_CLIENT_ID` | yes | Client ID of this environment's app registration or user-assigned managed identity |
+| `AZURE_DEPLOY_CLIENT_ID` | yes | Client ID of this environment's **deploy** identity (app registration or user-assigned managed identity); never the image identity |
 | `AZURE_TENANT_ID` | yes | Microsoft Entra tenant ID |
 | `AZURE_SUBSCRIPTION_ID` | yes | Target subscription ID |
 | `TFSTATE_STORAGE_ACCOUNT` | Terraform | State storage account name |
@@ -230,16 +230,26 @@ extends:
   template: packages/delivery/azure-devops/extends/azure-deploy.yml@delivery
   parameters:
     environments:
-      - { name: dev, serviceConnection: azure-dev, resourceGroup: rg-app-dev }
-      - { name: test, serviceConnection: azure-test, resourceGroup: rg-app-test }
-      - { name: prod, serviceConnection: azure-prod, resourceGroup: rg-app-prod }
+    serviceConnection: azure-deploy-{environment} # the default; adapt to your naming standard
+    environments:
+      - { name: dev, resourceGroup: rg-app-dev }
+      - { name: test, resourceGroup: rg-app-test }
+      - { name: prod, resourceGroup: rg-app-prod }
 ```
+
+`serviceConnection` (default `azure-deploy-{environment}`) names each environment's
+**deploy** service connection; `{environment}` becomes the item's `name`. Organizations adapt
+it once, for example `sc-billing-{environment}-deploy`, and pass the same pattern to
+[bootstrap](bootstrap.md#split-ci-identities-and-naming) `--ado-service-connection`. The
+separate image connection (`azure-image-<environment>` by default) pushes images in the
+caller's image pipeline and is never used here.
 
 Each environment item takes:
 
 - `name`;
-- `serviceConnection`;
 - `resourceGroup` for Bicep, or `tfstateStorageAccount` for Terraform;
+- optionally, `serviceConnection`, an explicit connection name that overrides the pattern
+  for that item;
 - optionally, `parametersFile` and `healthUrl` (the same post-deploy check as GitHub's
   `health-url`).
 
@@ -353,13 +363,13 @@ jobs:
       resource-group: ${{ needs.build.outputs.resource-group }}
       container-app: ${{ needs.build.outputs.container-app }}
       image: ${{ needs.build.outputs.image }}
-      client-id: ${{ needs.build.outputs.deploy-client-id }}
+      client-id: ${{ needs.build.outputs.deployment-client-id }}
       health-url: ${{ needs.build.outputs.health-url }}
 ```
 
 The image publisher uses `AZURE_IMAGE_CLIENT_ID` for ACR push. The caller
 validates and exports the distinct `AZURE_DEPLOY_CLIENT_ID` as
-`deploy-client-id`; the reusable adapter uses that value with protected
+`deployment-client-id`; the reusable adapter uses that value with protected
 environment `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID`. These identifiers
 are not credentials.
 
@@ -373,9 +383,14 @@ reviewed Delivery repository pin. Supply `environmentName`,
 `pool: hosted` selects `ubuntu-24.04`; another `pool` value selects a
 named/self-hosted pool. Use variable-group values for the target and
 digest as appropriate. Do not put credentials in the variable group or template
-parameters; use the WIF ARM deployment service connection named
-`azure-deploy-${environmentName}`. The separate publisher connection is
-`azure-image-${environmentName}` and is not used by this deployment template.
+parameters; use the WIF ARM deployment service connection.
+`serviceConnection` is a naming pattern (default `azure-deploy-{environment}`) that must
+contain `{environment}`; the template replaces it with `environmentName` and refuses a
+pattern without it, so one environment cannot select another environment's connection.
+Organizations adapt the pattern, for example `sc-billing-{environment}-deploy`, and pass the
+same pattern to [bootstrap](bootstrap.md#split-ci-identities-and-naming)
+`--ado-service-connection`. The separate publisher connection
+(`azure-image-<environment>` by default) is not used by this deployment template.
 
 ### Platform ownership, operation and rollback
 
@@ -400,8 +415,8 @@ roles work.
 Private ACR endpoints require an in-network runner for the caller's image push.
 Private app ingress likewise requires an in-network runner for the readiness
 check. The adapter does not alter runtime settings, identity, networking, ACR
-configuration or role assignments. It does not render or run Bicep/Terraform:
-this is an image-only update path, not an IaC deployment.
+configuration or role assignments. It does not render or run IaC (Bicep or
+Terraform): this is an image-only update path.
 
 The Container Apps documentation explains that changing an image is
 revision-scoped, and `az containerapp update` in multiple-revision mode creates
@@ -483,11 +498,13 @@ Official references:
    newer run supersedes older pending ones without cancelling the running deployment. The
    lock gates only `deploy_<name>`; unlike the GitHub concurrency group, previews of separate
    runs may overlap. On prod, also add *Approvals* (disallow approving your own run).
-3. On every `azure-<env>` service connection, add *Branch control* that allows only
-   `deployBranch` and *Required template* that allows only the reviewed toolkit templates
-   (`extends/azure-deploy.yml` at the pinned commit). Put approvals on the environment, not the
-   service connection: a check on the connection gates the preview stage too, which already
-   runs only from `deployBranch`.
+3. On every deploy service connection (`azure-deploy-<env>` by default), add *Branch control*
+   that allows only `deployBranch` and *Required template* that allows only the reviewed
+   toolkit templates (`extends/azure-deploy.yml` at the pinned commit). Put approvals on the
+   environment, not the service connection: a check on the connection gates the preview stage
+   too, which already runs only from `deployBranch`. Give every image service connection
+   (`azure-image-<env>` by default) the same *Branch control* and authorize it only for the
+   image pipeline.
 4. On every environment, add *Branch control* that allows only `deployBranch`, and *Required
    template*. [Bootstrap](bootstrap.md#printed-ci-host-setup) `--emit azure-devops` prints a
    Branch control check for review.

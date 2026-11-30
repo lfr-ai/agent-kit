@@ -19,7 +19,7 @@ resources:
 extends:
   template: packages/delivery/azure-devops/extends/bun-ci.yml@delivery
   parameters:
-    bunVersion: "1.4.5"
+    bunVersion: "1.4.4"
     # Operator-reviewed archive digest; missing or invalid values fail closed.
     bunSha256: $(BUN_SHA256)
     workingDirectory: web

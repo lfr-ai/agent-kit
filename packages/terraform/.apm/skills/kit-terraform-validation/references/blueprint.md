@@ -63,7 +63,7 @@ as described in [Azure providers](azure-providers.md).
 3. `tflint --recursive` in `infra/` and, from the repository root,
    `trivy config --config infra/trivy.yaml infra` pass.
 4. The plan workflow has every `PIN_FULL_COMMIT_SHA` replaced, and each plan
-   environment defines `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, and
+   environment defines `AZURE_DEPLOY_CLIENT_ID`, `AZURE_TENANT_ID`, and
    `AZURE_SUBSCRIPTION_ID`; `prod-plan` allows only `main`.
 5. Each plan identity holds `Reader` on its subscription and
    `Storage Blob Data Reader` on its state container, nothing more.

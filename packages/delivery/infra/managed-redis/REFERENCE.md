@@ -57,16 +57,16 @@ Policy or a post-deployment check on `accessKeysAuthentication`.
 
 ## Offline checks and pins
 
-Checked tool baseline: **Bicep 0.39.26** and **Terraform 1.11.3**. Terraform
+Checked tool pins: **Bicep 0.49.2** and **Terraform 1.17.2** (declared minimum **1.11.3**). Terraform
 allows **Azure/azapi 2.x from 2.13.0**. API versions: `Microsoft.Cache` 2025-07-01,
-`Microsoft.Network` 2025-01-01 (newest in the local Bicep type index), locks
+`Microsoft.Network` 2025-01-01 (newest in the Bicep 0.39.26 type index), locks
 2020-05-01 and `Microsoft.Insights/diagnosticSettings` 2021-05-01-preview (the
 version AVM and the Container Apps composition use). No external modules,
 restore or provider download.
 
 The integration test relocates the exact source closure, then runs Bicep
 format, lint, `build`, and `build-params` for the dev and prod examples. It
-evaluates every exported guard with Bicep's native parameter evaluator,
+evaluates every exported guard with `bicep snapshot`,
 including the production rejections. Terraform runs `fmt -check` and runs
 `validate -json` / `test -no-color` against the **unchanged variables.tf
 alone** with the same positive and negative cases as Bicep.

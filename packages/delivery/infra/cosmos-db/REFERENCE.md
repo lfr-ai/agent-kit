@@ -90,7 +90,7 @@ Policy for Cosmos DB local authentication or a post-deployment check on
 
 ## Offline checks and pins
 
-Checked tool baseline: **Bicep 0.39.26** and **Terraform 1.11.3**. Terraform
+Checked tool pins: **Bicep 0.49.2** and **Terraform 1.17.2** (declared minimum **1.11.3**). Terraform
 allows **Azure/azapi 2.x from 2.13.0** with hand-written request bodies. API versions:
 
 | Resources | API version |
@@ -100,14 +100,14 @@ allows **Azure/azapi 2.x from 2.13.0** with hand-written request bodies. API ver
 | Diagnostic setting | `2021-05-01-preview` |
 | Resource lock | `2020-05-01` |
 
-`2025-10-15` is the newest GA `Microsoft.DocumentDB` version in both the local
-Bicep type index and the azapi 2.13.0 embedded schema. Newer GA versions exist
+`2025-10-15` is the newest GA `Microsoft.DocumentDB` version in both the Bicep
+0.39.26 type index and the azapi 2.13.0 embedded schema. Newer GA versions exist
 but aren't in that index; adopt one as a separate reviewed change with a
 matching Bicep upgrade. No external modules, restore or provider download.
 
 The integration test relocates the exact source closure, then runs Bicep
 format, lint, `build`, and `build-params` for the dev and prod examples. It
-evaluates every exported guard with Bicep's native parameter evaluator,
+evaluates every exported guard with `bicep snapshot`,
 including the production rejections, and checks that Bicep `guid()` and
 Terraform `uuidv5()` produce the same role-assignment name. Terraform runs
 `fmt -check` and runs `validate -json` / `test -no-color` against the

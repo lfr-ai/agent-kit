@@ -22,6 +22,7 @@ from pre_commit.clientlib import load_config
 import pytest
 import scripts.checks.conventions as conventions_module
 import scripts.verify as verify_module
+import scripts.workload as workload_module
 import yaml
 
 _ROOT = Path(__file__).resolve().parents[3]
@@ -519,7 +520,7 @@ def test_task_and_editor_interfaces_only_expose_recurring_workflows() -> None:
         "apm:smoke",
     }
     assert tasks["profiles:build"]["cmds"] == [
-        "uv run --locked python scripts/build_profiles.py --write"
+        "uv run --locked --no-sync python scripts/build_profiles.py --write"
     ]
     check = tasks["check"]["cmds"]
     assert check[0] == {"task": "format"}
@@ -781,6 +782,8 @@ def test_local_static_verification_limits_concurrency_without_skipping_gates(
     for variable in ("OneDrive", "OneDriveCommercial", "OneDriveConsumer"):
         monkeypatch.delenv(variable, raising=False)
     monkeypatch.setattr(os, "cpu_count", lambda: 8)
+    # Pin the worker count so the limit does not depend on this machine's memory.
+    monkeypatch.setenv("AGENT_KIT_TEST_WORKERS", "2")
     spec = importlib.util.spec_from_file_location(
         "_verify_static_test", verify_module.__file__
     )
@@ -1082,25 +1085,36 @@ def test_test_gate_stops_itself_before_the_hard_kill_and_reports_slow_tests() ->
 
 
 @pytest.mark.parametrize(
-    ("ci", "cpus", "workers"),
+    ("ci", "cpus", "memory_gb", "override", "workers"),
     [
-        ("true", 8, 8),
-        ("true", None, 1),
-        (None, 8, 2),
-        ("false", 8, 2),
-        (None, 3, 2),
-        (None, 1, 1),
-        (None, None, 1),
+        ("true", 8, 32, None, 8),
+        ("true", None, 32, None, 1),
+        (None, 8, 32, None, 7),
+        ("false", 8, 16, None, 4),
+        (None, 8, 4, None, 2),
+        (None, 3, None, None, 2),
+        (None, 1, 32, None, 1),
+        (None, None, None, None, 1),
+        (None, 8, 32, "3", 3),
+        ("true", 8, 32, "12", 12),
     ],
 )
 def test_test_gate_sizes_workers_by_machine_kind(
-    monkeypatch: pytest.MonkeyPatch, ci: str | None, cpus: int | None, workers: int
+    monkeypatch: pytest.MonkeyPatch,
+    ci: str | None,
+    cpus: int | None,
+    memory_gb: int | None,
+    override: str | None,
+    workers: int,
 ) -> None:
-    """Local runs use at most two workers; CI uses all available CPUs."""
-    if ci is None:
-        monkeypatch.delenv("CI", raising=False)
-    else:
-        monkeypatch.setenv("CI", ci)
+    """Local runs leave a CPU and memory for the editor; CI uses every CPU."""
+    for name, value in (("CI", ci), (workload_module.TEST_WORKERS_ENV, override)):
+        if value is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, value)
+    memory = None if memory_gb is None else memory_gb << 30
+    monkeypatch.setattr(workload_module, "physical_memory_bytes", lambda: memory)
     monkeypatch.setattr(os, "cpu_count", lambda: cpus)
 
     namespace = runpy.run_path(str(Path(verify_module.__file__)))
@@ -1124,4 +1138,3 @@ def test_test_gate_sizes_workers_by_machine_kind(
     command = commands[0]
     assert command[1:3] == ["-m", "pytest"], f"expected pytest, got {command}"
     assert f"--numprocesses={workers}" in command
-    assert f"--maxprocesses={workers}" in command

@@ -22,7 +22,7 @@ python packages/delivery/scripts/bootstrap_azure.py `
   --resource-group example-workload-dev `
   --identity-resource-group example-identities-dev `
   --location westeurope `
-  --identity-name example-ci `
+  --identity-name example-deploy-dev `
   --ci-host github `
   --issuer https://token.actions.githubusercontent.com `
   --subject repo:example/repository:environment:dev `
@@ -52,6 +52,32 @@ UUID. Separated groups use assignment UUIDs derived from identity, role and
 workload scope.
 Optional `--emit {github,azure-devops}` additionally prints CI-host setup
 commands; see [Printed CI-host setup](#printed-ci-host-setup).
+
+### Split CI identities and naming
+
+Each environment uses two least-privilege CI identities, bootstrapped by two
+runs with different `--identity-name` values:
+
+| `--purpose` | Use | GitHub variable | Default Azure DevOps service connection | Access |
+| --- | --- | --- | --- | --- |
+| `deploy` (default) | IaC preview/apply and Container App updates | `AZURE_DEPLOY_CLIENT_ID` | `azure-deploy-<environment>` | `read` or `deploy` |
+| `image` | Image build and ACR push only | `AZURE_IMAGE_CLIENT_ID` | `azure-image-<environment>` | `read` only; refused with `deploy` |
+
+The image identity never gets Contributor. It gets AcrPush on the environment's
+registry from the starter's `imagePushPrincipalId` (`image_push_principal_id`)
+parameter, which the deploy identity's constrained RBAC administrator role may
+assign, or from a platform team for an existing registry. Set that parameter to
+the image identity's **principal (object) ID** from `--apply` output.
+
+Organizations choose their own names. `--identity-name` is always explicit, for
+example `billing-deploy-dev` and `billing-image-dev`. `--ado-service-connection`
+is a naming pattern in which `{environment}` becomes `--ado-environment`, for
+example `sc-billing-{environment}-deploy`; it defaults to
+`azure-<purpose>-{environment}`. Pass the same pattern to the pipeline
+templates' `serviceConnection` parameter ([deploy.md](deploy.md)) so the emitted
+connection and the pipeline agree. GitHub variable names are the workflow
+contract and are not renamed. Federated credential names (below) are scoped to
+one identity, so they stay fixed and keep reruns idempotent.
 
 ### Federated credentials
 
@@ -146,7 +172,7 @@ yourself as an authorized operator.
 | `--deploy-branch` | Branch name allowed to deploy in the printed commands; default `main` |
 | `--ado-organization` | `https://dev.azure.com/<organization>` URL; required for `azure-devops` |
 | `--ado-project`, `--ado-environment` | Project and pipeline environment names; required for `azure-devops` |
-| `--ado-service-connection` | Service connection name; defaults to `--identity-name` |
+| `--ado-service-connection` | Service connection naming pattern; `{environment}` becomes `--ado-environment`; default `azure-<purpose>-{environment}` |
 
 The `--ado-*` flags are refused without `--emit azure-devops`, and `--emit` must
 match `--ci-host`.
@@ -156,8 +182,13 @@ match `--ci-host`.
 
 - set the environment's deployment branch policy to custom branches and add
   `--deploy-branch`;
-- set `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID` as
+- set `AZURE_DEPLOY_CLIENT_ID` (`--purpose deploy`) or `AZURE_IMAGE_CLIENT_ID`
+  (`--purpose image`), plus `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID`, as
   environment variables.
+
+A run sets only its own identity's client ID variable, never a placeholder for
+the other identity, so it cannot overwrite the companion's value; run the
+bootstrap once per purpose.
 
 Branch and tag subjects, accepted only with `--access read`, get no commands. The
 environment `PUT` replaces existing protection settings, so merge it with existing
@@ -383,10 +414,11 @@ az role assignment create `
   principal type, not the principal. The CI identity can grant itself, or a
   service principal it controls, any `DELEGABLE_ROLES` role in the group, such as
   Key Vault Secrets User or Storage Blob Data Contributor. The condition does not
-  exclude the identity's own principal ID because the starter grants its deploy
-  identity AcrPush on the registry it creates, and an exclusion would deny that
-  assignment. Where self-delegation matters, pre-assign the template roles and
-  use `read`. Alert on `roleAssignments/write`.
+  exclude the identity's own principal ID, so earlier starters that granted the
+  deploy identity AcrPush keep deploying; the current starter grants AcrPush only
+  to the separate image identity (`imagePushPrincipalId`). Where self-delegation
+  matters, pre-assign the template roles and use `read`. Alert on
+  `roleAssignments/write`.
 - **Service-native grants and keys.** Contributor can create Cosmos DB SQL role
   assignments and Managed Redis access-policy assignments for any principal, and
   can re-enable local authentication, shared keys or the registry admin user and

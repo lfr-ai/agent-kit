@@ -22,6 +22,7 @@ _FILES = (
     ".github/workflows/delivery-bicep-check.yml",
     ".github/workflows/delivery-terraform-check.yml",
     ".github/workflows/delivery-azure-deploy.yml",
+    ".github/workflows/delivery-existing-container-app.yml",
     "packages/delivery/actions/python-check/action.yml",
     ".github/rulesets/main.json",
     ".github/rulesets/release-tags.json",
@@ -101,7 +102,7 @@ def test_approved_governance_contract_passes(governed_root: Path) -> None:
             "uses: $/packages/delivery/actions/python-check",
             "continue-on-error: true\n        uses: $/packages/delivery/actions/python-check",
         ),
-        ('uv-version: "0.13.3"', 'uv-version: "0.13.3"\n          task: help'),
+        ('uv-version: "0.13.8"', 'uv-version: "0.13.8"\n          task: help'),
     ],
 )
 def test_toolkit_delivery_check_cannot_be_retargeted_or_skipped(
@@ -137,6 +138,7 @@ def test_missing_source_bound_action_fails(governed_root: Path) -> None:
         "delivery-bicep-check.yml",
         "delivery-terraform-check.yml",
         "delivery-azure-deploy.yml",
+        "delivery-existing-container-app.yml",
     ],
 )
 @pytest.mark.parametrize(
@@ -516,6 +518,7 @@ def test_release_upload_uses_the_verified_flat_stage(governed_root: Path) -> Non
         ("main.json", '"type": "copilot_code_review"', '"type": "removed_review"'),
         ("main.json", '"type": "code_scanning"', '"type": "removed_scanning"'),
         ("release-tags.json", '{ "type": "update" }', '{ "type": "creation" }'),
+        ("release-tags.json", ', "refs/tags/delivery-v*"', ""),
     ],
 )
 def test_weakened_ruleset_is_rejected(

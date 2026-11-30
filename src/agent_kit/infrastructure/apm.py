@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Final
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-APM_VERSION: Final[str] = "0.35.0"
+APM_VERSION: Final[str] = "0.35.1"
 APM_ENVIRONMENT_FLAGS: Final[Mapping[str, str]] = MappingProxyType(
     {"APM_NO_SCRIPTS": "1", "APM_NON_INTERACTIVE": "1"}
 )

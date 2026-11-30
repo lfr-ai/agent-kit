@@ -3,6 +3,7 @@
 from pathlib import Path
 import re
 
+from copier import Settings
 import pytest
 from tests.integration.starter.rendering import Renders
 import yaml
@@ -11,7 +12,11 @@ _COMMIT = "1234567890abcdef1234567890abcdef12345678"
 
 
 def _render(
-    renders: Renders, *, ci: str, deployment_target: str | None = None, **answers: object
+    renders: Renders,
+    *,
+    ci: str,
+    deployment_target: str | None = None,
+    **answers: object,
 ) -> Path:
     data: dict[str, object] = {
         "service": "api",
@@ -53,7 +58,8 @@ def test_default_api_does_not_generate_existing_container_app_deployment(
     assert not (project / "infra").exists(), "Default API output must have no IaC"
     if ci == "github":
         workflows = _github_workflows(project)
-        assert "ci" in workflows and "image" in workflows
+        assert "ci" in workflows
+        assert "image" in workflows
         assert "deploy" not in workflows, (
             "The default GitHub API render must not add a deployment workflow"
         )
@@ -80,7 +86,10 @@ def _assert_existing_app_only(project: Path, delivery_text: str) -> None:
     assert not any(term in lowered for term in forbidden_provisioning), (
         "Deployment may update an existing app only; it must not provision platform resources"
     )
-    assert "sha256" in lowered and "digest" in lowered, (
+    assert "sha256" in lowered, (
+        "The deployment path must consume a content-addressed image digest"
+    )
+    assert "digest" in lowered, (
         "The deployment path must consume a content-addressed image digest"
     )
     assert ":latest" not in lowered, "Deployment must not select a mutable latest tag"
@@ -111,26 +120,45 @@ def test_existing_container_app_github_delivery_uses_protected_environment_and_d
     assert re.search(rf"agent-kit/.+@{_COMMIT}\b", delivery), (
         "Shared delivery references must pin the reviewed toolkit commit"
     )
-    assert "acr" in image.lower() and "azure/login@" in image, (
+    assert "acr" in image.lower(), (
         "Image publishing must authenticate to the existing ACR with a pinned action"
     )
-    assert "AZURE_IMAGE_CLIENT_ID" in image and "AZURE_DEPLOY_CLIENT_ID" in image, (
+    assert "azure/login@" in image, (
+        "Image publishing must authenticate to the existing ACR with a pinned action"
+    )
+    assert "AZURE_IMAGE_CLIENT_ID" in image, (
         "Image publishing and app updates must use separately scoped identities"
     )
-    assert "deployment-client-id" in image and "client-id" in deploy, (
+    assert "AZURE_DEPLOY_CLIENT_ID" in image, (
+        "Image publishing and app updates must use separately scoped identities"
+    )
+    assert "deployment-client-id" in image, (
+        "Only the deployment identity should be passed to the app-update workflow"
+    )
+    assert "client-id" in deploy, (
         "Only the deployment identity should be passed to the app-update workflow"
     )
     assert "environment" in deploy.lower(), (
         "GitHub deployment configuration must be scoped to a protected environment"
     )
-    assert "vars." in deploy or "secrets." in deploy, (
-        "GitHub target settings must come from environment-scoped configuration"
+    # Environment vars resolve only in a job bound to that environment: image.yml.
+    assert "vars.AZURE_CONTAINER_APP" in image, (
+        "GitHub target settings must come from environment-scoped variables"
     )
-    assert "sha256" in image.lower() and "digest" in image.lower(), (
+    assert "secrets." not in delivery, (
+        "GitHub target settings must come from environment-scoped variables"
+    )
+    assert "sha256" in image.lower(), (
         "The image path must validate or produce a sha256 image digest"
     )
-    assert "containerapp" in deploy.lower() and "image" in deploy.lower(), (
-        "The deploy path must update the existing Container App image"
+    assert "digest" in image.lower(), (
+        "The image path must validate or produce a sha256 image digest"
+    )
+    assert "delivery-existing-container-app.yml@" in deploy, (
+        "The deploy path must delegate the image update to the shared workflow"
+    )
+    assert "needs.image.outputs.image" in deploy, (
+        "The deploy path must pass the published digest image to the update"
     )
     _assert_existing_app_only(project, delivery)
 
@@ -157,19 +185,40 @@ def test_existing_container_app_azure_devops_delivery_uses_variable_group_and_di
     assert _COMMIT in delivery, (
         "Azure DevOps delivery-template references must pin the reviewed toolkit commit"
     )
-    assert "acr" in image.lower() and "AzureCLI@2" in image, (
+    assert "acr" in image.lower(), (
         "Image publishing must authenticate to the existing ACR"
     )
-    assert "azure-image-" in image and "azure-deploy-" in deploy, (
+    assert "AzureCLI@2" in image, (
+        "Image publishing must authenticate to the existing ACR"
+    )
+    assert "azure-image-" in image, (
         "Image publishing and app updates must use separate service connections"
     )
-    assert "group" in deploy.lower() and "serviceconnection" in deploy.lower(), (
+    assert "azure-deploy-" in deploy, (
+        "Image publishing and app updates must use separate service connections"
+    )
+    pipeline = pipelines["deploy"]
+    assert isinstance(pipeline, dict), "The deploy pipeline must be a YAML mapping"
+    deploy_parameters = pipeline["extends"]["parameters"]
+    assert deploy_parameters["serviceConnection"] == "azure-deploy-{environment}", (
+        "The deploy connection must come from the per-environment naming pattern"
+    )
+    assert "group" in deploy.lower(), (
         "ADO target settings must be supplied by a variable group and service connection"
     )
-    assert "sha256" in image.lower() and "digest" in image.lower(), (
+    assert "serviceconnection" in deploy.lower(), (
+        "ADO target settings must be supplied by a variable group and service connection"
+    )
+    assert "sha256" in image.lower(), (
         "The image pipeline must produce and validate a sha256 digest"
     )
-    assert "containerapp" in deploy.lower() and "image" in deploy.lower(), (
+    assert "digest" in image.lower(), (
+        "The image pipeline must produce and validate a sha256 digest"
+    )
+    assert "containerapp" in deploy.lower(), (
+        "The deploy pipeline must update the existing Container App image"
+    )
+    assert "image" in deploy.lower(), (
         "The deploy pipeline must update the existing Container App image"
     )
     _assert_existing_app_only(project, delivery)
@@ -210,7 +259,7 @@ def test_existing_container_app_rejects_invalid_target_combinations(
 
 
 def test_existing_container_app_rejects_non_api_projects(renders: Renders) -> None:
-    with pytest.raises(ValueError, match="requires service=api"):
+    with pytest.raises(ValueError, match="existing-container-app requires service=api"):
         renders.shared(
             {
                 "kind": "frontend",
@@ -220,3 +269,36 @@ def test_existing_container_app_rejects_non_api_projects(renders: Renders) -> No
                 "kit_commit": _COMMIT,
             }
         )
+
+
+@pytest.mark.parametrize(
+    ("defaults", "answers", "message"),
+    [
+        (
+            {"deployment_target": "existing-container-app"},
+            {"iac": "bicep"},
+            "existing-container-app requires iac=none",
+        ),
+        (
+            {"deployment_target": "existing-container-app"},
+            {"kind": "frontend", "service": "none", "web": "react"},
+            "existing-container-app requires service=api",
+        ),
+        ({"cache": "redis"}, {"iac": "bicep"}, "Azure Redis Entra"),
+    ],
+)
+def test_hidden_answers_from_user_settings_are_still_validated(
+    renders: Renders,
+    defaults: dict[str, str],
+    answers: dict[str, str],
+    message: str,
+) -> None:
+    """Copier skips validators of hidden questions, so kit_commit re-checks them."""
+    data = {"service": "api", "kit_commit": _COMMIT, **answers}
+    with pytest.raises(ValueError, match=message):
+        renders.shared(data, settings=Settings(defaults=defaults))
+
+
+def test_computed_deploys_answer_cannot_be_overridden(renders: Renders) -> None:
+    with pytest.raises(ValueError, match="deploys is computed"):
+        _render(renders, ci="github", deploys=True)

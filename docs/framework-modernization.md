@@ -664,7 +664,7 @@ See the [source register](sources.md#framework-and-browser-review-2026-11-24).
 The retrieval did not establish the complete DRF 3.18 release-note bodies,
 Ansible's full support matrix/Vault pages, or an ACA universal ingress body/rate
 limit. No MCP server was started or authenticated to conduct this research.
-Current APM documentation describes newer releases too; the pinned 0.35.0 CLI
+Current APM documentation describes newer releases too; the pinned 0.35.1 CLI
 and its actual tests remain the compatibility authority for this checkout.
 
 ## Verification contract

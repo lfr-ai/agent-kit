@@ -6,7 +6,7 @@
   and do not need an Agent Kit Python package or executable.
 - Toolkit version: 0.1.0, pre-release adoption baseline.
 - Package manager: uv; commit `uv.lock`. Task owns local and CI gates.
-- Python: 3.13 baseline. Maintainer APM CLI: `apm-cli==0.35.0` in the dev group.
+- Python: 3.13 baseline. Maintainer APM CLI: `apm-cli==0.35.1` in the dev group.
 - Agent Kit's own CLI is retired. The internal
   [APM adapter](src/agent_kit/infrastructure/apm.py) invokes Microsoft's
   external `apm` executable for maintainer policy and audit checks; it is not
@@ -37,7 +37,7 @@ Development loop, cheapest first:
 | While iterating | One test file or node | `task test -- <path>` |
 | Before committing | Format and lint fixes, ty, import contracts, unit and property tests not marked `slow` | `task check` |
 | `git commit` | File-scoped hygiene, secrets, Ruff, commit message | pre-commit hooks |
-| `git push` | Every static gate (ty, imports, contracts, pins, drift, docs; at most two at once locally), duplication report (never fails), links | pre-push hooks (`task verify -- static`) |
+| `git push` | Every static gate (ty, imports, contracts, pins, drift, docs; as many at once as test workers), duplication report (never fails), links | pre-push hooks (`task verify -- static`) |
 | Before handoff and in CI | Lock check, every static gate, every test tier including `slow`, coverage | `task verify` |
 
 - `task check`: the fast inner loop; it may rewrite formatting and skips
@@ -84,7 +84,8 @@ Development loop, cheapest first:
   `task verify -- tests` adds branch coverage. Test tiers are described in
   [tests/README.md](tests/README.md).
 - Verification, test-running pytest controllers and APM smoke share a workload
-  queue; see [tests/README.md](tests/README.md#running).
+  queue and size workers by CPUs and memory (`AGENT_KIT_TEST_WORKERS`
+  overrides); see [tests/README.md](tests/README.md#running).
 - For one small test file, `task test -- <path> -n 0` avoids parallel-worker
   startup; `--lf` reruns previous failures. Use the default parallel run for
   broader coverage. Do not run full verification, the interpreter matrix and

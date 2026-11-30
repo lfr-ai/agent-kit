@@ -785,7 +785,9 @@ def test_deploy_inputs_fail_closed_before_any_output(
         pytest.param({"TFSTATE_STORAGE_ACCOUNT": ""}, None, id="bicep-needs-no-state"),
         pytest.param({"IAC": "terraform"}, None, id="terraform"),
         pytest.param({"PREVIEWED_SUBSCRIPTION": GUID}, None, id="same-subscription"),
-        pytest.param({"ARM_CLIENT_ID": ""}, "AZURE_CLIENT_ID", id="missing-client"),
+        pytest.param(
+            {"ARM_CLIENT_ID": ""}, "AZURE_DEPLOY_CLIENT_ID", id="missing-client"
+        ),
         pytest.param({"ARM_TENANT_ID": "tenant"}, "AZURE_TENANT_ID", id="bad-tenant"),
         pytest.param(
             {"ARM_SUBSCRIPTION_ID": ""},
@@ -1347,4 +1349,171 @@ def reviewer_check(
         text=True,
         timeout=_PROCESS_TIMEOUT_SECONDS,
         check=False,
+    )
+
+
+def existing_app_ado_env(**changes: str) -> dict[str, str]:
+    return {
+        "BUILD_SOURCEBRANCH": "refs/heads/main",
+        "BUILD_REASON": "Manual",
+        # Azure Pipelines leaves undefined macros unexpanded on non-PR runs.
+        "PULL_REQUEST_ID": "$(System.PullRequest.PullRequestId)",
+        "DEPLOY_BRANCH": "refs/heads/main",
+        "ENVIRONMENT": "dev",
+        "SERVICE_CONNECTION_NAMING": "azure-deploy-{environment}",
+        "SERVICE_CONNECTION": "azure-deploy-dev",
+        "REGISTRY": "registry.azurecr.io",
+        "RESOURCE_GROUP": "rg-app-dev",
+        "CONTAINER_APP": "app-dev",
+        "IMAGE": "registry.azurecr.io/app@sha256:" + "a" * 64,
+        "HEALTH_URL": "https://app.example/health",
+        **changes,
+    }
+
+
+EXISTING_APP_ADO: Final[str] = "azure-devops/extends/azure-existing-container-app.yml"
+
+
+@pytest.mark.parametrize(
+    ("reason", "passes"),
+    [("Manual", True), ("PullRequest", False)],
+    ids=["manual-main", "pull-request"],
+)
+def test_existing_app_ado_validation_accepts_manual_main_only(
+    bash: str, tmp_path: Path, reason: str, *, passes: bool
+) -> None:
+    body = script(EXISTING_APP_ADO, "Validate deployment inputs")
+    result = run(bash, body, tmp_path, existing_app_ado_env(BUILD_REASON=reason))
+    assert (result.returncode == 0) is passes, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize(
+    ("changes", "error"),
+    [
+        pytest.param({}, None, id="default"),
+        pytest.param(
+            {
+                "SERVICE_CONNECTION_NAMING": "sc-billing-{environment}-deploy",
+                "SERVICE_CONNECTION": "sc-billing-dev-deploy",
+            },
+            None,
+            id="org-pattern",
+        ),
+        pytest.param(
+            {
+                "SERVICE_CONNECTION_NAMING": "azure-deploy-dev",
+                "SERVICE_CONNECTION": "azure-deploy-dev",
+            },
+            "serviceConnection must contain {environment}",
+            id="literal-name",
+        ),
+        pytest.param(
+            {"SERVICE_CONNECTION": "azure-deploy-prod"},
+            "must resolve to this environment's deploy connection",
+            id="other-environment",
+        ),
+        pytest.param(
+            {
+                "SERVICE_CONNECTION_NAMING": "sc-{environment}-deploy",
+                "SERVICE_CONNECTION": "azure-deploy-dev",
+            },
+            "must resolve to this environment's deploy connection",
+            id="pattern-mismatch",
+        ),
+        pytest.param(
+            {
+                "SERVICE_CONNECTION_NAMING": "sc;{environment}",
+                "SERVICE_CONNECTION": "sc;dev",
+            },
+            "must be a valid service connection name",
+            id="bad-characters",
+        ),
+    ],
+)
+def test_existing_app_ado_validation_uses_configured_connection_name(
+    bash: str, tmp_path: Path, changes: dict[str, str], error: str | None
+) -> None:
+    body = script(EXISTING_APP_ADO, "Validate deployment inputs")
+    result = run(bash, body, tmp_path, existing_app_ado_env(**changes))
+    output = result.stdout + result.stderr
+    if error is None:
+        assert result.returncode == 0, output
+    else:
+        assert result.returncode != 0, output
+        assert error in output
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [None, "CLIENT_ID", "AZURE_TENANT_ID", "AZURE_SUBSCRIPTION_ID"],
+    ids=["valid", "client-id", "tenant", "subscription"],
+)
+def test_existing_app_github_validation_requires_azure_guids(
+    bash: str, tmp_path: Path, invalid: str | None
+) -> None:
+    body = script("workflows/delivery-existing-container-app.yml", "Validate inputs")
+    github_env = tmp_path / "github.env"
+    github_env.write_text("", encoding="utf-8")
+    env = {
+        "ENVIRONMENT": "dev",
+        "IMAGE": "registry.azurecr.io/app@sha256:" + "a" * 64,
+        "RESOURCE_GROUP": "rg-app-dev",
+        "CONTAINER_APP": "app-dev",
+        "ACR_LOGIN_SERVER": "registry.azurecr.io",
+        "HEALTH_URL": "https://app.example/health",
+        "CLIENT_ID": GUID,
+        "AZURE_TENANT_ID": GUID,
+        "AZURE_SUBSCRIPTION_ID": GUID,
+        "EVENT_NAME": "workflow_dispatch",
+        "REF_NAME": "refs/heads/main",
+        "HEAD_REPOSITORY": "owner/app",
+        "GITHUB_REPOSITORY": "owner/app",
+        "RUNNER_TEMP": tmp_path.as_posix(),
+        "GITHUB_ENV": github_env.as_posix(),
+    }
+    if invalid is not None:
+        env[invalid] = "not-a-guid"
+    result = run(bash, body, tmp_path, env)
+    output = result.stdout + result.stderr
+    recorded = github_env.read_text(encoding="utf-8")
+    if invalid is None:
+        assert result.returncode == 0, output
+        # The Azure CLI profile is job-scoped, so no credential outlives the job.
+        assert recorded == f"AZURE_CONFIG_DIR={tmp_path.as_posix()}/azure-cli\n"
+    else:
+        assert result.returncode != 0, output
+        assert (
+            "::error::client-id, AZURE_TENANT_ID and AZURE_SUBSCRIPTION_ID "
+            "must be Azure GUIDs"
+        ) in output
+        assert recorded == ""
+
+
+def test_existing_app_github_validation_rejects_fork_runs(
+    bash: str, tmp_path: Path
+) -> None:
+    body = script("workflows/delivery-existing-container-app.yml", "Validate inputs")
+    env = {
+        "ENVIRONMENT": "dev",
+        "IMAGE": "registry.azurecr.io/app@sha256:" + "a" * 64,
+        "RESOURCE_GROUP": "rg-app-dev",
+        "CONTAINER_APP": "app-dev",
+        "ACR_LOGIN_SERVER": "registry.azurecr.io",
+        "HEALTH_URL": "https://app.example/health",
+        "CLIENT_ID": GUID,
+        "AZURE_TENANT_ID": GUID,
+        "AZURE_SUBSCRIPTION_ID": GUID,
+        "EVENT_NAME": "workflow_run",
+        # workflow_run executes on the default branch even when a fork triggered it.
+        "REF_NAME": "refs/heads/main",
+        "HEAD_REPOSITORY": "fork/app",
+        "GITHUB_REPOSITORY": "owner/app",
+        "RUNNER_TEMP": tmp_path.as_posix(),
+        "GITHUB_ENV": (tmp_path / "github.env").as_posix(),
+    }
+    result = run(bash, body, tmp_path, env)
+
+    assert result.returncode != 0
+    assert "Runs started from fork fork/app must not deploy" in (
+        result.stdout + result.stderr
     )

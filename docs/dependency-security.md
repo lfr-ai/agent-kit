@@ -164,7 +164,7 @@ is the shared [check_pins.py](../packages/shared/.apm/skills/kit-verify-change/a
 | --- | --- | --- |
 | Development tools | `==` in `pyproject.toml` dependency groups, hashed in `uv.lock` | Dependabot `uv` |
 | Published dependency (PyYAML) | Bounded range for consumers; `uv.lock` pins the tested build | Dependabot `uv` |
-| Build backend | `uv_build==0.13.3` in both packages; it has no dependencies, so the pin is the whole build toolchain | Manual review with the CI uv pin and `required-version`; Dependabot ignores it |
+| Build backend | `uv_build==0.13.8` in both packages; it has no dependencies, so the pin is the whole build toolchain | Manual review with the CI uv pin and `required-version`; Dependabot ignores it |
 | tox provisioning | `==` matching the lock | Manual with the lock |
 | JavaScript tooling | Exact `package.json` version and integrity-hashed `bun.lock`; scripts disabled | Dependabot `bun` |
 | GitHub Actions | Full commit SHA with version comment; same-repository calls use `$/` | Dependabot `github-actions` |

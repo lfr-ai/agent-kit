@@ -97,3 +97,56 @@ def test_hung_taskkill_still_kills_the_tool(monkeypatch: pytest.MonkeyPatch) -> 
         finally:
             process.kill()
     assert [command[0] for command in calls] == [str(iac._TASKKILL)]
+
+
+@pytest.mark.parametrize(
+    ("reported", "fails"),
+    [
+        ("Bicep CLI version 0.39.26 (1e90b06e40)", True),
+        ("Bicep CLI version 0.49.1 (0000000000)", True),
+        ("not a version", True),
+        ("Bicep CLI version 0.49.2 (b34271ac51)", False),
+        ("Bicep CLI version 1.0.0 (0000000000)", False),
+    ],
+)
+def test_bicep_below_the_pinned_floor_fails(
+    monkeypatch: pytest.MonkeyPatch, reported: str, *, fails: bool
+) -> None:
+    monkeypatch.setattr(iac.shutil, "which", lambda _: "bicep-under-test")
+    monkeypatch.setattr(iac, "_bicep_version", lambda _: reported)
+    if fails:
+        with pytest.raises(
+            pytest.fail.Exception, match=r"requires pinned Bicep >= 0\.49\.2; found"
+        ):
+            iac.executable("bicep")
+    else:
+        assert iac.executable("bicep") == "bicep-under-test"
+
+
+def test_snapshot_success_without_outputs_fails_loudly(tmp_path: Path) -> None:
+    def run(
+        _name: str, workdir: Path, *arguments: str
+    ) -> subprocess.CompletedProcess[str]:
+        # Like experimental 0.39 snapshots: exit 0 with a snapshot and no outputs.
+        parameters = workdir / arguments[1]
+        parameters.with_name(f"{parameters.stem}.snapshot.json").write_text(
+            "{}", encoding="utf-8"
+        )
+        return subprocess.CompletedProcess(arguments, 0, "", "")
+
+    with pytest.raises(
+        AssertionError, match=r"succeeded without outputs for \['case0'\]"
+    ):
+        iac.evaluate(tmp_path, run, "", {"case0": "true"}, "accepted")
+    assert not list(tmp_path.glob("*.snapshot.json"))
+
+
+def test_snapshot_success_without_a_snapshot_file_fails_loudly(tmp_path: Path) -> None:
+    def bound(
+        _name: str, _workdir: Path, *arguments: str
+    ) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(arguments, 0, "", "")
+
+    (tmp_path / "accepted.bicepparam").write_text("", encoding="utf-8")
+    with pytest.raises(AssertionError, match=r"wrote no accepted\.snapshot\.json"):
+        iac.snapshot(tmp_path, bound, "accepted.bicepparam")

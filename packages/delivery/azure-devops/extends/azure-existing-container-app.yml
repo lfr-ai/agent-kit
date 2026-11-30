@@ -3,8 +3,12 @@
 parameters:
   - name: environmentName
     type: string
+  # Deploy-identity connection naming; {environment} becomes environmentName, so each
+  # environment selects only its own connection. Use your naming standard, for example
+  # sc-billing-{environment}-deploy.
   - name: serviceConnection
     type: string
+    default: azure-deploy-{environment}
   - name: registry
     type: string
   - name: resourceGroup
@@ -59,12 +63,16 @@ stages:
                       fail "deployBranch must remain refs/heads/main"
                     [[ "$BUILD_SOURCEBRANCH" == "$DEPLOY_BRANCH" ]] ||
                       fail "Only refs/heads/main may deploy"
-                    [[ "$BUILD_REASON" != PullRequest && -z "$PULL_REQUEST_ID" ]] ||
+                    [[ "$BUILD_REASON" != PullRequest ]] ||
                       fail "Pull-request runs must not deploy"
                     [[ "$ENVIRONMENT" =~ $name_pattern ]] ||
                       fail "environment must be 1-32 lowercase letters, digits, '-' or '_'"
-                    [[ "$SERVICE_CONNECTION" == "azure-deploy-${ENVIRONMENT}" ]] ||
-                      fail "serviceConnection must select this environment's azure-deploy connection"
+                    [[ "$SERVICE_CONNECTION_NAMING" == *'{environment}'* ]] ||
+                      fail "serviceConnection must contain {environment} so each environment selects its own connection"
+                    [[ "$SERVICE_CONNECTION" == "${SERVICE_CONNECTION_NAMING//'{environment}'/$ENVIRONMENT}" ]] ||
+                      fail "serviceConnection must resolve to this environment's deploy connection"
+                    [[ "$SERVICE_CONNECTION" =~ ^[A-Za-z0-9][A-Za-z0-9\ ._-]{0,63}$ ]] ||
+                      fail "serviceConnection must be a valid service connection name"
                     [[ "$RESOURCE_GROUP" =~ $group_pattern ]] ||
                       fail "resourceGroup must be a valid existing resource group name"
                     [[ "$CONTAINER_APP" =~ $app_pattern ]] ||
@@ -82,10 +90,12 @@ stages:
                   env:
                     BUILD_SOURCEBRANCH: $(Build.SourceBranch)
                     BUILD_REASON: $(Build.Reason)
-                    PULL_REQUEST_ID: $(System.PullRequest.PullRequestId)
                     DEPLOY_BRANCH: ${{ parameters.deployBranch }}
                     ENVIRONMENT: ${{ parameters.environmentName }}
-                    SERVICE_CONNECTION: ${{ parameters.serviceConnection }}
+                    SERVICE_CONNECTION_NAMING: ${{ parameters.serviceConnection }}
+                    SERVICE_CONNECTION: >-
+                      ${{ replace(parameters.serviceConnection,
+                      '{environment}', parameters.environmentName) }}
                     REGISTRY: ${{ parameters.registry }}
                     RESOURCE_GROUP: ${{ parameters.resourceGroup }}
                     CONTAINER_APP: ${{ parameters.containerApp }}
@@ -95,7 +105,9 @@ stages:
                 - task: AzureCLI@2
                   displayName: Verify existing app and update image
                   inputs:
-                    azureSubscription: ${{ parameters.serviceConnection }}
+                    azureSubscription: >-
+                      ${{ replace(parameters.serviceConnection,
+                      '{environment}', parameters.environmentName) }}
                     addSpnToEnvironment: false
                     scriptType: bash
                     scriptLocation: inlineScript
@@ -134,7 +146,8 @@ stages:
                       fi
                       if (( attempt < 10 )); then sleep 15; fi
                     done
-                    echo "##vso[task.logissue type=error]Existing Container App did not become healthy within the bounded readiness window"
+                    echo "##vso[task.logissue type=error]Existing Container App did not become healthy" \
+                      "within the bounded readiness window"
                     exit 1
                   displayName: Check health
                   env:

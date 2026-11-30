@@ -48,7 +48,9 @@ concurrency:
 jobs:
   deploy:
     name: Update existing Container App
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && github.event_name != 'pull_request_target'
+    if: >-
+      github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+      && github.event_name != 'pull_request_target'
     runs-on: ${{ inputs.runs-on }}
     timeout-minutes: 10
     environment:
@@ -73,6 +75,9 @@ jobs:
           AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
           EVENT_NAME: ${{ github.event_name }}
           REF_NAME: ${{ github.ref }}
+          HEAD_REPOSITORY: >-
+            ${{ github.event.pull_request.head.repo.full_name
+            || github.event.workflow_run.head_repository.full_name || github.repository }}
         run: |
           set -euo pipefail
           fail() { echo "::error::$1"; exit 1; }
@@ -84,6 +89,8 @@ jobs:
           [[ "$REF_NAME" == refs/heads/main ]] || fail "Only refs/heads/main may deploy"
           [[ "$EVENT_NAME" != pull_request && "$EVENT_NAME" != pull_request_target ]] ||
             fail "Pull-request runs must not deploy"
+          [[ "$HEAD_REPOSITORY" == "$GITHUB_REPOSITORY" ]] ||
+            fail "Runs started from fork ${HEAD_REPOSITORY} must not deploy"
           [[ "$ENVIRONMENT" =~ $name_pattern ]] ||
             fail "environment must be 1-32 lowercase letters, digits, '-' or '_'"
           [[ "$RESOURCE_GROUP" =~ $group_pattern ]] ||
@@ -99,8 +106,12 @@ jobs:
             fail "image registry must match registry"
           [[ "$HEALTH_URL" =~ ^https://[^[:space:]@]+$ ]] ||
             fail "health-url must be an HTTPS URL without embedded credentials"
-          [[ -n "$CLIENT_ID" && -n "$AZURE_TENANT_ID" && -n "$AZURE_SUBSCRIPTION_ID" ]] ||
-            fail "Protected environment must define the Azure OIDC identity variables"
+          guid_pattern='^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$'
+          [[ "$CLIENT_ID" =~ $guid_pattern && "$AZURE_TENANT_ID" =~ $guid_pattern &&
+            "$AZURE_SUBSCRIPTION_ID" =~ $guid_pattern ]] ||
+            fail "client-id, AZURE_TENANT_ID and AZURE_SUBSCRIPTION_ID must be Azure GUIDs"
+          # Job-scoped Azure CLI profile: credentials never persist on self-hosted runners.
+          echo "AZURE_CONFIG_DIR=${RUNNER_TEMP}/azure-cli" >> "$GITHUB_ENV"
 
       - name: Azure login
         uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0

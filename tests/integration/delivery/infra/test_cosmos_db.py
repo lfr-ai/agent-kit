@@ -407,14 +407,14 @@ def test_bicep_network_operations_and_contract(relocated: Path) -> None:
     ("pattern", "replacement", "error"),
     [
         (
-            r"requirePrivateEndpoint\(stage, \{.*?\}\)",
-            "requirePrivateEndpoint(stage, null)",
+            r"param privateEndpoint = \{.*?\n\}",
+            "param privateEndpoint = null",
             "prod_network",
         ),
         ("documents.azure.com'", "mongo.cosmos.azure.com'", "network"),
         (
-            r"requireWorkspace\(\s*stage,\s*'[^']*'\s*\)",
-            "requireWorkspace(stage, null)",
+            r"param logAnalyticsWorkspaceId = '[^']*'",
+            "param logAnalyticsWorkspaceId = null",
             "prod_workspace",
         ),
     ],
@@ -431,17 +431,16 @@ def test_bicep_guards_accept_and_reject_shared_cases(relocated: Path) -> None:
     expected_name = uuid.uuid5(
         ARM_GUID_NAMESPACE, f"{ACCOUNT}-{PRINCIPAL}-{DATA_CONTRIBUTOR}"
     )
-    rendered = iac.assert_bicep_guards(
+    values = iac.assert_bicep_guards(
         relocated / "bicep",
         _run,
         ("requirePrivateEndpoint", "requirePublicAccess", "requireWorkspace"),
         _bicep_cases(),
         MESSAGES,
         # Terraform's uuidv5() name (asserted in its mocked plan) equals Bicep guid().
-        extra=f"param roleName = guid('{ACCOUNT}', '{PRINCIPAL}', '{DATA_CONTRIBUTOR}')\n",
+        extra={"roleName": f"guid('{ACCOUNT}', '{PRINCIPAL}', '{DATA_CONTRIBUTOR}')"},
     )
-    values = json.loads(json.loads(rendered)["parametersJson"])["parameters"]
-    assert values["roleName"]["value"] == str(expected_name)
+    assert values["roleName"] == str(expected_name)
     tftest = (SOURCE / "terraform/tests/cosmos-db.tftest.hcl").read_text(
         encoding="utf-8"
     )

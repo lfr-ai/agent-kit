@@ -75,11 +75,11 @@ invalid tokens.
 
 ## Offline checks and pins
 
-Checked tool baseline: **Bicep 0.39.26** and **Terraform 1.11.3**. Terraform
+Checked tool pins: **Bicep 0.49.2** and **Terraform 1.17.2** (declared minimum **1.11.3**). Terraform
 allows **Azure/azapi 2.x from 2.13.0**. The repository's other Terraform compositions also
 use azapi rather than azurerm, so one provider and one mirror cover all of
 them. API versions: `Microsoft.ApiManagement` 2024-05-01 (the newest GA in the
-Bicep type index; later versions are preview), `Microsoft.Insights/components`
+Bicep 0.39.26 type index; later versions are preview), `Microsoft.Insights/components`
 2020-02-02, role assignments 2022-04-01, locks 2020-05-01 and
 `Microsoft.Insights/diagnosticSettings` 2021-05-01-preview (the version AVM and
 the sibling compositions use; no GA version adds anything needed here).
@@ -88,9 +88,9 @@ Both sources load the same files from [policies](policies). Optional fragments
 replace marker comments in `api.xml`, so each file stays well-formed XML, and
 the integration test parses them. The test also relocates the exact source
 closure and runs Bicep format, lint, `build` and `build-params` for the dev
-and prod examples. It evaluates the exported guards with Bicep's parameter
-evaluator and runs the same cases against the **unchanged variables.tf alone**
-with `terraform test`. Full resource validation and the mocked plans in
+and prod examples. It evaluates the exported guards with `bicep snapshot`
+and runs the same cases against the **unchanged variables.tf alone** with
+`terraform test`. Full resource validation and the mocked plans in
 `terraform/tests` need the reviewed Azure/azapi 2.13.0 mirror. Set
 `CONTAINER_APPS_AZAPI_MIRROR`; tests then run
 `terraform init -backend=false -input=false -plugin-dir=<mirror>`.

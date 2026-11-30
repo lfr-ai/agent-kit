@@ -95,7 +95,7 @@ to an existing local Azure/azapi 2.13.0 mirror to enable the full Terraform chec
 Missing tools or a missing mirror are reported skips, not validation passes.
 Tests do not download providers or use Azure account context.
 
-Tool baseline: Bicep **0.39.26**, Terraform **1.11.3**; provider pin:
+Tool pins: Bicep **0.49.2**, Terraform **1.17.2** (declared minimum **1.11.3**); provider pin:
 **Azure/azapi 2.13.0**. Role assignments use API **2022-04-01**.
 [REFERENCE.md](REFERENCE.md) records API pins, official
 sources, limits, costs, operator checks and rollback. A source revert cannot

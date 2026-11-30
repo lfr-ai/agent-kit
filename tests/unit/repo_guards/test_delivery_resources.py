@@ -366,7 +366,7 @@ def test_checker_accepts_azure_oidc_login_inputs(tmp_path: Path) -> None:
         "      - uses: azure/login@0000000000000000000000000000000000000000\n",
         "      - uses: azure/login@0000000000000000000000000000000000000000\n"
         "        with:\n"
-        "          client-id: ${{ vars.AZURE_CLIENT_ID }}\n"
+        "          client-id: ${{ vars.AZURE_DEPLOY_CLIENT_ID }}\n"
         "          tenant-id: ${{ vars.AZURE_TENANT_ID }}\n"
         "          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}\n",
     )

@@ -39,7 +39,7 @@ _RULESET_RULES = {
     ),
     "release-tags.json": _RulesetContract(
         target="tag",
-        include=["refs/tags/v*"],
+        include=["refs/tags/v*", "refs/tags/delivery-v*"],
         required=frozenset({"deletion", "non_fast_forward", "update"}),
     ),
 }

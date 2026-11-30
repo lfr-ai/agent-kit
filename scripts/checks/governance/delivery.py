@@ -8,6 +8,7 @@ from agent_kit.core.guards import is_json_object
 from scripts.checks.governance.inputs import child_list, child_value, job_needs
 
 DEPLOY_WORKFLOW: Final[str] = "delivery-azure-deploy.yml"
+EXISTING_APP_WORKFLOW: Final[str] = "delivery-existing-container-app.yml"
 DELIVERY_WORKFLOWS: Final[frozenset[str]] = frozenset(
     {
         "delivery-python-ci.yml",
@@ -15,6 +16,7 @@ DELIVERY_WORKFLOWS: Final[frozenset[str]] = frozenset(
         "delivery-bicep-check.yml",
         "delivery-terraform-check.yml",
         DEPLOY_WORKFLOW,
+        EXISTING_APP_WORKFLOW,
     }
 )
 # The deploy preview hands its compiled template or saved plan to its own apply job.
@@ -28,7 +30,7 @@ _PREVIEW_RETENTION_DAYS = "1"
 _REVIEWER_CHECK = "Require a reviewed environment"
 _SECRET_EXPRESSION = re.compile(r"\$\{\{[^}]*\bsecrets\.")
 _AZURE_OIDC_LOGIN = {
-    "client-id": "${{ vars.AZURE_CLIENT_ID }}",
+    "client-id": "${{ vars.AZURE_DEPLOY_CLIENT_ID }}",
     "tenant-id": "${{ vars.AZURE_TENANT_ID }}",
     "subscription-id": "${{ vars.AZURE_SUBSCRIPTION_ID }}",
 }

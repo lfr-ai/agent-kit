@@ -14,6 +14,8 @@ ignores:
 config:
   MD013:
     line_length: 120
+    # Skip the line-length check for table rows; to avoid wrapping.
+    tables: false
   MD024:
     siblings_only: true # Allow repeated headings in different sections
   MD046:

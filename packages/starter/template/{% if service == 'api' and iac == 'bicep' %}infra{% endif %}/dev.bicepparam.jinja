@@ -8,6 +8,9 @@ param namePrefix = '{{ project_name[:20].rstrip('-') }}-dev'
 // Globally unique: change it if taken. Explicit cost toggle.
 param registryName = '{{ (project_name | replace('-', ''))[:40] }}devacr'
 param registrySku = 'Basic'
+// Object (principal) ID of the azure-image-dev identity, granted AcrPush;
+// empty grants no push. Never the deploy identity.
+param imagePushPrincipalId = ''
 {%- endif %}
 {%- if data == 'postgresql' %}
 param networkAddressPrefix = 'REPLACE_WITH_NONOVERLAPPING_CIDR'

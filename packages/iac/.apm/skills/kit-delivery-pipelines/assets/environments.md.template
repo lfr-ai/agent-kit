@@ -14,7 +14,7 @@ records the intended values so a reviewer can compare.
 | Wait timer | 0 | 0 | optional, minutes |
 | Allow administrators to bypass | n/a | n/a | off |
 | Custom protection rules | none | none | change-window or monitoring app, if used |
-| Environment variables | `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_RESOURCE_GROUP` | same names, test values | same names, production values |
+| Environment variables | `AZURE_DEPLOY_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_RESOURCE_GROUP` | same names, test values | same names, production values |
 | Environment secrets | none (OIDC) | none (OIDC) | none (OIDC) |
 | Entra application or managed identity | `orders-deploy-dev` | `orders-deploy-test` | `orders-deploy-prod` |
 | Federated subject | `repo:<owner>/<repo>:environment:dev` | `repo:<owner>/<repo>:environment:test` | `repo:<owner>/<repo>:environment:production` |

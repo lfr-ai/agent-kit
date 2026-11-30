@@ -181,7 +181,7 @@ def test_dependabot_template_covers_each_ecosystem_once_with_delay_and_groups() 
     updates = config["updates"]
     keys = [(item["package-ecosystem"], item["directory"]) for item in updates]
     assert len(keys) == len(set(keys))
-    assert all(item["cooldown"]["default-days"] >= 3 for item in updates)
+    assert all(item["cooldown"] == {"default-days": 14} for item in updates)
     assert all(item["schedule"]["interval"] == "weekly" for item in updates)
     uv = next(item for item in updates if item["package-ecosystem"] == "uv")
     assert uv["groups"]["python-security"]["applies-to"] == "security-updates"
@@ -191,7 +191,7 @@ def test_renovate_template_delays_releases_but_not_security_fixes() -> None:
     config = json.loads(
         (_SETUP / "assets/renovate.json.template").read_text(encoding="utf-8")
     )
-    assert config["minimumReleaseAge"] == "7 days"
+    assert config["minimumReleaseAge"] == "14 days"
     assert config["vulnerabilityAlerts"].get("minimumReleaseAge") is None
     assert "helpers:pinGitHubActionDigests" in config["extends"]
     major = [

@@ -134,6 +134,21 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Split CI identities (breaking):** deployment and image push use separate
+  least-privilege identities everywhere. GitHub environments set
+  `AZURE_DEPLOY_CLIENT_ID` and `AZURE_IMAGE_CLIENT_ID` (emitted by
+  `task bootstrap:azure -- --purpose deploy|image --emit github`) instead of
+  `AZURE_CLIENT_ID`. Azure DevOps service connections default to
+  `azure-deploy-<env>` and `azure-image-<env>`; the `serviceConnection`
+  template parameter takes an `{environment}` pattern so organizations can apply
+  their own naming standard. AcrPush moves from the deploy identity to the
+  optional `imagePushPrincipalId` / `image_push_principal_id`.
+- **Bicep floor:** IaC tests fail, rather than skip, when the installed Bicep is
+  older than 0.49.2.
+- **Tool pins** (14-day cooldown): `apm-cli` 0.35.1, uv 0.13.8 and
+  `uv_build==0.13.8`, Bun 1.4.4, Terraform 1.17.2 across CI, the dev container,
+  delivery defaults and starter templates. Renovate presets now use the same
+  14-day release-age gate.
 - **Azure-only cloud scope:** AWS, Google Cloud, OpenTofu, Pulumi, CDK,
   CloudFormation and Crossplane guidance, templates and blueprints are removed.
   IaC is Bicep or Terraform `azurerm`/`azapi`; the runtime accepts only

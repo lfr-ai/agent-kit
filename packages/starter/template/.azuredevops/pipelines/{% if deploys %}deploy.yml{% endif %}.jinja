@@ -35,7 +35,9 @@ extends:
     deployBranch: refs/heads/main
     pool: {% raw %}${{ parameters.pool }}{% endraw %}
     environmentName: {% raw %}${{ parameters.environment }}{% endraw %}
-    serviceConnection: azure-deploy-{% raw %}${{ parameters.environment }}{% endraw %}
+    # Deploy connection per environment; {environment} becomes the selected environment.
+    # Keep in step with image.yml's azure-image-<environment> when adopting your naming.
+    serviceConnection: azure-deploy-{environment}
     resourceGroup: $(AZURE_RESOURCE_GROUP)
     containerApp: $(AZURE_CONTAINER_APP)
     registry: $(AZURE_ACR_LOGIN_SERVER)
@@ -96,13 +98,16 @@ extends:
     workingDirectory: infra
     deployBranch: refs/heads/main
 {%- if iac == 'terraform' %}
-    terraformVersion: "1.16.7"
-    terraformSha256: 5454efcf7fc87f0c2113111b9a5c7182f0ca1c6f0f23a1e110a50770a8fe473b
+    terraformVersion: "1.17.2"
+    terraformSha256: e6f16b2f0b137ee5729caa8c4e79a3bae4ee261acd198a1fcfa8584a6296605b
 {%- else %}
     bicepVersion: "0.49.2"
 {%- endif %}
 {%- raw %}
     pool: ${{ parameters.pool }}
+    # Deploy connection per environment; {environment} becomes the environment name.
+    # Keep in step with image.yml's azure-image-<environment> when adopting your naming.
+    serviceConnection: azure-deploy-{environment}
     # The registry is per environment, so one run deploys one environment with its own image.
     ${{ if parameters.registryBootstrap }}:
       image: ""
@@ -110,10 +115,7 @@ extends:
       image: ${{ parameters.image }}
     environments:
       - name: ${{ parameters.environment }}
-        # Workload identity federation service connection per environment: azure-<environment>.
-        serviceConnection: azure-${{ parameters.environment }}
 {%- endraw %}
-{% endif %}
 {%- if iac == 'bicep' %}
         resourceGroup: $(AZURE_RESOURCE_GROUP)
 {%- else %}
@@ -124,3 +126,4 @@ extends:
         ${{ if and(ne(parameters.healthUrl, 'none'), not(parameters.registryBootstrap)) }}:
           healthUrl: ${{ parameters.healthUrl }}
 {%- endraw %}
+{% endif %}

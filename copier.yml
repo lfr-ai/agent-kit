@@ -70,12 +70,22 @@ deployment_target:
   help: Optional image deployment to an existing platform-owned Azure Container App; creates no Azure resources.
   choices: [none, existing-container-app]
   default: none
-  when: "{{ service == 'api' }}"
+  when: "{{ service == 'api' and iac == 'none' }}"
   validator: >-
     {% if deployment_target != 'none' and service != 'api' %}
     existing-container-app requires service=api.
     {% elif deployment_target == 'existing-container-app' and iac != 'none' %}
     existing-container-app requires iac=none.
+    {% endif %}
+
+# Computed, never asked: short template file names stay under Windows MAX_PATH.
+deploys:
+  type: bool
+  default: "{{ service == 'api' and (iac != 'none' or deployment_target != 'none') }}"
+  when: false
+  validator: >-
+    {% if deploys != (service == 'api' and (iac != 'none' or deployment_target != 'none')) %}
+    deploys is computed from service, iac and deployment_target; do not set it.
     {% endif %}
 
 web:
@@ -129,7 +139,7 @@ cache:
   help: Optional shared Redis rate limiter; requires an explicit APP_RATE_LIMIT.
   choices: [none, redis]
   default: none
-  when: "{{ service == 'api' and framework == 'fastapi' }}"
+  when: "{{ service == 'api' and framework == 'fastapi' and iac == 'none' }}"
   validator: >-
     {% if cache != 'none' and service != 'api' %}
     Redis requires service=api.
@@ -172,10 +182,13 @@ registry:
     Image registry for the API. acr publishes through OIDC; the selected IaC stack or
     existing platform configures image pulls. ghcr publishes a public package for dev/evaluation.
   choices: [acr, ghcr]
-  default: "{{ 'acr' if service == 'api' and (iac != 'none' or deployment_target == 'existing-container-app') else 'ghcr' }}"
+  default: >-
+    {{ 'acr' if service == 'api'
+    and (iac != 'none' or deployment_target == 'existing-container-app') else 'ghcr' }}
   when: "{{ service == 'api' and (iac != 'none' or deployment_target == 'existing-container-app') }}"
   validator: >-
-    {% if registry == 'acr' and (service != 'api' or (iac == 'none' and deployment_target != 'existing-container-app')) %}
+    {% if registry == 'acr'
+    and (service != 'api' or (iac == 'none' and deployment_target != 'existing-container-app')) %}
     registry=acr requires service=api with Azure IaC or deployment_target=existing-container-app.
     {% elif deployment_target == 'existing-container-app' and registry != 'acr' %}
     existing-container-app requires registry=acr.
@@ -200,9 +213,15 @@ kit_commit:
   default: ""
   # API and React CI pin toolkit workflows to this commit; the API also pins
   # infrastructure modules and the FastAPI runtime. The second search rejects trailing newlines.
+  # The first branches re-check answers whose questions `when` hides, because Copier
+  # does not validate hidden defaults supplied by user settings.
   validator: >-
     {% if deployment_target != 'none' and service != 'api' %}
     existing-container-app requires service=api.
+    {% elif deployment_target != 'none' and iac != 'none' %}
+    existing-container-app requires iac=none.
+    {% elif cache == 'redis' and iac != 'none' %}
+    Azure Redis Entra runtime integration is not supported yet. Use iac=none for local Redis.
     {% elif (service == 'api' or web == 'react' or kit_commit)
        and (not (kit_commit | regex_search('^[0-9a-f]{40}$'))
        or kit_commit | regex_search('[^0-9a-f]')

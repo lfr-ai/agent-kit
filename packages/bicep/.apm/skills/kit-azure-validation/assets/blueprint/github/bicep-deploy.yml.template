@@ -3,7 +3,8 @@
 #   1. Replace every PIN_FULL_COMMIT_SHA with the reviewed 40-character SHA.
 #   2. Create environments '<env>-preview' (no reviewers) and '<env>' (required
 #      reviewers, deployment branch policy 'main') with variables
-#      AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID, RESOURCE_GROUP;
+#      AZURE_DEPLOY_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID,
+#      RESOURCE_GROUP;
 #      give 'prod-preview' the deployment branch policy 'main' as well.
 #   3. Federate a separate read-only preview identity with subject
 #      'repo:<owner>/<repo>:environment:<env>-preview' and a deployer identity
@@ -96,7 +97,7 @@ jobs:
           path: ${{ runner.temp }}/compiled
       - uses: azure/login@PIN_FULL_COMMIT_SHA # v3
         with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          client-id: ${{ vars.AZURE_DEPLOY_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       - name: Validate and what-if
@@ -146,7 +147,7 @@ jobs:
           path: ${{ runner.temp }}/compiled
       - uses: azure/login@PIN_FULL_COMMIT_SHA # v3
         with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          client-id: ${{ vars.AZURE_DEPLOY_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       - name: Deploy

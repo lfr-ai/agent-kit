@@ -53,7 +53,11 @@ repos:
       - id: name-tests-test
         args: [--pytest-test-first]
         # Shared harnesses are imported by test modules, not collected.
-        exclude: ^tests/integration/(delivery/infra/iac|runtime/probes|starter/rendering)\.py$
+        exclude: |
+          (?x)^tests/(
+            integration/(delivery/infra/iac|runtime/probes|starter/rendering)|
+            unit/runtime/openai_fakes
+          )\.py$
 
   # Configuration schemas: workflows, Dependabot, Taskfile and hosted-app files.
   - repo: https://github.com/python-jsonschema/check-jsonschema

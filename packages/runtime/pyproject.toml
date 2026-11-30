@@ -1,6 +1,6 @@
 [build-system]
 # The backend has no dependencies, so this exact pin is the whole build toolchain.
-requires = ["uv_build==0.13.3"]
+requires = ["uv_build==0.13.8"]
 build-backend = "uv_build"
 
 [project]
@@ -13,6 +13,7 @@ license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Agent Kit contributors" }]
 keywords = ["fastapi", "azure", "managed-identity", "opentelemetry", "rfc9457"]
+# PyPI metadata tags.
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Programming Language :: Python :: 3",

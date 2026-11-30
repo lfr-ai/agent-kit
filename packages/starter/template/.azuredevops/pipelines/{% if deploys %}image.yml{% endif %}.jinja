@@ -44,8 +44,9 @@ stages:
                       echo "##vso[task.logissue type=error]Only reviewed main may build deployable images"
                       exit 1
                     fi
-                    for name in AZURE_ACR_LOGIN_SERVER AZURE_RESOURCE_GROUP AZURE_CONTAINER_APP; do
-                      [[ -n "${!name}" ]] || {
+                    # Azure Pipelines leaves an undefined $(NAME) macro as literal text.
+                    for name in AZURE_ACR_LOGIN_SERVER AZURE_RESOURCE_GROUP AZURE_CONTAINER_APP AZURE_HEALTH_URL; do
+                      [[ -n "${!name}" && "${!name}" != '$('* ]] || {
                         echo "##vso[task.logissue type=error]Set $name in the protected environment variable group"
                         exit 1
                       }
@@ -58,10 +59,14 @@ stages:
                       echo "##vso[task.logissue type=error]AZURE_CONTAINER_APP must be a 2-32 character lowercase Container App name"
                       exit 1
                     }
-                    if [[ -n "$AZURE_HEALTH_URL" && "$AZURE_HEALTH_URL" != none && ! "$AZURE_HEALTH_URL" =~ ^https://[^[:space:]]+$ ]]; then
-                      echo "##vso[task.logissue type=error]AZURE_HEALTH_URL must be HTTPS or set to none"
+                    [[ "$AZURE_RESOURCE_GROUP" =~ ^[-_.()A-Za-z0-9]{0,89}[-_()A-Za-z0-9]$ ]] || {
+                      echo "##vso[task.logissue type=error]AZURE_RESOURCE_GROUP must be a valid resource group name"
                       exit 1
-                    fi
+                    }
+                    [[ "$AZURE_HEALTH_URL" =~ ^https://[^[:space:]@]+$ ]] || {
+                      echo "##vso[task.logissue type=error]AZURE_HEALTH_URL must be an HTTPS readiness URL without credentials"
+                      exit 1
+                    }
                   displayName: Validate protected settings before Azure login
                   env:
                     AZURE_ACR_LOGIN_SERVER: $(AZURE_ACR_LOGIN_SERVER)
@@ -110,7 +115,8 @@ stages:
                     AZURE_CONTAINER_APP: $(AZURE_CONTAINER_APP)
 {% else %}
 # Manual image build: pushes one image to the selected environment's Azure Container Registry
-# through the environment's workload identity service connection and prints its digest for
+# through the environment's image-publishing workload identity service connection
+# (azure-image-<environment>, AcrPush only) and prints its digest for
 # .azuredevops/pipelines/deploy.yml. Only main may build; the deployment job applies the
 # environment's approvals and checks. Staging and prod registries are private: select an agent
 # pool with network access to them.
@@ -173,7 +179,8 @@ stages:
                 - task: AzureCLI@2
                   displayName: Build and push
                   inputs:
-                    azureSubscription: azure-${{ parameters.environment }}
+                    # Image-publishing connection, separate from deploy.yml's azure-deploy-<environment>.
+                    azureSubscription: azure-image-${{ parameters.environment }}
                     scriptType: bash
                     scriptLocation: inlineScript
                     inlineScript: |

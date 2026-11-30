@@ -121,12 +121,13 @@ offline dependency check does not authorize or certify a live teardown.
 ## Offline evidence and limitations
 
 The integration test copies byte-identical sources away from the checkout.
-Installed Bicep **0.39.26** checks format, lint, build and parameter compilation.
+Bicep **0.49.2** checks format, lint, build and parameter compilation; `bicep
+snapshot` evaluates the guards offline.
 Exported production guards are evaluated with both accepted and rejected inputs;
 mutated production examples must fail. Compiled ARM assertions check private
 network conditions, blob diagnostics and resource-scoped locks.
 
-Installed Terraform **1.11.3** checks formatting and runs input-contract tests
+Terraform **1.17.2** checks formatting and runs input-contract tests
 against the unchanged `variables.tf` without a provider. Full `validate` and the
 six `terraform test` runs require the existing local **Azure/azapi 2.13.0**
 mirror named by `CONTAINER_APPS_AZAPI_MIRROR`. Initialization uses

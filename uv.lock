@@ -52,7 +52,7 @@ requires-dist = [{ name = "pyyaml", specifier = ">=6.0.2,<7" }]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "apm-cli", specifier = "==0.35.0" },
+    { name = "apm-cli", specifier = "==0.35.1" },
     { name = "commitizen", specifier = "==4.19.2" },
     { name = "copier", specifier = "==9.19.1" },
     { name = "coverage", specifier = "==7.16.2" },
@@ -213,7 +213,7 @@ wheels = [
 
 [[package]]
 name = "apm-cli"
-version = "0.35.0"
+version = "0.35.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
@@ -234,9 +234,9 @@ dependencies = [
     { name = "watchdog" },
     { name = "websockets" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/8e/20/9ca9b61b362e0f1fb465931d0dd76150a5f23b98b2249663e7edbacc6c0c/apm_cli-0.35.0.tar.gz", hash = "sha256:9f1b06ee7c35485d2b65a8e974fbc7195f358e2149913a8312f17506698e1363", size = 1913526, upload-time = "2026-10-22T22:52:47.648Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e5/c0/8783f8b2add78423b7f0e89000baadfeec14e07ecf77e05e9f26ff086c7c/apm_cli-0.35.1.tar.gz", hash = "sha256:75b49eaa65d80b6f2030aa7353a7453f67a640a7d2419ba897ab4479dfbed893", size = 1951175, upload-time = "2026-11-11T22:17:04.198Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/89/7f/1f83e2537343f1d4a808dd1a2e98ab62ca5c0168dae56fc2bf797b8b2771/apm_cli-0.35.0-py3-none-any.whl", hash = "sha256:535f9478fdfeb7acf586af96cbf1428ef128f76fdf89a9c084df04b88bebc1af", size = 2087790, upload-time = "2026-10-22T22:52:45.645Z" },
+    { url = "https://files.pythonhosted.org/packages/7c/47/531ecee0edbac138658ef21ddd72eb0ae488d7dc6daea05233b040e223e7/apm_cli-0.35.1-py3-none-any.whl", hash = "sha256:12d8412a0786271c8578a4a428bb1da1ffdd701d9bc67d4bf02a4738c702f36d", size = 2126206, upload-time = "2026-11-11T22:17:02.177Z" },
 ]
 
 [[package]]

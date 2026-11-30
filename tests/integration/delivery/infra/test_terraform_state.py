@@ -12,6 +12,7 @@ import subprocess
 from typing import TYPE_CHECKING, Final
 
 import pytest
+from tests.integration.delivery.infra import iac
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -21,6 +22,9 @@ SOURCE: Final[Path] = (
 )
 # The pinned AzAPI provider starts slowly; one mocked test run can take minutes.
 TIMEOUT_SECONDS: Final[int] = 900
+ACCOUNT_SCOPE: Final[str] = (
+    "[resourceId('Microsoft.Storage/storageAccounts', parameters('name'))]"
+)
 NAME_LENGTH: Final[tuple[int, int]] = (3, 24)
 PRINCIPAL_LENGTH: Final[int] = 36
 RETENTION_DAYS: Final[int] = 30
@@ -116,16 +120,6 @@ NATIVE_TERRAFORM_CASES: Final[tuple[tuple[dict[str, object], str | None], ...]] 
 )
 
 
-def _executable(name: str) -> str:
-    fallback = Path.home() / ".azure/bin/bicep.exe"
-    found = shutil.which(name) or (
-        str(fallback) if name == "bicep" and fallback.is_file() else None
-    )
-    if found is None:
-        pytest.skip(f"{name} is not installed; nothing is downloaded or installed")
-    return found
-
-
 def _run(name: str, workdir: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
     offline = {
         "ARM_ENABLE_PREFLIGHT": "false",
@@ -134,7 +128,7 @@ def _run(name: str, workdir: Path, *arguments: str) -> subprocess.CompletedProce
         "TF_DATA_DIR": str(workdir / ".terraform"),
         "TF_IN_AUTOMATION": "1",
     }
-    command = [_executable(name), *arguments]
+    command = [iac.executable(name), *arguments]
     return subprocess.run(  # noqa: S603 - installed tools on synthetic offline inputs
         command,
         cwd=workdir,
@@ -344,9 +338,9 @@ def test_bicep_format_lint_build_and_examples(relocated: Path) -> None:
     # The CI identity gets data access on the state container only.
     role = by_type["Microsoft.Authorization/roleAssignments"]
     assert "condition" not in role
-    assert role["scope"].startswith(
-        "[format('Microsoft.Storage/storageAccounts/{0}/blobServices/{1}"
-        "/containers/{2}'"
+    assert role["scope"] == (
+        "[resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', "
+        "parameters('name'), 'default', 'tfstate')]"
     )
     assert role["properties"]["principalType"] == "ServicePrincipal"
     assert template["variables"]["blobDataContributorRoleId"] == (
@@ -356,9 +350,7 @@ def test_bicep_format_lint_build_and_examples(relocated: Path) -> None:
     assert "variables('blobDataContributorRoleId')" in role_definition
     lock = by_type["Microsoft.Authorization/locks"]
     assert lock["properties"] == {"level": "CanNotDelete"}
-    assert lock["scope"] == (
-        "[format('Microsoft.Storage/storageAccounts/{0}', parameters('name'))]"
-    )
+    assert lock["scope"] == ACCOUNT_SCOPE
     assert lock["condition"] == "[equals(parameters('stage'), 'prod')]"
     assert set(template["outputs"]) == {
         "storageAccountResourceId",
@@ -371,8 +363,7 @@ def test_bicep_format_lint_build_and_examples(relocated: Path) -> None:
         "Standard_ZRS",
         "Standard_GZRS",
     }
-    for example in ("tests/dev.bicepparam", "tests/prod.bicepparam"):
-        _ok(_run("bicep", folder, "build-params", example, "--no-restore", "--stdout"))
+    iac.build_examples(folder, _run)
 
 
 def _assert_inputs(
@@ -401,59 +392,16 @@ def _assert_inputs(
 def test_bicep_production_example_rejects_locally_redundant_state(
     relocated: Path,
 ) -> None:
-    folder = relocated / "bicep/tests"
-    example = (folder / "prod.bicepparam").read_text(encoding="utf-8")
-    unsafe_text = example.replace("'Standard_GZRS'", "'Standard_LRS'")
-    assert unsafe_text != example
-    unsafe = folder / "unsafe.bicepparam"
-    unsafe.write_text(unsafe_text, encoding="utf-8")
-    result = _run(
-        "bicep", folder, "build-params", unsafe.name, "--no-restore", "--stdout"
-    )
-    assert result.returncode != 0
-    assert MESSAGES["prod_sku"] in result.stderr, result.stderr
+    example = relocated / "bicep/tests/prod.bicepparam"
+    stderr = iac.rejected_example(example, _run, "'Standard_GZRS'", "'Standard_LRS'")
+    assert MESSAGES["prod_sku"] in stderr, stderr
 
 
 def test_bicep_guard_accepts_and_rejects_shared_cases(relocated: Path) -> None:
-    folder = relocated / "bicep"
-    header = (
-        "using none\n"
-        "import { requireIpRanges, requirePrivateEndpoint, requireSku } "
-        "from './main.bicep'\n"
+    imports = ("requireIpRanges", "requirePrivateEndpoint", "requireSku")
+    iac.assert_bicep_guards(
+        relocated / "bicep", _run, imports, _bicep_cases(), MESSAGES
     )
-    cases = _bicep_cases()
-    accepted = folder / "accepted.bicepparam"
-    accepted.write_text(
-        header
-        + "".join(
-            f"param case{index} = {expression}\n"
-            for index, (expression, error) in enumerate(cases)
-            if error is None
-        ),
-        encoding="utf-8",
-    )
-    _ok(
-        _run("bicep", folder, "build-params", accepted.name, "--no-restore", "--stdout")
-    )
-    rejected = [
-        (index, expression, MESSAGES[error])
-        for index, (expression, error) in enumerate(cases)
-        if error is not None
-    ]
-    fixture = folder / "rejected.bicepparam"
-    fixture.write_text(
-        header
-        + "".join(f"param case{i} = {expression}\n" for i, expression, _ in rejected),
-        encoding="utf-8",
-    )
-    result = _run(
-        "bicep", folder, "build-params", fixture.name, "--no-restore", "--stdout"
-    )
-    assert result.returncode != 0
-    assert result.stderr.count("Error BCP") == len(rejected), result.stderr
-    for index, _, message in rejected:
-        expected = f'Failed to evaluate parameter "case{index}": {message}'
-        assert expected in result.stderr, expected
 
 
 def test_terraform_sources_are_canonically_formatted(relocated: Path) -> None:

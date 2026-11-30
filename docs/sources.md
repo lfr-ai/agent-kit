@@ -9,7 +9,7 @@ documentation is upgrade evidence, not proof of behavior in a pinned version.
 
 | Item | Pin | Note |
 | --- | --- | --- |
-| APM CLI | 0.35.0 | Upgraded after the 14-day cooldown on 2026-11-05; [release notes](https://github.com/microsoft/apm/releases/tag/v0.35.0) describe frozen-install integrity and deployment ownership fixes. The dependency audit passed before synchronization. The legacy local-owner ledger limitation remains documented in [compatibility](compatibility.md). |
+| APM CLI | 0.35.1 | Published 2026-11-11; upgraded from 0.35.0 after the 14-day cooldown ended on 2026-11-25. Its [release notes](https://github.com/microsoft/apm/releases/tag/v0.35.1) include the Windows staged-activation retry ([microsoft/apm#3386](https://github.com/microsoft/apm/issues/3386)) and install/lockfile fixes; policy schema and discovery sources are unchanged from [0.35.0](https://github.com/microsoft/apm/releases/tag/v0.35.0) (frozen-install integrity and deployment ownership fixes). The dependency audit passed before synchronization. The legacy local-owner ledger limitation remains documented in [compatibility](compatibility.md). |
 | Actions, hooks, images | Commit SHA or digest | Resolved from release/tag metadata, not version names; pre-commit runs `actionlint` and `zizmor` |
 | `filelock`, `setuptools` | 4.2.1, 84.1.0 | Advisory fixes resolved 2026-10-24 and audited before sync; security fixes skip the cooldown |
 | Pydantic, Polars | Consumer lock | Backend capability guidance only; the toolkit resolves Pydantic 2.13.5 transitively and does not install Polars |
@@ -309,7 +309,7 @@ APM and agent hosts:
 [manifest](https://microsoft.github.io/apm/reference/manifest-schema/) (virtual
 packages use `owner/repo/path#ref`),
 [audit](https://microsoft.github.io/apm/reference/cli/audit/),
-[0.35.0 policy discovery](https://github.com/microsoft/apm/blob/v0.35.0/src/apm_cli/policy/discovery.py),
+[0.35.1 policy discovery](https://github.com/microsoft/apm/blob/v0.35.1/src/apm_cli/policy/discovery.py),
 [VS Code instructions](https://code.visualstudio.com/docs/agent-customization/custom-instructions),
 [Claude memory](https://code.claude.com/docs/en/memory),
 [Agent Plugins](https://agent-plugins.org/),

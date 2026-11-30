@@ -4,8 +4,8 @@
 #   1. Replace every PIN_FULL_COMMIT_SHA with the reviewed 40-character SHA.
 #   2. Create environments 'dev-preview', 'prod-preview' (no reviewers), 'dev',
 #      and 'prod' (required reviewers, deployment branch policy 'main'), each
-#      with variables AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID,
-#      RESOURCE_GROUP, and GATEWAY_URL.
+#      with variables AZURE_DEPLOY_CLIENT_ID, AZURE_TENANT_ID,
+#      AZURE_SUBSCRIPTION_ID, RESOURCE_GROUP, and GATEWAY_URL.
 #   3. Federate a read-only preview identity per '<env>-preview' environment
 #      and a deployer identity per '<env>' environment (subject
 #      'repo:<owner>/<repo>:environment:<env>'). Grant the preview identity
@@ -97,7 +97,7 @@ jobs:
           path: ${{ runner.temp }}/compiled
       - uses: azure/login@PIN_FULL_COMMIT_SHA # v3
         with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          client-id: ${{ vars.AZURE_DEPLOY_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       - name: What-if
@@ -137,7 +137,7 @@ jobs:
           path: ${{ runner.temp }}/compiled
       - uses: azure/login@PIN_FULL_COMMIT_SHA # v3
         with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          client-id: ${{ vars.AZURE_DEPLOY_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       - name: Deploy
@@ -172,7 +172,7 @@ jobs:
           path: ${{ runner.temp }}/compiled
       - uses: azure/login@PIN_FULL_COMMIT_SHA # v3
         with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          client-id: ${{ vars.AZURE_DEPLOY_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       - name: What-if
@@ -212,7 +212,7 @@ jobs:
           path: ${{ runner.temp }}/compiled
       - uses: azure/login@PIN_FULL_COMMIT_SHA # v3
         with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          client-id: ${{ vars.AZURE_DEPLOY_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       - name: Deploy

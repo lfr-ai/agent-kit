@@ -24,7 +24,10 @@ dist/
 
 # Tool output that does not ignore itself. The .venv, .tox and other cache
 # folders write their own `*` .gitignore, as does coverage's htmlcov/;
-# coverage data goes to build/coverage/ (see .coveragerc).
+# coverage data goes to build/coverage/ (see .coveragerc); the patterns below
+# catch shards from runs that override that path or are interrupted.
+.coverage
+.coverage.*
 .lycheecache
 node_modules/
 *.log

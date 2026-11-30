@@ -8,7 +8,12 @@ import os
 from pathlib import Path
 
 import pytest
-from scripts.workload import WorkloadError, hold_workload
+from scripts.workload import (
+    WorkloadError,
+    hold_workload,
+    physical_memory_bytes,
+    worker_count,
+)
 
 _SUITES = ("unit", "property", "integration")
 _RUN_LOCK = pytest.StashKey[AbstractContextManager[None]]()
@@ -93,6 +98,19 @@ def pytest_configure(config: pytest.Config) -> None:
         FastTierBudget(enforce=os.environ.get("CI") == "true"), "fast-tier-budget"
     )
     hold_run_lock(config)
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_xdist_auto_num_workers() -> int:
+    """Size ``-n auto`` by CPUs and memory, so local runs cannot exhaust either."""
+    try:
+        return worker_count(
+            cpus=os.cpu_count(),
+            memory_bytes=physical_memory_bytes(),
+            environ=os.environ,
+        )
+    except ValueError as error:
+        raise pytest.UsageError(str(error)) from error
 
 
 def hold_run_lock(config: pytest.Config) -> None:

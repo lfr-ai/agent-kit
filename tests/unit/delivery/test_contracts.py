@@ -71,7 +71,7 @@ def test_real_package_contract() -> None:
     catalog = build(workflow_root=WORKFLOW_ROOT)
     assert catalog["schemaVersion"] == 4
     workflows = mapping(catalog["github"])
-    assert len(workflows) == 5
+    assert len(workflows) == 6
     python = mapping(workflows["delivery-python-ci"])
     assert python["permissions"] == {"contents": "read"}
     inputs = mapping(python["inputs"])
@@ -146,8 +146,13 @@ def test_deploy_workflow_contract_is_minimal_and_least_privilege() -> None:
     # Optional inputs rely on GitHub's implicit defaults: "" and false.
     assert "default" not in mapping(inputs["protected"])
     assert "default" not in mapping(inputs["health-url"])
+    oidc_callers = {"delivery-azure-deploy", "delivery-existing-container-app"}
+    assert mapping(workflows["delivery-existing-container-app"])["permissions"] == {
+        "contents": "read",
+        "id-token": "write",
+    }
     for name, workflow in workflows.items():
-        if name != "delivery-azure-deploy":
+        if name not in oidc_callers:
             assert mapping(workflow)["permissions"] == {"contents": "read"}
     document = read_yaml(WORKFLOW_ROOT / "delivery-azure-deploy.yml", workflow=True)
     jobs = mapping(document["jobs"])
@@ -206,16 +211,21 @@ def test_azure_devops_deploy_templates_are_cataloged() -> None:
     document = read_yaml(ROOT / "azure-devops/extends/azure-deploy.yml")
     stages = [node for node in nodes(document) if "stage" in node]
     assert [str(node["stage"]).split("_")[0] for node in stages] == [
+        "invalid",
         "preview",
         "deploy",
     ]
+    guard, stages = stages[0], stages[1:]
+    # The pattern guard is the only plain job and touches no Azure identity.
+    assert "azureSubscription" not in str(guard)
+    assert "serviceConnection:" not in str(guard)
     # Checks run before each stage, so binding preview to the environment gates the
     # first use of the deploy identity as well as the apply (docs/deploy.md).
     for stage, name in zip(stages, ["preview", "deploy"], strict=True):
         deployments = [node for node in nodes(stage) if "deployment" in node]
         assert [node["deployment"] for node in deployments] == [name]
         assert deployments[0]["environment"] == "${{ environment.name }}"
-    assert not any("job" in node for node in nodes(document))
+    assert not any("job" in node for stage in stages for node in nodes(stage))
 
 
 @pytest.mark.parametrize("name", ["delivery-python-ci", "delivery-bun-ci"])
@@ -309,7 +319,7 @@ def test_github_ci_has_no_upload_support(name: str) -> None:
             '"dependencyDashboardApproval": false',
             "dashboard approval",
         ),
-        ("renovate/default.json", '"7 days"', '"0 days"', "Release-age"),
+        ("renovate/default.json", '"14 days"', '"7 days"', "Release-age"),
         (
             "renovate/default.json",
             '"osvVulnerabilityAlerts": true',
@@ -466,8 +476,10 @@ def test_github_ci_has_no_upload_support(name: str) -> None:
             (
                 "mode: preview\n"
                 "                        environment: ${{ environment.name }}\n"
-                "                        serviceConnection: "
-                "${{ environment.serviceConnection }}\n"
+                "                        serviceConnection: >-\n"
+                "                          ${{ coalesce(environment.serviceConnection,\n"
+                "                          replace(parameters.serviceConnection, "
+                "'{environment}', environment.name)) }}\n"
             ),
             "mode: preview\n                        environment: ${{ environment.name }}\n",
             "Missing required",
@@ -640,8 +652,9 @@ def test_shellcheck_discovery_and_macro_neutralization() -> None:
     scripts = discover(ROOT)
     assert len(scripts) >= 13
     deploy = [script for script in scripts if script.template.stem == "azure-deploy"]
-    # Input validation, both AzureCLI@2 inline scripts and the health check.
-    assert len(deploy) == 4
+    # The connection-pattern guard, input validation, both AzureCLI@2 inline
+    # scripts and the health check.
+    assert len(deploy) == 5
     assert "ado_macro" in shell_source("echo $(Agent.TempDirectory)")
     assert "$(python --version)" in shell_source("echo $(python --version)")
 

@@ -74,7 +74,7 @@ def build_app() -> FastAPI:
 {%- if data != 'none' or cache != 'none' or auth != 'none' or ai_service != 'none' %}
 
     @asynccontextmanager
-    async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
+    async def lifespan({{ 'app' if data != 'none' or auth != 'none' or ai_service != 'none' else '_app' }}: FastAPI) -> AsyncGenerator[None]:
         """Own selected resources for this application's serving lifetime."""
         async with AsyncExitStack() as stack:
 {%- if data == 'postgresql' %}

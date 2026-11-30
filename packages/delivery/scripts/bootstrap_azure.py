@@ -138,6 +138,29 @@ class Access(StrEnum):
     DEPLOY = auto()
 
 
+@unique
+class Purpose(StrEnum):
+    """Select which split CI identity this run bootstraps.
+
+    Attributes:
+        DEPLOY: Runs IaC and Container App updates; emitted as ``AZURE_DEPLOY_CLIENT_ID``
+            and the ``azure-deploy-<environment>`` service connection by default.
+        IMAGE: Pushes images only; emitted as ``AZURE_IMAGE_CLIENT_ID`` and the
+            ``azure-image-<environment>`` service connection by default. Its AcrPush
+            grant comes from the registry (``imagePushPrincipalId``), never this script.
+    """
+
+    DEPLOY = auto()
+    IMAGE = auto()
+
+
+# Service connection naming; {environment} becomes --ado-environment. Organizations pass
+# their own standard through --ado-service-connection, matching the pipeline templates'
+# serviceConnection parameter.
+_ENVIRONMENT_PLACEHOLDER_NAME = "{environment}"
+_DEFAULT_CONNECTION = "azure-{purpose}-" + _ENVIRONMENT_PLACEHOLDER_NAME
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Trust:
     """Describe one bootstrap-owned federated credential.
@@ -222,6 +245,7 @@ class Options:
         audience: Explicit Azure token-exchange audience.
         apply: Whether native mutations were explicitly requested.
         access: Authorization level granted to the identity at RG scope.
+        purpose: Split CI identity role: deploy or image publishing.
         emit: CI host whose setup commands are printed, or ``None``.
         deploy_branch: Branch allowed to deploy in printed CI-host commands.
         ado: Azure DevOps names for ``--emit azure-devops``, otherwise ``None``.
@@ -239,9 +263,15 @@ class Options:
     audience: str
     apply: bool
     access: Access
+    purpose: Purpose = Purpose.DEPLOY
     emit: str | None = None
     deploy_branch: str = "main"
     ado: AdoTarget | None = None
+
+    @property
+    def client_variable(self) -> str:
+        """GitHub environment variable holding this identity's client ID."""
+        return f"AZURE_{self.purpose.upper()}_CLIENT_ID"
 
     @property
     def scope(self) -> str:
@@ -483,7 +513,11 @@ def _validate_apply_targets(options: Options) -> None:
 
 
 def _ado_target(args: argparse.Namespace) -> AdoTarget | None:
-    """Collect Azure DevOps names, or ``None`` when none were supplied."""
+    """Collect Azure DevOps names, or ``None`` when none were supplied.
+
+    The service connection name is a naming pattern in which ``{environment}``
+    becomes ``--ado-environment``; it defaults to ``azure-<purpose>-{environment}``.
+    """
     values = (args.ado_organization, args.ado_project, args.ado_environment)
     if all(value is None for value in (*values, args.ado_service_connection)):
         return None
@@ -493,11 +527,16 @@ def _ado_target(args: argparse.Namespace) -> AdoTarget | None:
             "and --ado-environment."
         )
         raise BootstrapError(message)
+    naming = args.ado_service_connection or _DEFAULT_CONNECTION.replace(
+        "{purpose}", args.purpose
+    )
     return AdoTarget(
         organization=args.ado_organization,
         project=args.ado_project,
         environment=args.ado_environment,
-        service_connection=args.ado_service_connection or args.identity_name,
+        service_connection=naming.replace(
+            _ENVIRONMENT_PLACEHOLDER_NAME, args.ado_environment
+        ),
     )
 
 
@@ -542,6 +581,15 @@ def _parser() -> argparse.ArgumentParser:
         help="RG-scoped grant: read (Reader) or deploy (Contributor + constrained RBAC admin).",
     )
     parser.add_argument(
+        "--purpose",
+        choices=tuple(Purpose),
+        default=Purpose.DEPLOY.value,
+        help=(
+            "Split CI identity: deploy (AZURE_DEPLOY_CLIENT_ID, azure-deploy-<env>) or "
+            "image (AZURE_IMAGE_CLIENT_ID, azure-image-<env>; --access read only)."
+        ),
+    )
+    parser.add_argument(
         "--emit",
         choices=tuple(_EMIT_HOSTS),
         help="Also print, never run, CI-host setup commands for review.",
@@ -551,8 +599,15 @@ def _parser() -> argparse.ArgumentParser:
         default="main",
         help="Branch allowed to deploy in printed commands (default main).",
     )
-    for name in ("organization", "project", "environment", "service-connection"):
+    for name in ("organization", "project", "environment"):
         parser.add_argument(f"--ado-{name}", help="Only with --emit azure-devops.")
+    parser.add_argument(
+        "--ado-service-connection",
+        help=(
+            "Only with --emit azure-devops. Connection name; {environment} becomes "
+            "--ado-environment (default azure-<purpose>-{environment})."
+        ),
+    )
     return parser
 
 
@@ -567,6 +622,15 @@ def parse_options(argv: list[str] | None) -> Options:
                 and args.identity_resource_group.lower() != args.resource_group.lower(),
                 message="--access deploy requires an explicit distinct --identity-resource-group.",
             )
+        _require(
+            condition=not (
+                args.purpose == Purpose.IMAGE and args.access == Access.DEPLOY
+            ),
+            message=(
+                "--purpose image takes --access read; the image identity gets AcrPush "
+                "from the registry (imagePushPrincipalId), never Contributor."
+            ),
+        )
         options = Options(
             tenant_id=_uuid(args.tenant_id),
             subscription_id=_uuid(args.subscription_id),
@@ -580,6 +644,7 @@ def parse_options(argv: list[str] | None) -> Options:
             audience=args.audience,
             apply=args.apply,
             access=Access(args.access),
+            purpose=Purpose(args.purpose),
             emit=args.emit,
             deploy_branch=args.deploy_branch,
             ado=_ado_target(args),
@@ -1239,6 +1304,22 @@ def _trust_summary(options: Options) -> Record:
     return summary
 
 
+def _companion_note(options: Options, name: str) -> str:
+    """Explain the split identities: this run emits only its own name.
+
+    Args:
+        options: Validated operator choices.
+        name: Variable or service connection emitted for this identity.
+    """
+    other = Purpose.IMAGE if options.purpose is Purpose.DEPLOY else Purpose.DEPLOY
+    return (
+        f"Sets {name} for the {options.purpose} identity only. Bootstrap the separate "
+        f"{other} identity with --purpose {other} and its own --identity-name; never "
+        "point both names at one identity. Image identities get AcrPush from the "
+        "registry's imagePushPrincipalId."
+    )
+
+
 def _github_emit(options: Options, client_id: str) -> Record:
     """Print GitHub environment, branch-policy and variable commands for review.
 
@@ -1248,7 +1329,7 @@ def _github_emit(options: Options, client_id: str) -> Record:
     """
     commands: list[list[str]] = []
     values = (
-        ("AZURE_CLIENT_ID", client_id),
+        (options.client_variable, client_id),
         ("AZURE_TENANT_ID", options.tenant_id),
         ("AZURE_SUBSCRIPTION_ID", options.subscription_id),
     )
@@ -1308,6 +1389,7 @@ def _github_emit(options: Options, client_id: str) -> Record:
             "PUT replaces environment protection settings; merge with existing reviewers.",
             "Add required reviewers (numeric user/team IDs) with prevent_self_review=true.",
             "Rerunning the branch-policy POST fails if the policy already exists.",
+            _companion_note(options, options.client_variable),
             "Set TFSTATE_STORAGE_ACCOUNT/TFSTATE_CONTAINER for Terraform separately.",
             (
                 "In environment settings, clear 'Allow administrators to bypass "
@@ -1475,6 +1557,7 @@ def _ado_emit(options: Options, ado: AdoTarget, client_id: str) -> Record:
                 "afterwards. Rerun bootstrap with that exact subject before first use."
             ),
             "Do not grant the service connection to all pipelines; authorize per pipeline.",
+            _companion_note(options, ado.service_connection),
             "Add Approvals and Exclusive lock checks in the environment UI (need user IDs).",
             "Check type and definition IDs are from the Branch control check; verify them.",
         ],
@@ -1510,6 +1593,7 @@ def plan(options: Options) -> Record:
         "subscription_id": options.subscription_id,
         "resource_group_id": options.scope,
         "identity_id": options.identity_id,
+        "purpose": options.purpose.value,
         **_trust_summary(options),
         **_access_summary(options),
         "ownership_tags": options.tags,
@@ -1598,6 +1682,7 @@ def apply(azure: Azure) -> Record:
         "subscription_id": options.subscription_id,
         "resource_group_id": options.scope,
         "identity_id": options.identity_id,
+        "purpose": options.purpose.value,
         **_trust_summary(options),
         "client_id": client_id,
         "principal_id": principal,

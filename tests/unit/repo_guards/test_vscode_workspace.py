@@ -229,8 +229,10 @@ def test_infrastructure_and_pipeline_files_use_their_own_tooling() -> None:
     assert terraform_languages == {"[terraform]", "[terraform-test]"}
     for language in terraform_languages:
         assert settings[language] == {"editor.defaultFormatter": "hashicorp.terraform"}
+    # Pipelines are YAML, so they share its formatter and 120-column ruler.
     assert settings["[azure-pipelines]"] == {
-        "editor.defaultFormatter": "redhat.vscode-yaml"
+        "editor.defaultFormatter": "redhat.vscode-yaml",
+        "editor.rulers": [120],
     }
     associations = settings["files.associations"]
     assert isinstance(associations, dict)
@@ -328,7 +330,7 @@ def test_debug_configuration_runs_tests_without_a_public_cli() -> None:
             "type": "debugpy",
             "request": "launch",
             "module": "pytest",
-            # pytest.ini sets the xdist-only --maxprocesses, so keep xdist loaded.
+            # Run tests in the debugged process so breakpoints are hit.
             "args": ["${file}", "-n", "0"],
         }
     ]

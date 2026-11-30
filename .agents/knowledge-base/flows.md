@@ -187,7 +187,7 @@ flowchart TD
 `task apm:smoke` (four bounded selections covering every portable bundle) or
 `task apm:smoke -- --session`.
 
-1. Require `apm-cli` 0.35.0 and its pinned `apm` launcher.
+1. Require `apm-cli` 0.35.1 and its pinned `apm` launcher.
 2. Validate the toolkit source and create a disposable package for each
    selection (`fullstack`; `ai` with `terraform`, `bicep` and `remote-access`;
    `workflows`; `backend` with `temporal` and `identity`). Session mode tests

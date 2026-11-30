@@ -305,7 +305,7 @@ From the repository root using installed tools:
 uv run --locked pytest tests\integration\delivery\infra\test_container_apps.py -q
 ```
 
-Bicep 0.39.26 / Terraform 1.11.3 are the checked compiler baseline;
+Bicep 0.49.2 / Terraform 1.17.2 are the checked compiler pins (Terraform 1.11.3 is the declared minimum);
 Azure/azapi allows **2.x from 2.13.0**. No installers or remote Bicep modules.
 Full Terraform validation needs the reviewed provider mirror and native
 consumer lock described in [validation](REFERENCE.md#offline-checks-and-pins).
