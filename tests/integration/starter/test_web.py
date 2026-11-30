@@ -8,6 +8,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+from urllib.parse import urlsplit
 
 from copier import run_copy
 import pytest
@@ -226,7 +227,11 @@ def test_web_proxies_the_api_and_reads_public_runtime_config(
     assert config["environment"] == "local"
     assert ("auth" in config) is identity
     if identity:
-        assert config["auth"]["authority"].startswith("https://login.microsoftonline")
+        authority = urlsplit(config["auth"]["authority"])
+        assert (authority.scheme, authority.hostname) == (
+            "https",
+            "login.microsoftonline.com",
+        )
         assert ("apiScope" in config["auth"]) is api
     shell = _text(project, "web/src/app-shell.tsx")
     for landmark in ("<header", "<nav", "<main", "<footer", 'className="skip-link"'):

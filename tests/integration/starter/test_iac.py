@@ -495,7 +495,7 @@ def test_starter_compiled_root_forwards_runtime_settings_unchanged(
         "reference('network').outputs.appsSubnetResourceId.value, null())]"
     )
     guard = template["variables"]["checkedImage"]
-    assert ".azurecr.io/" in guard
+    assert re.search(r"startsWith\(.*'\{0\}\.azurecr\.io/'", guard)
     assert "fail(" in guard
     lock = template["resources"]["telemetryLock"]
     assert lock["condition"] == "[variables('prodLike')]"

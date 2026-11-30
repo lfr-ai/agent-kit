@@ -45,7 +45,6 @@ repos:
       - id: check-case-conflict
       - id: check-illegal-windows-names
       - id: destroyed-symlinks
-      - id: check-executables-have-shebangs
       - id: check-shebang-scripts-are-executable
       - id: detect-private-key
       - id: debug-statements
@@ -178,6 +177,13 @@ repos:
         language: unsupported
         pass_filenames: false
         files: ^(pyproject\.toml|uv\.lock|license-allowlist\.json)$
+      # Upstream check-executables-have-shebangs selects by the working-tree
+      # executable bit: every file on Windows, none on Linux. Index modes are portable.
+      - id: executables-have-shebangs
+        name: Git-executable files have shebangs
+        entry: uv run --locked --no-sync python -m scripts.checks.executables
+        language: unsupported
+        types: [text]
       # Python quality and commit messages.
       - id: ruff-check
         name: Ruff check (read-only; `task format` fixes)
