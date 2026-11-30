@@ -42,6 +42,7 @@ class ProblemCode(StrEnum):
     HTTP_ERROR = auto()
     INTERNAL_ERROR = auto()
     RATE_LIMITED = auto()
+    CONTENT_TOO_LARGE = auto()
 
 
 class ProblemDocument(TypedDict):
@@ -109,6 +110,7 @@ async def _http_error(_request: Request, error: Exception) -> JSONResponse:
     code = {
         HTTPStatus.NOT_FOUND: ProblemCode.NOT_FOUND,
         HTTPStatus.METHOD_NOT_ALLOWED: ProblemCode.METHOD_NOT_ALLOWED,
+        HTTPStatus.CONTENT_TOO_LARGE: ProblemCode.CONTENT_TOO_LARGE,
     }.get(status, ProblemCode.HTTP_ERROR)
     return problem_response(status=status, code=code, headers=headers)
 

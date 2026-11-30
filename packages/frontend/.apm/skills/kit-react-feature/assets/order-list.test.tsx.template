@@ -23,7 +23,7 @@ const firstOrder = {
 
 const server = setupServer();
 
-beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
+beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 
@@ -37,7 +37,9 @@ function renderWithClient(ui: ReactElement): ReturnType<typeof render> {
 describe("OrderList", () => {
   it("announces loading, then lists orders with formatted totals", async () => {
     server.use(
-      http.get(ordersUrl, () => HttpResponse.json({ items: [firstOrder], nextCursor: null })),
+      http.get(ordersUrl, () =>
+        HttpResponse.json({ items: [firstOrder], nextCursor: null }),
+      ),
     );
 
     renderWithClient(<OrderList filters={{}} locale="en-US" onSelect={vi.fn()} />);
@@ -49,9 +51,13 @@ describe("OrderList", () => {
   });
 
   it("renders an actionable empty state", async () => {
-    server.use(http.get(ordersUrl, () => HttpResponse.json({ items: [], nextCursor: null })));
+    server.use(
+      http.get(ordersUrl, () => HttpResponse.json({ items: [], nextCursor: null })),
+    );
 
-    renderWithClient(<OrderList filters={{ status: "draft" }} locale="en-US" onSelect={vi.fn()} />);
+    renderWithClient(
+      <OrderList filters={{ status: "draft" }} locale="en-US" onSelect={vi.fn()} />,
+    );
 
     expect(await screen.findByText(/no orders match/i)).toBeVisible();
   });
@@ -59,8 +65,12 @@ describe("OrderList", () => {
   it("recovers from a failed request when the user retries", async () => {
     const user = userEvent.setup();
     server.use(
-      http.get(ordersUrl, () => new HttpResponse(null, { status: 503 }), { once: true }),
-      http.get(ordersUrl, () => HttpResponse.json({ items: [firstOrder], nextCursor: null })),
+      http.get(ordersUrl, () => new HttpResponse(null, { status: 503 }), {
+        once: true,
+      }),
+      http.get(ordersUrl, () =>
+        HttpResponse.json({ items: [firstOrder], nextCursor: null }),
+      ),
     );
 
     renderWithClient(<OrderList filters={{}} locale="en-US" onSelect={vi.fn()} />);
@@ -74,7 +84,10 @@ describe("OrderList", () => {
   it("treats a malformed payload as an error instead of rendering partial data", async () => {
     server.use(
       http.get(ordersUrl, () =>
-        HttpResponse.json({ items: [{ ...firstOrder, totalMinor: "12.50" }], nextCursor: null }),
+        HttpResponse.json({
+          items: [{ ...firstOrder, totalMinor: "12.50" }],
+          nextCursor: null,
+        }),
       ),
     );
 
@@ -88,7 +101,9 @@ describe("OrderList", () => {
     const user = userEvent.setup();
     const onSelect = vi.fn();
     server.use(
-      http.get(ordersUrl, () => HttpResponse.json({ items: [firstOrder], nextCursor: null })),
+      http.get(ordersUrl, () =>
+        HttpResponse.json({ items: [firstOrder], nextCursor: null }),
+      ),
     );
 
     renderWithClient(<OrderList filters={{}} locale="en-US" onSelect={onSelect} />);

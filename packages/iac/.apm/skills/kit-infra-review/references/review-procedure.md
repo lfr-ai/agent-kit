@@ -8,7 +8,7 @@ Review each layer with its specialist skill, then judge the combined risk.
 
 Record before reading any diff:
 
-- Environments and accounts or subscriptions affected, and their owners.
+- Environments and Azure subscriptions affected, and their owners.
 - State backends, workspaces, deployment stacks, or resource groups touched.
 - Identities the pipeline uses to plan, preview, and apply.
 - Whether the change can run from a fork or untrusted trigger.

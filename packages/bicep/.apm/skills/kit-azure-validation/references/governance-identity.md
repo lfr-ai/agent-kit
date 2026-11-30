@@ -30,8 +30,14 @@
   or user-assigned identity with a federated credential whose subject names
   the GitHub environment (`repo:<owner>/<repo>:environment:<name>`). No client
   secret is stored.
-- Use separate identities for preview (Reader on the scope) and deploy
-  (only the roles the template needs). Deploy identities that create role
+- Use separate identities for preview and deploy. The read-only preview
+  identity holds Reader plus a custom role with only
+  `Microsoft.Resources/deployments/validate/action` and
+  `Microsoft.Resources/deployments/whatIf/action`, and runs what-if with
+  `--validation-level ProviderNoRbac`; Reader alone cannot run what-if. A
+  Terraform plan identity holds Reader plus `Storage Blob Data Reader` on the
+  state container and plans with `-lock=false`. The deploy identity holds
+  only the roles the template needs. Deploy identities that create role
   assignments need `Role Based Access Control Administrator` with a condition
   restricting assignable roles, not `Owner`.
 - Bind the deploy identity's federated credential to a protected environment

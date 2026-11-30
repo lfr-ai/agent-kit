@@ -7,14 +7,19 @@ check `jscpd --help` for the installed version and record it with results.
 
 ## Installing and running
 
-- Run without installing: `npx jscpd <paths>`.
-- Pin the version in CI (for example as a dev dependency, a tool manifest, or
-  `npx jscpd@<version>`), so thresholds do not drift with releases.
+- Run the project's already-installed, locked `jscpd <paths>` executable.
+- Pin the version in the project's dependency or tool manifest and use its
+  locked setup workflow; do not download an unreviewed latest release during
+  an audit.
 - Configuration is discovered from `.jscpd.json` at the working directory, or
   passed explicitly with `--config <file>`. Command-line flags override file
   values.
 - Keys in the configuration file are camelCase versions of the long flags
   (`--min-tokens` becomes `minTokens`).
+- The template follows jscpd 5.4.1. It respects `.gitignore` by default; the old
+  `gitignore: true` entry is unnecessary. The opt-out is `--no-gitignore`
+  (`noGitignore: true`), not `gitignore: false`. Inspect the effective settings
+  without scanning with `jscpd --config .jscpd.json --debug`.
 
 ## Options that shape detection
 
@@ -28,7 +33,7 @@ check `jscpd --help` for the installed version and record it with results.
 | `mode` | `--mode` | `strict`, `mild` (default) or `weak` | `mild` ignores whitespace and comments; `weak` also ignores more tokens |
 | `ignore` | `--ignore` | Glob patterns to exclude | Generated, vendored, build, snapshots, fixtures |
 | `ignorePattern` | `--ignore-pattern` | Regular expressions removed before tokenizing | License headers and generated banners; keep patterns narrow |
-| `gitignore` | `--gitignore` | Respect `.gitignore` | Turn on to avoid scanning build output |
+| `noGitignore` | `--no-gitignore` | Disable `.gitignore` filtering | Leave unset to retain the default filtering |
 | `skipLocal` | `--skip-local` | Ignore clones inside one directory | Useful when a folder intentionally holds parallel variants |
 | `threshold` | `--threshold` | Fail when total duplication percentage exceeds this | A ratchet, not a target; see below |
 | `reporters` | `--reporters` | Output formats such as `console`, `json`, `html`, `markdown`, `sarif` | Always include `json` for the summarizer |
@@ -47,6 +52,13 @@ generated files are derivative artifacts. Migration history and snapshots
 deliberately preserve schema or output representations and are reviewed in
 their own workflows; lockfiles are maintained by package managers. Revisit
 these exclusions when the audit's purpose includes those files.
+
+The portable template cannot assume a consumer's `.gitignore` lists all these
+paths, so its explicit exclusions remain. Its source-only scope, 70-token
+minimum, 3% threshold and JSON report are intentional review choices, not
+jscpd defaults. A repository may choose a different scope and omit `threshold`
+for report-only detection. Do not copy an audit threshold into CI without
+agreeing on the policy.
 
 ## Ignoring regions in source
 
@@ -98,4 +110,5 @@ fails loudly if a version changes it.
 
 - [jscpd repository and documentation](https://github.com/kucherenko/jscpd)
 - [jscpd on npm](https://www.npmjs.com/package/jscpd)
-- [npx documentation](https://docs.npmjs.com/cli/commands/npx)
+- [jscpd 5.4.1 native CLI](https://github.com/kucherenko/jscpd/blob/v5.4.1/docs/rust.md)
+- [jscpd 5.4.1 effective options](https://github.com/kucherenko/jscpd/blob/v5.4.1/rust/crates/cpd/src/options.rs)

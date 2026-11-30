@@ -1,0 +1,64 @@
+name: Toolkit PR title
+
+on:
+  # Squash merges commit the title, so a retitled pull request is checked again.
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+  # Required checks must report on merge queue commits; skipped jobs pass.
+  merge_group:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Audit the lock before the title job installs it, as toolkit CI does.
+  audit:
+    if: github.event_name == 'pull_request'
+    uses: $/.github/workflows/security-dependency-audit.yml
+    name: Dependency audit
+
+  title:
+    name: Pull request title
+    needs: audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      # Copy from the uv cache; links fail or warn across filesystems.
+      UV_LINK_MODE: copy
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.13.8"
+      - name: Conventional Commit pull request title
+        env:
+          # The untrusted title reaches the shell only through an environment variable.
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        # An empty prefix list also rejects the default Merge, fixup! and squash! exemptions.
+        run: uv run --locked cz check --message "$PR_TITLE" --allowed-prefixes
+
+  # A failed audit skips the title job, so this required summary fails instead.
+  # Merge queues skip it; the title was checked before the pull request queued.
+  checks:
+    name: Conventional pull request title
+    if: always() && github.event_name == 'pull_request'
+    needs: [audit, title]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require the audit and title check to pass
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          for result in $RESULTS; do
+            test "$result" = success
+          done

@@ -12,6 +12,13 @@
 A project without `[build-system]` is built with a legacy setuptools fallback;
 always declare it.
 
+Keep build requirements first, then project identity, Python compatibility,
+license and authors, discovery metadata, and runtime dependencies. Follow with
+project subtables, development groups, and tool configuration. Alphabetize
+URL labels and named extras/groups; ordering is for review, not metadata semantics.
+Do not remove explicit Python compatibility, dependency bounds, or backend
+settings as if they were universal tool defaults.
+
 ## Required and common `[project]` fields
 
 | Field | Notes |
@@ -37,11 +44,13 @@ must not be both static and dynamic, and `name` can never be dynamic. Keep
 
 ### License metadata (PEP 639)
 
-- Use `license = "MIT"` (an SPDX expression) and `license-files = ["LICENSE*"]`.
+- Use `license = "MIT"` (an SPDX expression). Hatchling's default globs cover
+  both spellings of `LICENSE`, plus `COPYING*`, `NOTICE*` and `AUTHORS*`; set
+  `license-files` only for other paths.
 - The older table form (`license = { text = "MIT" }` or `{ file = "LICENSE" }`) is
   deprecated. Backends that implement PEP 639 (recent setuptools, hatchling,
-  flit-core, pdm-backend, uv_build) accept the expression; check the pinned
-  backend version before switching.
+  flit-core, pdm-backend, uv_build) accept the expression; check the declared
+  backend floor before switching.
 - Do not combine an expression with `License ::` classifiers.
 
 ## Dependencies versus dependency groups

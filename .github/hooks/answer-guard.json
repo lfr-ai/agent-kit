@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "hooks": {
+    "preToolUse": [
+      {
+        "matcher": "task_complete",
+        "command": "uv run --locked --no-sync python -m scripts.answer_guard copilot",
+        "timeoutSec": 10
+      }
+    ]
+  }
+}

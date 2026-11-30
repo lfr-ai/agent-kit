@@ -61,16 +61,25 @@ class StaticKeys:
         return self._keys[kid]
 
 
-@pytest.fixture
-def verifier(private_key: rsa.RSAPrivateKey) -> PyJWTVerifier:
+def build_verifier(
+    private_key: rsa.RSAPrivateKey, token_type: str | None = "at+jwt"
+) -> PyJWTVerifier:
     public_jwk = RSAAlgorithm.to_jwk(private_key.public_key(), as_dict=True)
     public_jwk |= {"kid": KID, "alg": "RS256", "use": "sig"}
     policy = JWTPolicy(
-        issuer=ISSUER, audience=AUDIENCE, algorithms=frozenset({"RS256"})
+        issuer=ISSUER,
+        audience=AUDIENCE,
+        algorithms=frozenset({"RS256"}),
+        token_type=token_type,
     )
     return PyJWTVerifier(
         policy=policy, keys=StaticKeys({KID: PyJWK.from_dict(public_jwk)})
     )
+
+
+@pytest.fixture
+def verifier(private_key: rsa.RSAPrivateKey) -> PyJWTVerifier:
+    return build_verifier(private_key)
 
 
 def claims(**overrides: object) -> dict[str, object]:
@@ -185,6 +194,16 @@ def test_wrong_token_type_is_rejected(
     with pytest.raises(TokenRejectedError) as error:
         verifier.verify(sign(private_key, claims(), typ="JWT"))
     assert error.value.reason is RejectionReason.WRONG_TYPE
+
+
+def test_entra_jwt_token_type_is_configurable(
+    private_key: rsa.RSAPrivateKey,
+) -> None:
+    entra = build_verifier(private_key, token_type="JWT")
+    assert entra.verify(sign(private_key, claims(), typ="JWT")).subject == "user-123"
+    with pytest.raises(TokenRejectedError) as error:
+        entra.verify(sign(private_key, claims(aud="client-app-id"), typ="JWT"))
+    assert error.value.reason is RejectionReason.WRONG_AUDIENCE
 
 
 @pytest.mark.parametrize(

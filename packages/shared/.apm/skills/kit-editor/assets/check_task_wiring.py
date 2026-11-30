@@ -80,6 +80,7 @@ class Invocation:
         targets: Task names passed to the runner, in order.
         dynamic: Arguments containing unresolved editor variables.
         listing: Whether a flag such as ``--list`` makes a target unnecessary.
+        cwd: Effective working directory, before editor-variable expansion.
     """
 
     label: str
@@ -87,6 +88,7 @@ class Invocation:
     targets: tuple[str, ...]
     dynamic: tuple[str, ...]
     listing: bool
+    cwd: str
 
 
 def strip_jsonc(text: str) -> str:
@@ -202,18 +204,13 @@ def _command_words(definition: dict[str, object]) -> list[str] | None:
     command = definition.get("command")
     if not isinstance(command, str):
         return None
-    raw_args = definition.get("args", [])
-    args = (
-        [item for item in raw_args if isinstance(item, str)]
-        if isinstance(raw_args, list)
-        else []
-    )
+    args = _arguments(definition)
     words = [command, *args]
     if definition.get("type") == "shell" and " " in command.strip():
         try:
             words = [*shlex.split(command), *args]
-        except ValueError:
-            return None
+        except ValueError as error:
+            raise TaskInputError(TaskInputIssue.COMMAND_SHAPE) from error
     return words
 
 
@@ -252,6 +249,11 @@ class TaskInputIssue(StrEnum):
     """Supported task input validation failures and their stable messages."""
 
     DOCUMENT_SHAPE = "tasks.json must be an object with a 'tasks' list"
+    TASK_SHAPE = "each task and platform override must be an object"
+    COMMAND_SHAPE = "an explicit command must be a non-empty, parseable string"
+    ARGUMENT_SHAPE = "explicit args must be a list of strings"
+    OPTIONS_SHAPE = "options must be an object with string cwd and string env values"
+    TYPE_SHAPE = "an explicit task type must be a non-empty string"
 
 
 class TaskInputError(ValueError):
@@ -286,21 +288,26 @@ def invocations(text: str) -> list[Invocation]:
     JSON container of the wrong Python type propagates ``TypeError``.
     """
     found: list[Invocation] = []
-    for position, task in enumerate(_task_entries(text), start=1):
+    document = _task_document(text)
+    tasks = document["tasks"]
+    if not isinstance(tasks, list):
+        raise TaskInputTypeError(TaskInputIssue.DOCUMENT_SHAPE)
+    for position, task in enumerate(tasks, start=1):
         if not isinstance(task, dict):
-            continue
+            raise TaskInputTypeError(TaskInputIssue.TASK_SHAPE)
+        _validate_definition(task)
         label = task.get("label")
         label = label if isinstance(label, str) else f"task #{position}"
         line = _label_line(text, label)
-        for variant in _platform_variants(task):
+        for variant in _platform_variants(document, task):
             invocation = _invocation(variant, label=label, line=line)
             if invocation is not None:
                 found.append(invocation)
     return found
 
 
-def _task_entries(text: str) -> list[object]:
-    """Return the ``tasks`` list of a ``tasks.json`` document.
+def _task_document(text: str) -> dict[str, object]:
+    """Return a validated ``tasks.json`` document.
 
     A missing ``tasks`` key raises ``TaskInputError``; a document or ``tasks`` value
     of the wrong type raises ``TaskInputTypeError``.
@@ -313,16 +320,109 @@ def _task_entries(text: str) -> list[object]:
     tasks = document["tasks"]
     if not isinstance(tasks, list):
         raise TaskInputTypeError(TaskInputIssue.DOCUMENT_SHAPE)
-    return tasks
+    _validate_definition(document)
+    return document
 
 
-def _platform_variants(task: dict[str, object]) -> list[dict[str, object]]:
-    """Return the task followed by one merged copy per platform override, in order."""
-    variants = [task]
+def _validate_definition(definition: dict[str, object]) -> None:
+    """Reject malformed explicit values with ``TaskInputTypeError``."""
+    for key in ("command", "type"):
+        if key in definition:
+            value = definition[key]
+            if not isinstance(value, str) or not value.strip():
+                issue = (
+                    TaskInputIssue.COMMAND_SHAPE
+                    if key == "command"
+                    else TaskInputIssue.TYPE_SHAPE
+                )
+                raise TaskInputTypeError(issue)
+    _arguments(definition)
+    _validate_options(_options(definition))
     for key in _PLATFORM_KEYS:
-        override = task.get(key)
-        if isinstance(override, dict):
-            variants.append({**task, **override})
+        if key in definition:
+            _validate_definition(_object(definition[key], TaskInputIssue.TASK_SHAPE))
+
+
+def _validate_options(value: object) -> None:
+    """Reject malformed command options with ``TaskInputTypeError``."""
+    if not isinstance(value, dict):
+        raise TaskInputTypeError(TaskInputIssue.OPTIONS_SHAPE)
+    if "cwd" in value and not isinstance(value["cwd"], str):
+        raise TaskInputTypeError(TaskInputIssue.OPTIONS_SHAPE)
+    if "env" in value:
+        env = value["env"]
+        if not isinstance(env, dict) or not all(
+            isinstance(item, str) for item in env.values()
+        ):
+            raise TaskInputTypeError(TaskInputIssue.OPTIONS_SHAPE)
+    if "shell" in value:
+        _validate_shell(value["shell"])
+
+
+def _validate_shell(value: object) -> None:
+    """Reject malformed shell options with ``TaskInputTypeError``."""
+    shell = _object(value, TaskInputIssue.OPTIONS_SHAPE)
+    if "executable" in shell and not isinstance(shell["executable"], str):
+        raise TaskInputTypeError(TaskInputIssue.OPTIONS_SHAPE)
+    _arguments(shell)
+
+
+def _arguments(definition: dict[str, object]) -> list[str]:
+    """Return string arguments or raise ``TaskInputTypeError`` without coercion."""
+    args = definition.get("args", [])
+    if not isinstance(args, list):
+        raise TaskInputTypeError(TaskInputIssue.ARGUMENT_SHAPE)
+    result: list[str] = []
+    for arg in args:
+        if not isinstance(arg, str):
+            raise TaskInputTypeError(TaskInputIssue.ARGUMENT_SHAPE)
+        result.append(arg)
+    return result
+
+
+def _object(value: object, issue: TaskInputIssue) -> dict[str, object]:
+    """Return a mapping or raise ``TaskInputTypeError`` for the named invariant."""
+    if not isinstance(value, dict):
+        raise TaskInputTypeError(issue)
+    return value
+
+
+def _options(definition: dict[str, object]) -> dict[str, object]:
+    """Return options or raise ``TaskInputTypeError`` for an explicit non-object."""
+    return _object(definition.get("options", {}), TaskInputIssue.OPTIONS_SHAPE)
+
+
+def _with_platform(definition: dict[str, object], platform: str) -> dict[str, object]:
+    """Apply an OS override, merging options and their environment values."""
+    override = _object(definition.get(platform, {}), TaskInputIssue.TASK_SHAPE)
+    base_options = _options(definition)
+    os_options = _options(override)
+    options = {**base_options, **os_options}
+    if "env" in base_options and "env" in os_options:
+        base_env = _object(base_options["env"], TaskInputIssue.OPTIONS_SHAPE)
+        os_env = _object(os_options["env"], TaskInputIssue.OPTIONS_SHAPE)
+        options["env"] = {**base_env, **os_env}
+    return {**definition, **override, "options": options}
+
+
+def _platform_variants(
+    document: dict[str, object], task: dict[str, object]
+) -> list[dict[str, object]]:
+    """Apply OS overrides before filling absent task values from global defaults."""
+    variants: list[dict[str, object]] = []
+    platforms = ["", *(key for key in _PLATFORM_KEYS if key in document or key in task)]
+    for platform in platforms:
+        defaults = _with_platform(document, platform)
+        local = _with_platform(task, platform)
+        variant = {**defaults, **local}
+        variant["options"] = {**_options(defaults), **_options(local)}
+        variant["args"] = _arguments(local)
+        if "command" not in local:
+            if "dependsOn" in local:
+                variant.pop("command", None)
+            else:
+                variant["args"] = [*_arguments(defaults), *_arguments(local)]
+        variants.append(variant)
     return variants
 
 
@@ -336,12 +436,17 @@ def _invocation(
     if not words or Path(words[0]).name.casefold() not in _TASK_EXECUTABLES:
         return None
     targets, dynamic = targets_from_words(words)
+    options = _options(variant)
+    cwd = options.get("cwd", "${workspaceFolder}")
+    if not isinstance(cwd, str):
+        raise TaskInputTypeError(TaskInputIssue.OPTIONS_SHAPE)
     return Invocation(
         label=label,
         line=line,
         targets=targets,
         dynamic=dynamic,
         listing=any(word in _LISTING_FLAGS for word in words[1:]),
+        cwd=cwd,
     )
 
 
@@ -368,6 +473,7 @@ def check(
     """
     findings: set[str] = set()
     for item in invocations(tasks_text):
+        findings.update(_cwd_findings(item, tasks_path))
         if not allow_dynamic:
             findings.update(
                 f"{tasks_path}:{item.line}: task '{item.label}' passes "
@@ -387,6 +493,18 @@ def check(
                 f"'{name}', which the Taskfile does not declare"
             )
     return sorted(findings, key=_finding_order)
+
+
+def _cwd_findings(item: Invocation, tasks_path: str) -> list[str]:
+    """Report a Task invocation whose working directory changes the checked file."""
+    if item.cwd == "${workspaceFolder}":
+        return []
+    return [
+        (
+            f"{tasks_path}:{item.line}: task '{item.label}' must run in the "
+            "default workspace folder to check this Taskfile"
+        )
+    ]
 
 
 def _finding_order(finding: str) -> tuple[int, str]:
@@ -437,6 +555,11 @@ def self_test() -> list[str]:
         bad.replace("deploy", "verify"), taskfile, tasks_path="t", allow_dynamic=True
     ):
         failures.append("allowed dynamic arguments must pass")
+    inherited = (
+        '{"command": "task", "tasks": [{"label": "Inherited", "args": ["missing"]}]}'
+    )
+    if not check(inherited, taskfile, tasks_path="tasks.json"):
+        failures.append("inherited commands must still reject unknown targets")
     return failures
 
 
@@ -476,7 +599,13 @@ def main(argv: list[str] | None = None) -> int:
             allow_dynamic=args.allow_dynamic,
             verify_includes=args.verify_includes,
         )
-    except (OSError, UnicodeError, ValueError, TaskInputTypeError) as error:
+    except (
+        OSError,
+        UnicodeError,
+        json.JSONDecodeError,
+        TaskInputError,
+        TaskInputTypeError,
+    ) as error:
         sys.stderr.write(f"Cannot check task wiring: {error}\n")
         return _EXIT_USAGE
     for finding in findings:

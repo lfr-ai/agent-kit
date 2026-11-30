@@ -21,8 +21,9 @@ resource "azapi_resource" "component" {
       # Required by this API version.
       Application_Type    = "web"
       WorkspaceResourceId = var.log_analytics_workspace_id
-      # dev keeps instrumentation-key ingestion for local runs; test, staging and prod accept Entra ID only.
-      DisableLocalAuth = var.stage != "dev"
+      # Declared in every stage so a redeployment reverts drift. Entra ID only by
+      # default; only dev may opt in to connection-string ingestion for local runs.
+      DisableLocalAuth = !var.allow_local_auth
     }
   }
   # Never export the full response.

@@ -73,7 +73,7 @@ def test_session_fails_if_a_selected_resource_links_to_an_omitted_skill(
     )
     skill = owner / "SKILL.md"
     skill.write_text(
-        skill.read_text() + "\n[Related](../kit-reference/SKILL.md)\n",
+        skill.read_text(encoding="utf-8") + "\n[Related](../kit-reference/SKILL.md)\n",
         encoding="utf-8",
     )
     snapshot = FileCatalogAdapter().load(source_root)

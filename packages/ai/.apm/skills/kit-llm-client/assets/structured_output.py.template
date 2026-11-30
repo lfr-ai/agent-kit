@@ -1,28 +1,30 @@
 """Schema-validated structured output with one bounded repair attempt.
 
-Copy to ``llm/structured.py``. Requires ``pydantic>=2``. Provider JSON modes reduce
+Copy to ``chat/infrastructure/structured_output.py``. Requires ``pydantic>=2``. Provider JSON modes reduce
 malformed output but do not remove it, and they never check business rules.
 Every structured result is therefore parsed and validated here, and failures
 become a typed ``StructuredOutputError`` instead of leaking half-valid data.
+Wire this Pydantic-specific operation in the composition root; application
+business validation stays independent of Pydantic and this adapter.
 """
 
-import re
 from dataclasses import replace
+import re
 
-from pydantic import BaseModel, ValidationError
-
-from llm.port import (
+from chat.core import (
+    ChatClient,
     ChatMessage,
     Completion,
     CompletionRequest,
-    LLMClient,
     LLMContentFilteredError,
     Role,
     StructuredOutputError,
 )
+from pydantic import BaseModel, ValidationError
 
 _FENCE = re.compile(r"^```[a-zA-Z0-9_-]*\s*\n(?P<body>.*?)\n?```\s*$", re.DOTALL)
 _DEFAULT_ERROR_LIMIT = 5
+_DEFAULT_MAX_REPAIRS = 1
 
 
 def extract_json(text: str) -> str:
@@ -32,7 +34,9 @@ def extract_json(text: str) -> str:
     return match.group("body").strip() if match else stripped
 
 
-def describe_errors(error: ValidationError, *, limit: int = _DEFAULT_ERROR_LIMIT) -> str:
+def describe_errors(
+    error: ValidationError, *, limit: int = _DEFAULT_ERROR_LIMIT
+) -> str:
     """Summarize validation errors by location and type, without input values.
 
     Args:
@@ -50,31 +54,31 @@ def describe_errors(error: ValidationError, *, limit: int = _DEFAULT_ERROR_LIMIT
 
 
 async def complete_structured[ModelT: BaseModel](
-    client: LLMClient,
+    client: ChatClient,
     request: CompletionRequest,
     schema: type[ModelT],
     *,
-    max_repairs: int = 1,
+    max_repairs: int = _DEFAULT_MAX_REPAIRS,
 ) -> tuple[ModelT, Completion]:
     """Request JSON matching ``schema``, validate it, and repair a bounded number of times.
 
     Args:
-        client (LLMClient): Any ``LLMClient``, usually the resilient wrapper.
+        client (ChatClient): Any ``ChatClient``, usually the resilient wrapper.
         request (CompletionRequest): Base request; its JSON schema defaults to the
             model's schema.
         schema (type[ModelT]): Pydantic model describing the expected object.
-        max_repairs (int): Extra attempts that show the model its validation errors.
+        max_repairs (int): Zero or one extra attempt showing validation errors.
 
     Returns:
         The validated object and the completion that produced it.
 
     Raises:
-        ValueError: If ``max_repairs`` is negative.
+        ValueError: If ``max_repairs`` is outside zero or one.
         StructuredOutputError: If output is truncated or still invalid after repairs.
         LLMContentFilteredError: If the provider filtered the output.
     """
-    if max_repairs < 0:
-        raise ValueError("max_repairs must be non-negative")
+    if not 0 <= max_repairs <= _DEFAULT_MAX_REPAIRS:
+        raise ValueError("max_repairs must be zero or one")
     current = replace(
         request, json_schema=request.json_schema or schema.model_json_schema()
     )

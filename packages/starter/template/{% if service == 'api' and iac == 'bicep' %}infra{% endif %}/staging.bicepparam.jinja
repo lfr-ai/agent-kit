@@ -8,6 +8,9 @@ param namePrefix = '{{ project_name[:20].rstrip('-') }}-staging'
 // Globally unique: change it if taken. Premium is required for the private endpoint.
 param registryName = '{{ (project_name | replace('-', ''))[:40] }}stagingacr'
 param registrySku = 'Premium'
+// Object (principal) ID of the azure-image-staging identity, granted AcrPush;
+// empty grants no push. Never the deploy identity.
+param imagePushPrincipalId = ''
 {%- endif %}
 param networkAddressPrefix = 'REPLACE_WITH_NONOVERLAPPING_CIDR'
 {%- if data == 'postgresql' %}

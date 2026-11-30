@@ -1,4 +1,5 @@
 # Step template: install a Bun release verified against SHA-256 (Linux x64 baseline).
+# The baseline build also runs on x64 CPUs without AVX2 support.
 parameters:
   - name: bunVersion
     type: string
@@ -7,8 +8,12 @@ parameters:
   - name: lockfile
     type: string
     default: bun.lock
+  - name: downloadRetries
+    type: number
+    default: 3
 
 steps:
+  # Quoted key segments stay literal; the unquoted lockfile path is hashed by content.
   - task: Cache@2
     displayName: Cache Bun package downloads
     inputs:
@@ -17,6 +22,7 @@ steps:
         "bun" | "$(Agent.OS)" | "${{ parameters.bunVersion }}"
       path: $(Pipeline.Workspace)/.bun/install
 
+  # Rejects a malformed digest and checks the archive before extracting it.
   - bash: |
       set -euo pipefail
       fail() { echo "##vso[task.logissue type=error]$1"; exit 1; }
@@ -27,7 +33,7 @@ steps:
       archive="${BUN_INSTALL}/bun-v${BUN_VERSION}-linux-x64-baseline.zip"
       mkdir -p "${bin_dir}" "${BUN_EXTRACT_DIR}"
       if [[ ! -f "${archive}" ]]; then
-        curl --fail --silent --show-error --location --retry 3 \
+        curl --fail --silent --show-error --location --retry "${DOWNLOAD_RETRIES}" \
           "https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/bun-linux-x64-baseline.zip" \
           --output "${archive}"
       fi
@@ -41,8 +47,10 @@ steps:
       echo "##vso[task.setvariable variable=BUN_INSTALL]${BUN_INSTALL}"
       "${bin_dir}/bun" --version
     displayName: Set up Bun ${{ parameters.bunVersion }}
+    # Inputs reach the script only as environment variables, never as expressions in its text.
     env:
       BUN_INSTALL: $(Pipeline.Workspace)/.bun
       BUN_EXTRACT_DIR: $(Agent.TempDirectory)/bun
       BUN_VERSION: ${{ parameters.bunVersion }}
       BUN_SHA256: ${{ parameters.bunSha256 }}
+      DOWNLOAD_RETRIES: ${{ parameters.downloadRetries }}

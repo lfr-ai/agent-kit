@@ -50,6 +50,7 @@ _DEFAULT_EXEMPT = (
     "constants.py",
 )
 _DEFAULT_SUFFIXES = ("Error", "Exception", "Warning")
+_DEFAULT_MAX_PUBLIC_CLASSES = 1
 _EXIT_USAGE = 2
 
 
@@ -68,7 +69,7 @@ class Options(NamedTuple):
     ignore_suffixes: tuple[str, ...] = _DEFAULT_SUFFIXES
     ignore_bases: frozenset[str] = frozenset()
     match: str = "exact"
-    max_public_classes: int = 1
+    max_public_classes: int = _DEFAULT_MAX_PUBLIC_CLASSES
 
 
 class Finding(NamedTuple):
@@ -367,7 +368,12 @@ def _parser() -> argparse.ArgumentParser:
         help="direct base class whose subclasses are not counted; repeatable",
     )
     parser.add_argument("--match", choices=("exact", "affix"), default="exact")
-    parser.add_argument("--max-public-classes", type=int, default=1, metavar="N")
+    parser.add_argument(
+        "--max-public-classes",
+        type=int,
+        default=_DEFAULT_MAX_PUBLIC_CLASSES,
+        metavar="N",
+    )
     parser.add_argument(
         "--self-test", action="store_true", help="run built-in checks and exit"
     )

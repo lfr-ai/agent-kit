@@ -61,23 +61,22 @@ well, so changes made outside this composition are caught between deployments.
 
 ## Offline checks and pins
 
-Checked tool baseline: **Bicep 0.39.26** and **Terraform 1.11.3**. Terraform
-pins **Azure/azapi 2.13.0**. API versions: `Microsoft.KeyVault/vaults`
+Checked tool pins: **Bicep 0.49.2** and **Terraform 1.17.2** (declared minimum **1.11.3**). Terraform
+allows **Azure/azapi 2.x from 2.13.0**. API versions: `Microsoft.KeyVault/vaults`
 2026-02-01, role assignments 2022-04-01, `Microsoft.Network` 2025-01-01, locks
 2020-05-01 and `Microsoft.Insights/diagnosticSettings` 2021-05-01-preview (the
 version AVM and the Container Apps composition use).
 
 Key Vault control-plane API versions before 2026-02-01 retire on 2027-02-27,
 and 2026-02-01 is the first with the RBAC default. It is in the Azure/azapi
-2.13.0 schema but newer than the Bicep 0.39.26 type index. Bicep therefore
-suppresses `BCP081` on that one line and does not type-check the vault
-properties; the Terraform embedded schema validation and the tests cover them.
+2.13.0 schema and the Bicep 0.49.2 type index, so both tools type-check the
+vault properties.
 The REST specifications also publish 2026-05-15, which neither tool knows yet:
 adopt it in a later reviewed change.
 
 The integration test relocates the exact source closure, then runs Bicep
 format, lint, `build`, and `build-params` for the dev and prod examples. It
-evaluates the exported guards with Bicep's parameter evaluator and runs the
+evaluates the exported guards with `bicep snapshot` and runs the
 same cases against the **unchanged variables.tf alone** with `terraform test`.
 Full resource validation and the mocked plans in `terraform/tests` need the
 reviewed Azure/azapi 2.13.0 mirror. Set `CONTAINER_APPS_AZAPI_MIRROR`; tests

@@ -75,79 +75,31 @@ Facts that change designs (check them again):
 - v2 tiers currently lack multi-region deployment, backup and restore, and the
   self-hosted gateway. Plan disaster recovery as redeploy-from-Git plus a
   second instance, not as restore.
-- The self-hosted gateway is a container you run (for example on Kubernetes)
+- The self-hosted gateway is a container you run
   that pulls configuration from an instance in the Developer or Premium tier.
-  Use it when APIs must be served close to on-premises or other-cloud
-  backends; you then own its patching, scale, and certificates.
+  Use it when APIs must be served close to on-premises backends; you then own
+  its patching, scale, and certificates.
 - Workspaces let separate teams own their APIs, products, and policies inside
   one instance, optionally on a dedicated workspace gateway. They are a
   delegation boundary, not an environment boundary.
 
-### Kubernetes Gateway API implementations
+### Azure edge and ingress services
 
-For clusters, the Gateway API (`gateway.networking.k8s.io`) is the portable
-routing layer. A platform team owns `GatewayClass` and `Gateway`; application
-teams own `HTTPRoute`. Core and Extended features (path and header matching,
-header modification, URL rewrite, request mirroring, timeouts, CORS) are
-portable when an implementation's conformance report lists them. Consumer
-management, JWT validation, and rate limiting are implementation-specific
-policies attached to routes (for example Envoy Gateway's `SecurityPolicy` and
-`BackendTrafficPolicy`).
+These sit in front of or beside API Management; none of them replaces its
+consumer features. Edge design (TLS, WAF rules, Front Door, Application
+Gateway) belongs to `kit-edge-networking`; decide here only what goes behind
+it.
 
-Implementations to evaluate include Envoy Gateway and the Gateway API support
-in other proxies and cloud load balancers (for example Application Gateway for
-Containers on Azure). Compare them on conformance level for the features you
-need, policy attachment model, release cadence, and who supports it. See
-[Kubernetes Gateway API](kubernetes-gateway.md) and the
-[Gateway](../assets/k8s/api-gateway.yaml.template),
-[HTTPRoute](../assets/k8s/api-httproute.yaml.template), and
-[SecurityPolicy](../assets/k8s/security-policy.yaml.template) templates.
+| Service | Use it for | It does not provide |
+| --- | --- | --- |
+| Azure Front Door Standard/Premium with WAF | Global entry, TLS, caching, WAF and bot rules; Premium reaches API Management or apps over Private Link | Consumer keys, plans, quotas, token validation |
+| Application Gateway v2 with WAF | Regional layer-7 load balancing and WAF in a VNet; the usual front for API Management in an internal VNet | Consumer keys, plans, quotas, token validation |
+| Container Apps ingress | Per-app HTTPS ingress (external or internal) with revision traffic splitting, IP restrictions, CORS, client certificates, and built-in authentication | Consumer management or one policy baseline across apps |
 
-Ingress NGINX status: Kubernetes SIG Network and the Security Response
-Committee announced on 2025-11-11 that best-effort maintenance would continue
-only until March 2026, after which the project is retired with no further
-releases, bug fixes, or security updates. Existing installations keep working
-but are unpatched. Do not choose it for new clusters; migrate existing ones to
-a Gateway API implementation (or, if you must keep the Ingress API, another
-maintained Ingress controller). Prefer the Gateway API for new clusters. The
-migration procedure belongs to `kit-edge-networking`.
-
-### Amazon API Gateway
-
-Pick the API type first; it decides the feature set (verified 2026-10 on
-AWS's REST-versus-HTTP comparison):
-
-- REST API when you need API keys with usage plans (per-consumer throttling
-  and quotas), caching, request validation, AWS WAF, private endpoints,
-  canary deployments, or a developer portal.
-- HTTP API for token-authenticated first-party clients: native JWT
-  authorizers, stage and route throttling (not per client), automatic
-  deployments, lower price. It has no usage plans or API keys.
-- WebSocket API for two-way messaging, with a Lambda or IAM authorizer on
-  `$connect`.
-
-Template: [HTTP API with JWT authorizer](../assets/aws/api-gateway-http.tf.template).
-
-### Google Cloud API Gateway and Apigee
-
-- API Gateway: an OpenAPI-configured (2.0, 3.0.x, 3.1.x) managed gateway for
-  Google Cloud backends with JWT or API-key authentication and per-API quotas.
-  Template: [API Gateway from OpenAPI](../assets/gcp/api-gateway.tf.template).
-- Apigee and Apigee hybrid: full API management (proxies, policies, API
-  products, developer apps, portals, analytics, AI token policies). Choose it
-  when plans, partner onboarding, or rich mediation are real needs; hybrid
-  keeps the runtime in your own Kubernetes clusters.
-
-### Other gateways
-
-The [capability matrix](cloud-equivalents.md) compares all of the above with
-Kubernetes options. Kong, Tyk, and similar products cover the same
-concepts (consumers, plugins or policies, rate limits, portals). Evaluate them
-with the same table: licensing and edition terms (verify the current terms of
-the edition you would run), how policy is stored as code, how counters are
-shared across nodes, and how configuration is promoted between environments.
-Avoid running two gateway products in series unless each owns a distinct
-concern.
+Common chains: Front Door with WAF, then API Management, then the services;
+or Application Gateway with WAF, then API Management in an internal VNet. Lock
+each hop to the one in front of it. Avoid two API management layers in series
+unless each owns a distinct concern.
 
 ## Decision record
 
@@ -159,8 +111,8 @@ Write a short record in the repository before provisioning:
    decided it, and the verification date.
 4. What happens when the gateway is down: fail closed for protected APIs; no
    bypass route that skips authentication.
-5. The exit plan: contracts and policies in Git, so a different gateway can be
-   rebuilt from the repository.
+5. The rebuild plan: contracts and policies in Git, so the gateway can be
+   recreated from the repository in another tier, region, or instance.
 
 ## Sources
 
@@ -172,17 +124,14 @@ Write a short record in the repository before provisioning:
   <https://learn.microsoft.com/en-us/azure/api-management/self-hosted-gateway-overview>
 - Workspaces in API Management:
   <https://learn.microsoft.com/en-us/azure/api-management/workspaces-overview>
-- Ingress NGINX retirement announcement (2025-11-11):
-  <https://kubernetes.io/blog/2025/11/11/ingress-nginx-retirement/>
-- Kubernetes Gateway API concept page:
-  <https://kubernetes.io/docs/concepts/services-networking/gateway/>
-- Gateway API project guides: <https://gateway-api.sigs.k8s.io/guides/>
-- Gateway API releases (v1.6.3 latest stable at verification):
-  <https://github.com/kubernetes-sigs/gateway-api/releases>
-- Envoy Gateway documentation: <https://gateway.envoyproxy.io/docs/>
-- Amazon API Gateway, REST versus HTTP APIs (verified 2026-10):
-  <https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-vs-rest.html>
-- Google Cloud API Gateway overview (verified 2026-10):
-  <https://cloud.google.com/api-gateway/docs/about-api-gateway>
-- What is Apigee (verified 2026-10):
-  <https://cloud.google.com/apigee/docs/api-platform/get-started/what-apigee>
+- Front Door in front of API Management (rechecked 2026-11):
+  <https://learn.microsoft.com/azure/api-management/front-door-api-management>
+- API Management in an internal VNet with Application Gateway (rechecked
+  2026-11):
+  <https://learn.microsoft.com/azure/api-management/api-management-howto-integrate-internal-vnet-appgateway>
+- Azure WAF on Front Door (rechecked 2026-11):
+  <https://learn.microsoft.com/azure/web-application-firewall/afds/afds-overview>
+- Azure WAF on Application Gateway (rechecked 2026-11):
+  <https://learn.microsoft.com/azure/web-application-firewall/ag/ag-overview>
+- Ingress in Azure Container Apps (rechecked 2026-11):
+  <https://learn.microsoft.com/azure/container-apps/ingress-overview>

@@ -110,16 +110,17 @@ class TrajectoryStep:
     Attributes:
         index (int): Zero-based step number.
         kind (str): ``tool``, ``delegate`` or ``finish``.
-        target (str): Tool or worker name; empty for ``finish``.
-        arguments_digest (str): Short digest of the arguments, never the values.
+        target (str | None): Tool or worker name; ``None`` for ``finish``.
+        arguments_digest (str | None): Short digest of the arguments, never the
+            values; ``None`` for ``finish``.
         ok (bool): Whether the action succeeded.
         cost_micros (int): Model cost of the step.
     """
 
     index: int
     kind: str
-    target: str
-    arguments_digest: str
+    target: str | None
+    arguments_digest: str | None
     ok: bool
     cost_micros: int
 
@@ -197,6 +198,7 @@ class ToolGateway(Protocol):
 
 type Worker = Callable[[str], str]
 type Clock = Callable[[], float]
+type Signature = tuple[str, str | None, str | None]
 
 
 def _digest(arguments: Mapping[str, object] | str) -> str:
@@ -204,14 +206,14 @@ def _digest(arguments: Mapping[str, object] | str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:_DIGEST_CHARS]
 
 
-def _describe(action: Action) -> tuple[str, str, str]:
+def _describe(action: Action) -> Signature:
     match action:
         case CallTool(name=name, arguments=arguments):
             return "tool", name, _digest(arguments)
         case Delegate(worker=worker, task=task):
             return "delegate", worker, _digest(task)
         case Finish():
-            return "finish", "", ""
+            return "finish", None, None
 
 
 @final
@@ -268,7 +270,7 @@ class Supervisor:
         started = self._clock()
         history: list[Observation] = []
         trajectory: list[TrajectoryStep] = []
-        seen: dict[tuple[str, str, str], int] = {}
+        seen: dict[Signature, int] = {}
         spent = 0
         for index in range(budget.max_steps):
             if self._clock() - started > budget.deadline_seconds:

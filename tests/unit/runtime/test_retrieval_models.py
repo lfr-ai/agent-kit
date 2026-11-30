@@ -17,8 +17,6 @@ from platform_kit_runtime.retrieval import (
     SourceDocument,
 )
 
-pytestmark = pytest.mark.unit
-
 SENSITIVE: Final[str] = "private-embedding-key"
 ENDPOINT: Final[str] = "https://search.example.net"
 
@@ -125,7 +123,12 @@ def test_chunking_config_bounds(fields: dict[str, object]) -> None:
         {"model": ""},
         {"api_key": " "},
         {"api_base": "http://insecure.example"},
+        {"api_base": None},
+        {"api_base": "https://models.example.net/team-a/aoai"},
+        {"api_base": "https://models.example.net/openai/v1/"},
         {"api_version": ""},
+        {"api_version": "2024-10-21"},
+        {"api_version": "2025-04-01-preview"},
         {"dimensions": 0},
         {"dimensions": True},
         {"timeout_seconds": 0},
@@ -140,13 +143,16 @@ def test_embedding_config_validation_hides_secrets(fields: dict[str, object]) ->
         model="azure/embedding",
         api_key=SENSITIVE,
         api_base="https://models.example.net",
-        api_version="2024-10-21",
+        api_version="preview",
         dimensions=3,
     )
     assert SENSITIVE not in repr(config)
     with pytest.raises(RetrievalConfigurationError) as caught:
         replace(config, **fields)
     assert SENSITIVE not in str(caught.value)
+
+
+RESOURCE: Final[str] = "https://resource.openai.azure.com"
 
 
 def entra_embedding_config() -> EmbeddingConfig:
@@ -162,7 +168,9 @@ def test_entra_embedding_config_is_keyless() -> None:
     assert config.entra_authentication is True
     assert config.api_key is None
     assert config.api_version is None
-    assert EmbeddingConfig(model="azure/embedding", api_key=SENSITIVE).api_key
+    assert EmbeddingConfig(
+        model="azure/embedding", api_key=SENSITIVE, api_base=RESOURCE
+    ).api_key
 
 
 @pytest.mark.parametrize(
@@ -193,9 +201,70 @@ def test_entra_embedding_config_requires_keyless_openai_v1(
 
 def test_omitted_embedding_key_never_enables_ambient_authentication() -> None:
     with pytest.raises(RetrievalConfigurationError):
-        EmbeddingConfig(model="azure/embedding")
+        EmbeddingConfig(model="azure/embedding", api_base=RESOURCE)
     with pytest.raises(RetrievalConfigurationError):
-        EmbeddingConfig(model="azure/embedding", api_key=None)
+        EmbeddingConfig(model="azure/embedding", api_key=None, api_base=RESOURCE)
+
+
+@pytest.mark.parametrize("api_version", ["preview", "latest"])
+def test_v1_embedding_api_versions_are_accepted(api_version: str) -> None:
+    config = replace(entra_embedding_config(), api_version=api_version)
+
+    assert config.api_version == api_version
+
+
+@pytest.mark.parametrize(
+    "api_base",
+    [
+        "https://api.openai.com/v1",
+        "https://resource.openai.azure.com",
+        "https://resource.openai.azure.com/openai/v1",
+        "http://localhost/openai/v1/",
+    ],
+)
+def test_openai_embedding_route_requires_the_azure_v1_path(api_base: str) -> None:
+    with pytest.raises(RetrievalConfigurationError):
+        EmbeddingConfig(model="openai/embedding", api_key=SENSITIVE, api_base=api_base)
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "bedrock/amazon.titan-embed-text-v2",
+        "vertex_ai/text-embedding-004",
+        "gemini/text-embedding-004",
+        "cohere/embed-english-v3.0",
+        "ollama/embed-text",
+        "text-embedding-3-small",
+        "azure/",
+    ],
+)
+def test_non_azure_embedding_routes_are_rejected_without_echoing_values(
+    model: str,
+) -> None:
+    with pytest.raises(RetrievalConfigurationError) as caught:
+        EmbeddingConfig(model=model, api_key=SENSITIVE, api_base=RESOURCE)
+
+    assert str(caught.value) == RetrievalConfigurationError.message
+    assert SENSITIVE not in repr(caught.value)
+    assert model not in repr(caught.value)
+
+
+@pytest.mark.parametrize(
+    ("model", "api_base"),
+    [
+        ("azure/embedding", RESOURCE),
+        ("azure_ai/embed-v-4-0", RESOURCE + "/"),
+        ("openai/embedding", RESOURCE + "/openai/v1/"),
+    ],
+)
+def test_azure_embedding_routes_are_accepted_with_a_key(
+    model: str, api_base: str
+) -> None:
+    assert (
+        EmbeddingConfig(model=model, api_key=SENSITIVE, api_base=api_base).model
+        == model
+    )
 
 
 @pytest.mark.parametrize(

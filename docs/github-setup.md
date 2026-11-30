@@ -24,17 +24,18 @@ That command checks ownership and reporting metadata only.
 | Control | Operator action |
 | --- | --- |
 | Default branch | `main` (confirmed 2026-10-21); update scanning filters if it changes |
-| Branch ruleset | [rulesets/main.json](../.github/rulesets/main.json): pull requests, code-owner review, last-push approval, resolved conversations, stale-approval dismissal. The admin PR bypass covers the whole ruleset, including status checks. Not active as of 2026-11-17; see [agent access](#agent-access-for-the-improvement-loop) first |
-| Required checks | `Required toolkit checks` for non-bypassed PRs; verify after applying |
-| Merge queue | Workflow listens to `merge_group`; verify queue checks before enabling |
+| Branch ruleset | [rulesets/main.json](../.github/rulesets/main.json); rules are listed in [main branch ruleset](#main-branch-ruleset). The admin PR bypass covers the whole ruleset, including status checks. Active since 2026-11-20 (`main protection`, id 27711697); the [remediation](#main-branch-ruleset) is still open |
+| Merge methods | Squash only, matching the ruleset; delete head branches on merge. Applied 2026-11-20 with the [settings commands](#repository-settings-and-metadata): squash only, PR title and commit list, auto-merge and branch deletion on |
+| Required checks | `Required toolkit checks` and `Conventional pull request title` for non-bypassed PRs; verify after applying |
+| Merge queue | Only `toolkit-ci.yml` and `toolkit-pr-title.yml` listen to `merge_group`; verify queue checks before enabling |
 | Dependency review | Runs on pull requests; merge queue is covered by the CI matrix |
 | Dependency graph | Disabled; dependency review fails until enabled. The required audit job does not need it |
 | Force/deletion protection | In the branch ruleset; the PR-only bypass never permits direct or force pushes |
-| Release tags | [rulesets/release-tags.json](../.github/rulesets/release-tags.json) blocks update and deletion with no bypass, but not creation; a write collaborator can create a `v*` tag |
+| Release tags | [rulesets/release-tags.json](../.github/rulesets/release-tags.json) blocks update and deletion with no bypass, but not creation; a write collaborator can create a `v*` or `delivery-v*` tag |
 | Immutable releases | Enable; the workflow creates drafts, editable until publication |
 | Actions policy | Require full-SHA pins; same-repository `$/` calls already comply. Consider an allow-list after review. As of 2026-11-17: all actions allowed, SHA pinning not required |
 | Release environment | Create `release`, restrict to approved tags, require independent approval. Absent as of 2026-11-17 (no environments, releases or tags) |
-| Discoverability | Set a description and topics; both empty as of 2026-11-17 |
+| Discoverability | Description and topics set 2026-11-20 with the [settings commands](#repository-settings-and-metadata); the homepage stays empty |
 | Repository token | Default read-only; write permissions are job-scoped |
 | Vulnerability reporting | Private reporting, secret scanning and push protection enabled; verify before release |
 | Dependabot | Security updates on; versions in [dependabot.yml](../.github/dependabot.yml), labels in [labels.yml](../.github/labels.yml) (twelve applied 2026-10-21) |
@@ -43,7 +44,7 @@ That command checks ownership and reporting metadata only.
 | Coverage, review apps | Install Codecov and CodeRabbit for this repository only; both advisory (below) |
 | Review independence | Non-bypassed agent PRs need owner approval; admin bypass also skips checks (see remediation) |
 | Issue intake | Blank issues disabled; security contact links to the private advisory form |
-| Linked issues | Not enforced. Rulesets have no linked-issue rule, so enforcement would need an extra required check; a solo agent-assisted loop gains little traceability from it. Azure Repos consumers get a native work-item-linking policy in the [branch policy baseline](../packages/delivery/docs/consuming.md#azure-pipelines) |
+| Linked issues | Not enforced. GitHub rulesets have no linked-issue rule; reference issues with a closing keyword such as `Closes #123` in the pull request description. Enforcement would need an extra required check; a solo agent-assisted loop gains little traceability from it. Azure Repos consumers get native work-item-linking and comment-resolution policies in the [branch policy baseline](../packages/delivery/docs/consuming.md#azure-pipelines) |
 
 CODEOWNERS, ruleset JSON, environment names, workflow files and app
 configuration files are definitions, not evidence that anything is enforced or ran.
@@ -65,7 +66,7 @@ repositories get summaries only. Under 10 stars, trigger reviews manually.
 4. On a test PR comment `@coderabbitai configuration`, then `@coderabbitai review`.
 5. Do not make its status a required check.
 
-The configuration: assertive reviews, no request-changes or self-approval,
+The configuration: assertive reviews, no request-changes workflow,
 generated outputs and locks excluded, focused path instructions, and Ruff,
 markdownlint, yamllint, ShellCheck, actionlint, zizmor, Hadolint, Betterleaks
 (`gitleaks` key), OSV-Scanner and LanguageTool enabled; Flake8 and Pylint off.
@@ -98,7 +99,7 @@ do not block; the local 90% branch-coverage gate is authoritative. Validate
 `curl --data-binary @.codecov.yml https://api.codecov.io/validate`.
 
 Sources: [CodeRabbit plans](https://docs.coderabbit.ai/management/plans),
-[YAML configuration](https://docs.coderabbit.ai/getting-started/yaml-configuration),
+[YAML configuration](https://docs.coderabbit.ai/configuration/file),
 [FAQ](https://docs.coderabbit.ai/faq),
 [Codecov quick start](https://docs.codecov.com/docs/quick-start),
 [tokens](https://docs.codecov.com/docs/codecov-tokens),
@@ -116,10 +117,25 @@ only once those controls are applied and tested.
 | You (`@lfr-ai`) | Admin, code owner | Approve agent PRs; bypass the whole main ruleset via PR, including checks | Directly push to `main` |
 | Agent machine account | Write collaborator | Push branches, open PRs, enable auto-merge; create tags unless restricted | Bypass the applied ruleset, change settings, edit workflows without `workflow` scope |
 
-The main ruleset requires a PR, one code-owner approval from someone other than
-the last pusher, resolved conversations and `Required toolkit checks`. Its only
-bypass is the admin role in `pull_request` mode; the governance check rejects
-any other. Local validation cannot prove server enforcement.
+### Main branch ruleset
+
+[rulesets/main.json](../.github/rulesets/main.json) targets the default branch;
+the governance check pins these rules.
+
+| Rule | Effect |
+| --- | --- |
+| `deletion`, `non_fast_forward` | The branch cannot be deleted or force-pushed |
+| `required_linear_history` | No merge commits on `main` |
+| `pull_request` | Squash merge only; one approval, code-owner review, approval after the last push, stale approvals dismissed, every review thread resolved |
+| `required_status_checks` | `Required toolkit checks` and `Conventional pull request title` must pass on a branch that is up to date with `main` |
+| `code_scanning` | CodeQL results block on any error alert or a high or critical security alert |
+| `copilot_code_review` | Copilot reviews each push to a non-draft PR; a no-op without a Copilot license |
+
+The only bypass is the admin role in `pull_request` mode; the governance check
+rejects any other. Local validation cannot prove server enforcement.
+[CodeQL](../.github/workflows/security-codeql.yml) has no `merge_group` trigger;
+it runs on pushes and pull requests to `main`, weekly and on demand. Check how
+the code-scanning rule behaves in a merge queue before enabling one.
 
 **Remediation (operator approval needed):** move status checks into a separate
 ruleset with no bypass, or add an independent maintainer and remove the admin
@@ -139,7 +155,10 @@ restriction and test allowed and denied identities. Configure and test the
 
    ```powershell
    gh api --method POST repos/lfr-ai/agent-kit/rulesets --input .github/rulesets/main.json
-   gh repo edit lfr-ai/agent-kit --enable-auto-merge --delete-branch-on-merge
+   gh repo edit lfr-ai/agent-kit `
+     --enable-squash-merge --squash-merge-commit-message pr-title-commits `
+     --enable-merge-commit=false --enable-rebase-merge=false `
+     --delete-branch-on-merge --enable-auto-merge
    ```
 
    From then on you also change `main` only through pull requests.
@@ -149,8 +168,34 @@ restriction and test allowed and denied identities. Configure and test the
    Test admin PR checks and tag creation too, and record date and result.
 
 Daily flow: the agent pushes `fix/<capability>` and opens a PR with auto-merge;
-you approve; auto-merge completes once `Required toolkit checks` pass. Keep the
+you approve; auto-merge completes once both required checks pass. Keep the
 hosted ruleset and the committed file in agreement.
+
+## Repository settings and metadata
+
+Operator-only; review before running. The description matches the
+[README](../README.md) summary (118 characters). No hosted documentation site
+exists, so the homepage stays empty.
+
+```powershell
+$description = 'Reusable, opt-in guidance for AI coding agents, ' +
+  'distributed as pinned APM profiles for GitHub Copilot and Claude Code.'
+gh repo edit lfr-ai/agent-kit --description $description
+gh repo edit lfr-ai/agent-kit `
+  --add-topic apm,ai-agents,agent-skills,github-copilot,claude-code,copier-template `
+  --add-topic azure,fastapi,terraform,bicep,developer-tools,python
+gh repo edit lfr-ai/agent-kit `
+  --enable-squash-merge --squash-merge-commit-message pr-title-commits `
+  --enable-merge-commit=false --enable-rebase-merge=false `
+  --delete-branch-on-merge --enable-auto-merge
+gh api repos/lfr-ai/agent-kit --jq '{description, topics,
+  allow_squash_merge, squash_merge_commit_title, allow_merge_commit,
+  allow_rebase_merge, delete_branch_on_merge, allow_auto_merge}'
+```
+
+The last command checks the result. A squash merge commits the pull request
+title, which bypasses the local `commit-msg` hook, so CI checks the title with
+`cz check` too.
 
 ## Fork contributions
 
@@ -168,4 +213,4 @@ inherit caller secrets. Never run public PR code on a privileged self-hosted run
 5. Test a sample PR, a merge queue entry if used, and a nonproduction draft release.
 
 References: [CODEOWNERS](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners),
-[secure Actions use](https://docs.github.com/en/actions/security-for-github-actions/security-guides/security-hardening-for-github-actions).
+[secure Actions use](https://docs.github.com/en/actions/reference/security/secure-use).

@@ -1,7 +1,12 @@
-# Local development compose template. Copy to compose.yaml.
+# Base compose template. Copy to compose.yaml beside compose.override.yaml.
 # Run: docker compose up --build --wait
-# Production orchestration belongs to the platform; this file mirrors its
-# security posture so problems surface locally.
+# This file holds the service definitions and mirrors the platform's security
+# posture so problems surface locally; host ports live in the development
+# override. `docker compose -f compose.yaml ...` skips that
+# override, which suits `config` checks. Production orchestration belongs to the
+# platform, so there is no production file.
+# Telemetry export is opt-in; configure an endpoint only when the collector
+# shares the app's network.
 name: orders
 
 services:
@@ -11,10 +16,9 @@ services:
       dockerfile: Dockerfile
     image: orders-api:dev
     init: true
-    user: "10001:10001"
     read_only: true
     tmpfs:
-      - /tmp:size=64m,mode=1777
+      - /tmp:size=64m
     cap_drop:
       - ALL
     security_opt:
@@ -23,42 +27,44 @@ services:
       DATABASE_HOST: db
       DATABASE_NAME: orders
       DATABASE_USER: orders
-      DATABASE_PASSWORD_FILE: /run/secrets/db_password
+      DATABASE_PASSWORD_FILE: /run/secrets/database_credential
       OTEL_SERVICE_NAME: orders-api
-      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
     secrets:
       - database_credential
-    ports:
-      - "127.0.0.1:8000:8000"
     depends_on:
       db:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2).status == 200 else 1)"]
+      test: ["CMD", "python", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=2).status == 200 else 1)"]
+      # Tighter than the 30s/30s/0s defaults so `up --wait` sees readiness sooner.
       interval: 15s
       timeout: 3s
-      retries: 3
       start_period: 15s
     deploy:
       resources:
         limits:
           cpus: "1.0"
           memory: 512M
+    # Above the 10s default so in-flight requests drain after SIGTERM.
     stop_grace_period: 20s
     restart: unless-stopped
 
   db:
-    image: postgres:17-bookworm@sha256:PIN_IMAGE_DIGEST
+    image: postgres:18-trixie@sha256:PIN_IMAGE_DIGEST
+    security_opt:
+      - no-new-privileges:true
     environment:
       POSTGRES_DB: orders
       POSTGRES_USER: orders
-      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+      POSTGRES_PASSWORD_FILE: /run/secrets/database_credential
     secrets:
       - database_credential
     volumes:
-      - db-data:/var/lib/postgresql/data
+      # PostgreSQL 18+ images keep data under a versioned folder here.
+      - db-data:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U orders -d orders"]
+      # Faster probes than the 30s/30s defaults, with extra retries for first start.
       interval: 10s
       timeout: 3s
       retries: 5

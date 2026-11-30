@@ -3,10 +3,16 @@
 ## Lazy by default for pipelines
 
 - `scan_csv`, `scan_parquet`, and other lazy scans allow projection and predicate pushdown before data is read.
-- Keep compatible transformations on `LazyFrame`; cross to `DataFrame` only for a documented eager-only operation or a small result that must be materialized.
-- `collect_schema()` resolves the lazy schema without collecting the full result. It may still need source metadata or I/O; treat it as a real operation, not a free property lookup.
-- In Polars 2, `collect(engine='auto')` chooses the streaming engine for lazy queries. Eager `DataFrame` work still uses the in-memory engine.
-- Streaming is not a promise that every operator uses constant memory or supports every sink/engine combination. Read the installed version's documentation and test the query plan/behavior.
+- Keep compatible transformations on `LazyFrame`; cross to `DataFrame` only for
+  a documented eager-only operation or a small result that must be materialized.
+- `collect_schema()` resolves the lazy schema without collecting the full
+  result. It may still need source metadata or I/O; treat it as a real
+  operation, not a free property lookup.
+- In Polars 2, `collect(engine='auto')` chooses the streaming engine for lazy
+  queries. Eager `DataFrame` work still uses the in-memory engine.
+- Streaming is not a promise that every operator uses constant memory or
+  supports every sink/engine combination. Read the installed version's
+  documentation and test the query plan/behavior.
 
 ## Row order is a contract, not an accident
 

@@ -23,8 +23,8 @@ could do, without changing what the workflow builds or publishes.
 3. Run the skill's workflow permissions checker on the target and record the
    baseline findings.
 4. Set a restrictive top-level `permissions:` block and grant each job only
-   the scopes it uses. Replace long-lived cloud secrets with OIDC federation
-   where the provider supports it.
+   the scopes it uses. Replace long-lived Azure credentials, such as client
+   secrets or `AZURE_CREDENTIALS`, with Entra workload identity federation.
 5. Pin every external action and container image to a full commit SHA or
    digest, with a comment naming the version; let the dependency bot update
    the pins.

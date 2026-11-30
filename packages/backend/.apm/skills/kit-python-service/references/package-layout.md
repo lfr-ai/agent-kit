@@ -1,8 +1,13 @@
 # Backend package layout and composition root
 
-The layout below is a default for a typed Python backend that follows
-Hexagonal Architecture (ports and adapters) with a layered core. Adapt the
-folder names to the project; keep the dependency direction.
+First identify the framework and existing architecture from imports, settings,
+and entry points. The layout below is for a typed Python backend that has
+chosen Hexagonal Architecture (ports and adapters) with a layered core, not a
+required rewrite of every service. For Django, start with native feature apps
+in companion skill kit-django-service, reference `references/service-layout.md`;
+models, querysets, app migrations, and Django startup remain framework-owned.
+Add framework-free policy modules or adapter boundaries only when they earn
+their cost; do not wrap every ORM call in a repository or service.
 
 ## Grow the layout only when it earns a boundary
 
@@ -23,6 +28,11 @@ the folder in a module name: inside `invoicing/` prefer `service.py` over
 `invoicing_service.py`; inside `infrastructure/` prefer `postgres.py` over
 `postgres_adapter.py`
 (the package names the role; compare Cosmic Python's `adapters/repository.py`).
+Likewise, prefer intent-bearing symbols such as `ChatClient` and
+`LiteLLMChatClient` over `ChatClientPort` and `LiteLLMAdapter` in new code.
+Keep useful role names such as `Client` and `Repository`; `Error` remains the
+standard exception suffix. No naming rule substitutes for `Protocol` checking
+or inward dependency checks.
 Flatten a subpackage that holds a single module. Preserve established
 public imports rather than performing cosmetic breaking renames.
 
@@ -138,6 +148,12 @@ def build_test_container() -> Container:
 
 ## Framework integration
 
+- Django: use its app registry, settings, URLconf, and ORM lifecycle per the
+  Django layout in companion skill kit-django-service, reference
+  `references/service-layout.md`, not this container recipe.
+  `AppConfig.ready()` is not a database bootstrap or
+  migration hook. Shared business policy can be plain Python without forcing
+  native apps into the layer table above.
 - FastAPI: build the container in the lifespan handler, store it on
   `app.state`, and expose services through small dependency functions. Override
   those dependency functions in tests instead of patching modules.

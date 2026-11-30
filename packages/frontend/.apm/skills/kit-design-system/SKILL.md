@@ -17,6 +17,7 @@ license: MIT
   [variant component](assets/button-variants.tsx.template) with
   [tests](assets/button-variants.test.tsx.template),
   [CSF3 story](assets/button.stories.tsx.template),
+  [light, dark, or system theme toggle](assets/theme-toggle.tsx.template),
   [Storybook main](assets/storybook-main.ts.template) and
   [preview](assets/storybook-preview.tsx.template).
 - Checker: [hard-coded value scan](assets/check_design_tokens.py)
@@ -34,10 +35,10 @@ license: MIT
    border, status, focus), and component tokens only where a component needs
    an independent dial.
 4. Declare utility-generating tokens in one CSS `@theme` block; keep runtime
-   theme values in `:root` and `.dark` and map them with `@theme inline`. Add a
+   theme values in `:root` with `light-dark()` and map them with `@theme inline`. Add a
    JavaScript Tailwind config only for a plugin that has no CSS-first form.
 5. Define dark mode by overriding semantic variables, not by duplicating
-   component classes; choose the class or media strategy once.
+   component classes; `color-scheme` follows the system unless `data-theme` overrides it.
 6. Treat copied shadcn/ui components as owned source: review, test, and adapt
    them to the semantic tokens; record the upstream revision for later diffs.
 7. Express visual variants with `class-variance-authority`; type variant props

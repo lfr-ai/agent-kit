@@ -1,6 +1,6 @@
 ---
 name: kit-sql-persistence
-description: Use when using SQLAlchemy 2 repositories, units of work, sessions or PostgreSQL/SQLite queries.
+description: Use when using SQLAlchemy 2 repositories, sessions or PostgreSQL/SQLite queries.
 license: MIT
 ---
 

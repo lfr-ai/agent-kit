@@ -1,0 +1,191 @@
+// src/app/auth/user-menu.tsx
+// Top-right account control for the app shell. Signed out, it offers sign-in
+// with a validated return path. Signed in, it is a WAI-ARIA menu button showing
+// the avatar from the session source (the toolkit runtime serves GET
+// /auth/avatar) with an initials fallback when the photo request fails. Enter,
+// Space, and the arrow keys open the menu; arrows, Home, and End move between
+// items; Escape closes it and returns focus; Tab or an outside click closes it.
+// Styling uses semantic design-system tokens only; theme.css draws focus rings.
+// WAI-ARIA attribute and DOM event names below are not dictionary words.
+// cspell:ignore haspopup pointerdown
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactElement,
+} from "react";
+import { useRouterState } from "@tanstack/react-router";
+import { safeReturnTo } from "@/app/search-params";
+import { useAuth } from "./auth-provider";
+
+const FALLBACK_INITIAL = "?";
+const MENU_ITEM_SELECTOR = '[role="menuitem"]';
+const WORD_SEPARATOR = /\s+/u;
+
+/** First letters of the first and last name parts, e.g. "Ada King Lovelace" gives "AL". */
+export function initials(displayName: string): string {
+  const words = displayName
+    .trim()
+    .split(WORD_SEPARATOR)
+    .filter((word) => word.length > 0);
+  const parts = words.length > 1 ? [words.at(0), words.at(-1)] : [words.at(0)];
+  const letters = parts.map((word) => Array.from(word ?? "").at(0) ?? "").join("");
+  return letters.toLocaleUpperCase() || FALLBACK_INITIAL;
+}
+
+type AvatarProps = Readonly<{ name: string; src: string | null }>;
+
+/** Decorative: the menu button carries the accessible name. */
+function Avatar({ name, src }: AvatarProps): ReactElement {
+  const [failed, setFailed] = useState(false);
+  if (src === null || failed) {
+    return (
+      <span
+        aria-hidden="true"
+        className="flex size-8 items-center justify-center rounded-full bg-primary text-sm font-semibold text-primary-foreground"
+      >
+        {initials(name)}
+      </span>
+    );
+  }
+  return (
+    <img
+      src={src}
+      alt=""
+      className="size-8 rounded-full object-cover"
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
+export function UserMenu(): ReactElement {
+  const { state, avatarUrl, signIn, signOut } = useAuth();
+  const here = useRouterState({ select: (routerState) => routerState.location.href });
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const menuId = useId();
+
+  useEffect(() => {
+    if (!open) {
+      return undefined;
+    }
+    menuRef.current?.querySelector<HTMLElement>(MENU_ITEM_SELECTOR)?.focus();
+    const closeOnOutsidePointer = (event: PointerEvent) => {
+      if (event.target instanceof Node && !rootRef.current?.contains(event.target)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", closeOnOutsidePointer);
+    return () => document.removeEventListener("pointerdown", closeOnOutsidePointer);
+  }, [open]);
+
+  if (state.status === "loading") {
+    // Reserve the avatar's space so the header does not shift.
+    return <span aria-hidden="true" className="size-8" />;
+  }
+
+  if (state.status === "signed-out") {
+    return (
+      <button
+        type="button"
+        className="rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary-hover"
+        onClick={() => signIn(safeReturnTo(here))}
+      >
+        Sign in
+      </button>
+    );
+  }
+
+  const { user } = state;
+  const close = () => {
+    setOpen(false);
+    buttonRef.current?.focus();
+  };
+  const onButtonKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      setOpen(true);
+    }
+  };
+  const onMenuKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const items = Array.from(
+      menuRef.current?.querySelectorAll<HTMLElement>(MENU_ITEM_SELECTOR) ?? [],
+    );
+    const index = items.findIndex((item) => item === document.activeElement);
+    const moves: Readonly<Record<string, HTMLElement | undefined>> = {
+      ArrowDown: items.at((index + 1) % items.length),
+      ArrowUp: items.at((index - 1 + items.length) % items.length),
+      Home: items.at(0),
+      End: items.at(-1),
+    };
+    if (event.key === "Escape") {
+      event.preventDefault();
+      close();
+    } else if (event.key === "Tab") {
+      setOpen(false);
+    } else if (event.key in moves) {
+      event.preventDefault();
+      moves[event.key]?.focus();
+    }
+  };
+  const onSignOut = () => {
+    setOpen(false);
+    signOut().catch(() => {
+      // The server did not confirm the session ended, so the user stays signed in;
+      // log a fixed code only.
+      console.warn("Sign-out request failed", { code: "sign_out_failed" });
+    });
+  };
+  // The runtime profile may have no display name; never announce an empty one.
+  const menuLabel = user.name ? `Account menu for ${user.name}` : "Account menu";
+
+  return (
+    <div ref={rootRef} className="relative">
+      <button
+        ref={buttonRef}
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={menuId}
+        aria-label={menuLabel}
+        className="flex items-center gap-2 rounded-full p-1 text-sm hover:bg-surface"
+        onClick={() => setOpen((current) => !current)}
+        onKeyDown={onButtonKeyDown}
+      >
+        <Avatar key={user.id} name={user.name} src={avatarUrl} />
+        <span aria-hidden="true" className="hidden sm:inline">
+          {user.name}
+        </span>
+      </button>
+      {open ? (
+        <div
+          ref={menuRef}
+          id={menuId}
+          role="menu"
+          aria-label="Account"
+          className="absolute right-0 z-10 mt-2 min-w-48 rounded-md border border-border-subtle bg-surface-raised p-1 shadow-raised"
+          onKeyDown={onMenuKeyDown}
+        >
+          {user.name ? (
+            <p role="none" className="px-3 py-2 text-sm text-muted-foreground">
+              {user.name}
+            </p>
+          ) : null}
+          <button
+            type="button"
+            role="menuitem"
+            tabIndex={-1}
+            className="w-full rounded-sm px-3 py-2 text-left text-sm hover:bg-surface focus-visible:bg-surface"
+            onClick={onSignOut}
+          >
+            Sign out
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+}

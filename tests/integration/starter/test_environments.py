@@ -4,16 +4,15 @@ import json
 from pathlib import Path
 import re
 import runpy
-import shutil
 import subprocess
 import sys
 
-from copier import Settings, run_copy
+from copier import Settings
 import pytest
 from tests.integration.starter import test_iac as starter_iac
+from tests.integration.starter.rendering import Renders
 import yaml
 
-_ROOT = Path(__file__).resolve().parents[3]
 _COMMIT = "1234567890abcdef1234567890abcdef12345678"
 _CLOUD_STAGES = ("dev", "test", "staging", "prod")
 # Premium only where the registry is private; anything else is unreachable or rejected.
@@ -24,14 +23,14 @@ _TIMEOUT = 120
 @pytest.mark.parametrize("iac", ["bicep", "terraform"])
 @pytest.mark.parametrize("stage", _CLOUD_STAGES)
 def test_prebuild_alert_contract_is_checked_before_registry_lookup(
-    source: Path, tmp_path: Path, iac: str, stage: str
+    renders: Renders, tmp_path: Path, iac: str, stage: str
 ) -> None:
-    root = _render(source, tmp_path / "consumer", iac)
+    root = _render(renders, tmp_path / "consumer", iac)
     namespace = runpy.run_path(str(root / "scripts/validate_environment.py"))
     extension = "bicepparam" if iac == "bicep" else "tfvars"
     path = root / "infra" / f"{stage}.{extension}"
     text = (
-        path.read_text()
+        path.read_text(encoding="utf-8")
         .replace(
             "REPLACE_WITH_RESOURCE_GROUP_ARM_ID",
             "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/app",
@@ -87,6 +86,7 @@ def test_prebuild_alert_contract_is_checked_before_registry_lookup(
     ("field", "value"),
     [
         ("registry_sku", '"Premium"'),
+        ("image_push_principal_id", '"azure-image-dev"'),
         ("name_prefix", '"INVALID"'),
         ("network_address_prefix", '"10.44.1.1/22"'),
         ("environment_variables", '{ azure_client_id = "override" }'),
@@ -99,9 +99,9 @@ def test_prebuild_alert_contract_is_checked_before_registry_lookup(
     ],
 )
 def test_prebuild_rejects_invalid_settings_and_owned_collisions(
-    source: Path, tmp_path: Path, iac: str, field: str, value: str
+    renders: Renders, tmp_path: Path, iac: str, field: str, value: str
 ) -> None:
-    root = _render(source, tmp_path / "consumer", iac, "postgresql", "text")
+    root = _render(renders, tmp_path / "consumer", iac, "postgresql", "text")
     namespace = runpy.run_path(str(root / "scripts/validate_environment.py"))
     extension = "bicepparam" if iac == "bicep" else "tfvars"
     path = root / "infra" / f"dev.{extension}"
@@ -115,7 +115,7 @@ def test_prebuild_rejects_invalid_settings_and_owned_collisions(
         "REPLACE_WITH_PINNED_MODEL_VERSION": "2026-01-01",
         "REPLACE_WITH_DEPLOYMENT_SKU": "GlobalStandard",
     }
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
     for placeholder, literal in replacements.items():
         text = text.replace(placeholder, literal)
     path.write_text(text, encoding="utf-8")
@@ -131,54 +131,160 @@ def test_prebuild_rejects_invalid_settings_and_owned_collisions(
     path.write_text(f"{text}\n{declaration} = {value}\n", encoding="utf-8")
     with pytest.raises(
         ValueError,
-        match=r"SKU|name prefix|host bits|provisioner-owned|Key Vault|Unknown|Duplicate|syntax|camelCase",
+        match=r"SKU|Image push principal|name prefix|host bits|provisioner-owned|Key Vault|Unknown|Duplicate|syntax|camelCase",
     ):
         namespace["validate"]("dev", root)
 
 
-@pytest.fixture(scope="module")
-def source(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    directory = tmp_path_factory.mktemp("environment-template")
-    shutil.copyfile(_ROOT / "copier.yml", directory / "copier.yml")
-    shutil.copytree(
-        _ROOT / "packages/starter/template", directory / "packages/starter/template"
-    )
-    return directory
-
-
 def _render(
-    source: Path,
+    renders: Renders,
     destination: Path,
     iac: str,
     data: str = "none",
     ai_service: str = "none",
+    auth: str = "none",
 ) -> Path:
-    cached = source.parent / f"{source.name}-{iac}-{data}-{ai_service}"
-    if not cached.exists():
-        run_copy(
-            str(source),
-            cached,
-            data={
-                "project_name": "sample",
-                "service": "api",
-                "iac": iac,
-                "kit_commit": _COMMIT,
-                "data": data,
-                "ai_service": ai_service,
-            },
-            settings=Settings(),
-            defaults=True,
-            quiet=True,
+    return renders.copy(
+        {
+            "project_name": "sample",
+            "service": "api",
+            "iac": iac,
+            "kit_commit": _COMMIT,
+            "data": data,
+            "ai_service": ai_service,
+            "auth": auth,
+        },
+        destination,
+        settings=Settings(),
+    )
+
+
+@pytest.mark.parametrize("iac", ["bicep", "terraform"])
+def test_prebuild_requires_entra_bearer_trust_settings_before_the_image_build(
+    renders: Renders, tmp_path: Path, iac: str
+) -> None:
+    root = _render(renders, tmp_path / "consumer", iac, auth="entra-bearer")
+    namespace = runpy.run_path(str(root / "scripts/validate_environment.py"))
+    bicep = iac == "bicep"
+    path = root / "infra" / f"dev.{'bicepparam' if bicep else 'tfvars'}"
+    empty = "param environmentVariables = {}" if bicep else "environment_variables = {}"
+    text = path.read_text(encoding="utf-8").replace(
+        "REPLACE_WITH_RESOURCE_GROUP_ARM_ID",
+        "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/app",
+    )
+    assert empty in text
+
+    def settings(*, key_vault_variable: str | None = None, **values: str) -> None:
+        path.write_text(
+            _with_settings(
+                text, bicep=bicep, values=values, key_vault_variable=key_vault_variable
+            ),
+            encoding="utf-8",
         )
-    shutil.copytree(cached, destination)
-    return destination
+
+    def validate() -> None:
+        namespace["validate"]("dev", root)
+
+    # Synthetic local trust values, never deployed.
+    trust = {
+        "APP_AUTH_TENANT_ID": "11111111-1111-4111-8111-111111111111",
+        "APP_AUTH_CLIENT_ID": "22222222-2222-4222-8222-222222222222",
+        "APP_AUTH_AUDIENCE": "api://synthetic",
+        "APP_AUTH_ORIGIN": "https://local.example",
+    }
+    settings()
+    with pytest.raises(
+        ValueError, match="Set Entra bearer settings: APP_AUTH_AUDIENCE"
+    ):
+        validate()
+    for missing in ({}, {"APP_AUTH_SCOPES": "[]", "APP_AUTH_ROLES": "[]"}):
+        settings(**trust, **missing)
+        with pytest.raises(ValueError, match="must specify permissions"):
+            validate()
+    # The app parses every present list, so valid scopes cannot hide broken roles.
+    for invalid in ('[" "]', "admin", "", "[1]", '{"read": 1}'):
+        settings(**trust, APP_AUTH_SCOPES='["read"]', APP_AUTH_ROLES=invalid)
+        with pytest.raises(ValueError, match="APP_AUTH_ROLES must be a JSON array"):
+            validate()
+    for name in ("APP_AUTH_SCOPES", "APP_AUTH_ROLES"):
+        settings(**trust, **{name: '["read"]'})
+        validate()
+    settings(**trust, APP_AUTH_SCOPES='["read"]', APP_AUTH_ROLES="[]")
+    validate()
+    # Key Vault values are checked by the app at startup, not before the build.
+    settings(**trust, key_vault_variable="APP_AUTH_ROLES")
+    validate()
+
+
+def _with_settings(
+    text: str, *, bicep: bool, values: dict[str, str], key_vault_variable: str | None
+) -> str:
+    """Return stage parameters with literal settings and an optional secret reference."""
+    empty = "param environmentVariables = {}" if bicep else "environment_variables = {}"
+    body = "".join(
+        f"  {name}: '{value}'\n" if bicep else f"  {name} = {json.dumps(value)}\n"
+        for name, value in values.items()
+    )
+    updated = text.replace(empty, empty[:-1] + "\n" + body + "}")
+    if key_vault_variable is None:
+        return updated
+    url = "https://example.vault.azure.net/secrets/permissions"
+    reference = (
+        f"{{ name: 'permissions', environmentVariable: '{key_vault_variable}', "
+        f"keyVaultUrl: '{url}' }}"
+        if bicep
+        else f'{{ name = "permissions", environment_variable = "{key_vault_variable}", '
+        f'key_vault_url = "{url}" }}'
+    )
+    updated, count = re.subn(
+        r"(?m)^((?:param secretReferences|secret_references)\s*=\s*)\[\]$",
+        lambda match: f"{match[1]}[{reference}]",
+        updated,
+    )
+    assert count == 1
+    return updated
+
+
+@pytest.mark.parametrize("iac", ["bicep", "terraform"])
+@pytest.mark.parametrize("name", ["APP_SECRET_KEY", "PASSWORD"])
+@pytest.mark.parametrize(
+    "secret_reference", [False, True], ids=["literal", "key-vault"]
+)
+def test_prebuild_credentials_require_key_vault_references(
+    renders: Renders, tmp_path: Path, iac: str, name: str, secret_reference: bool
+) -> None:
+    root = _render(renders, tmp_path / "consumer", iac)
+    namespace = runpy.run_path(str(root / "scripts/validate_environment.py"))
+    bicep = iac == "bicep"
+    path = root / "infra" / f"dev.{'bicepparam' if bicep else 'tfvars'}"
+    text = path.read_text(encoding="utf-8").replace(
+        "REPLACE_WITH_RESOURCE_GROUP_ARM_ID",
+        "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/app",
+    )
+    path.write_text(
+        _with_settings(
+            text,
+            bicep=bicep,
+            values={} if secret_reference else {name: "synthetic"},
+            key_vault_variable=name if secret_reference else None,
+        ),
+        encoding="utf-8",
+    )
+    if secret_reference:
+        assert namespace["validate"]("dev", root) is None
+    else:
+        with pytest.raises(ValueError, match="Key Vault") as raised:
+            namespace["validate"]("dev", root)
+        assert "synthetic" not in str(raised.value), "Do not echo credential values"
 
 
 @pytest.mark.parametrize("iac", ["bicep", "terraform"])
 def test_generated_preflight_scripts_pass_consumer_lint(
-    source: Path, tmp_path: Path, iac: str
+    renders: Renders, tmp_path: Path, iac: str
 ) -> None:
-    root = _render(source, tmp_path / "consumer", iac, "postgresql", "text")
+    root = _render(
+        renders, tmp_path / "consumer", iac, "postgresql", "text", "entra-bearer"
+    )
     for arguments in (("format", "--check"), ("check",)):
         result = subprocess.run(  # noqa: S603 - installed Ruff, generated offline fixture
             [sys.executable, "-m", "ruff", *arguments, "scripts"],
@@ -191,6 +297,107 @@ def test_generated_preflight_scripts_pass_consumer_lint(
         assert result.returncode == 0, result.stdout + result.stderr
 
 
+def _consumer_typecheck(root: Path, *paths: str) -> subprocess.CompletedProcess[str]:
+    """Run installed ty with consumer defaults, borrowing only our interpreter."""
+    return subprocess.run(  # noqa: S603 - installed checker and isolated offline render
+        [
+            sys.executable,
+            "-m",
+            "ty",
+            "check",
+            "--python",
+            sys.executable,
+            "--project",
+            str(root),
+            "--output-format",
+            "concise",
+            *paths,
+        ],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=_TIMEOUT,
+    )
+
+
+@pytest.mark.parametrize("iac", ["bicep", "terraform"])
+def test_generated_preflight_passes_consumer_typecheck(
+    renders: Renders, tmp_path: Path, iac: str
+) -> None:
+    root = _render(renders, tmp_path / "consumer", iac)
+    result = _consumer_typecheck(root, "scripts/validate_environment.py")
+    assert result.returncode == 0, (
+        f"{iac} preflight must pass ty without suppressions:\n"
+        + result.stdout
+        + result.stderr
+    )
+
+
+@pytest.mark.parametrize(
+    ("framework", "ai_service"),
+    [("django", "none"), ("fastapi", "none"), ("fastapi", "text")],
+    ids=["django", "fastapi", "fastapi-text"],
+)
+def test_generated_python_default_typecheck_passes(
+    renders: Renders, tmp_path: Path, framework: str, ai_service: str
+) -> None:
+    root = renders.copy(
+        {
+            "project_name": "sample",
+            "service": "api",
+            "framework": framework,
+            "ai_service": ai_service,
+            "telemetry": "none",
+            "kit_commit": _COMMIT,
+        },
+        tmp_path / "consumer",
+        settings=Settings(),
+    )
+    # No positional paths: exercise the scope the generated typecheck task must use.
+    result = _consumer_typecheck(root)
+    assert result.returncode == 0, (
+        f"{framework} default project scope must be type-correct:\n"
+        + result.stdout
+        + result.stderr
+    )
+
+
+@pytest.mark.parametrize("framework", ["django", "fastapi"])
+def test_generated_python_default_typecheck_rejects_invalid_assignments(
+    renders: Renders, tmp_path: Path, framework: str
+) -> None:
+    root = renders.copy(
+        {
+            "project_name": "sample",
+            "service": "api",
+            "framework": framework,
+            "kit_commit": _COMMIT,
+        },
+        tmp_path / "consumer",
+        settings=Settings(),
+    )
+    probes = [
+        root / directory / "qualification_probe.py"
+        for directory in ("src/app", "tests", "scripts")
+    ]
+    for probe in probes:
+        probe.write_text('count: int = "not an integer"\n', encoding="utf-8")
+    result = _consumer_typecheck(root)
+    diagnostics = (result.stdout + result.stderr).replace("\\", "/")
+    assert result.returncode == 1, (
+        f"Invalid assignments must fail the default project gate:\n{diagnostics}"
+    )
+    for probe in probes:
+        relative = probe.relative_to(root).as_posix()
+        assert re.search(
+            rf"{re.escape(relative)}:1:\d+: error\[invalid-assignment\]",
+            diagnostics,
+        ), (
+            f"Default ty scope missed the invalid assignment in {relative}:\n{diagnostics}"
+        )
+
+
 @pytest.mark.parametrize("stage", _CLOUD_STAGES)
 @pytest.mark.parametrize(
     ("iac", "extension", "declaration"),
@@ -201,14 +408,14 @@ def test_generated_preflight_scripts_pass_consumer_lint(
     ids=["bicep", "terraform"],
 )
 def test_each_cloud_environment_has_parameters_with_its_stage(
-    source: Path,
+    renders: Renders,
     tmp_path: Path,
     iac: str,
     extension: str,
     declaration: str,
     stage: str,
 ) -> None:
-    root = _render(source, tmp_path / "consumer", iac)
+    root = _render(renders, tmp_path / "consumer", iac)
     parameters = root / "infra" / f"{stage}.{extension}"
     assert parameters.is_file(), f"{iac} must generate infra/{parameters.name}"
     stages = re.findall(
@@ -230,9 +437,9 @@ def test_each_cloud_environment_has_parameters_with_its_stage(
 
 
 def test_iac_none_keeps_compose_without_cloud_infrastructure(
-    source: Path, tmp_path: Path
+    renders: Renders, tmp_path: Path
 ) -> None:
-    root = _render(source, tmp_path / "consumer", "none")
+    root = _render(renders, tmp_path / "consumer", "none")
     assert (root / "compose.yaml").is_file(), "Local Compose must remain available"
     assert not (root / "infra").exists(), "iac=none must not emit infrastructure"
     assert not (root / ".github/workflows/deploy.yml").exists(), (
@@ -242,9 +449,9 @@ def test_iac_none_keeps_compose_without_cloud_infrastructure(
 
 @pytest.mark.parametrize("iac", ["bicep", "terraform"])
 def test_deploy_dispatch_offers_all_cloud_environments_but_not_local(
-    source: Path, tmp_path: Path, iac: str
+    renders: Renders, tmp_path: Path, iac: str
 ) -> None:
-    root = _render(source, tmp_path / "consumer", iac)
+    root = _render(renders, tmp_path / "consumer", iac)
     deploy = yaml.load(
         (root / ".github/workflows/deploy.yml").read_text(encoding="utf-8"),
         Loader=yaml.BaseLoader,
@@ -267,15 +474,15 @@ def test_deploy_dispatch_offers_all_cloud_environments_but_not_local(
 
 @pytest.mark.parametrize("iac", ["bicep", "terraform"])
 def test_dispatch_stage_guard_rejects_mismatch_duplicate_local_and_placeholders(
-    source: Path, tmp_path: Path, iac: str
+    renders: Renders, tmp_path: Path, iac: str
 ) -> None:
-    root = _render(source, tmp_path / "consumer", iac)
+    root = _render(renders, tmp_path / "consumer", iac)
     namespace = runpy.run_path(str(root / "scripts/validate_environment.py"))
     validate = namespace["validate"]
     extension = "bicepparam" if iac == "bicep" else "tfvars"
     declaration = "param stage = 'dev'" if iac == "bicep" else 'stage = "dev"'
     path = root / "infra" / f"dev.{extension}"
-    original = path.read_text().replace(
+    original = path.read_text(encoding="utf-8").replace(
         "REPLACE_WITH_RESOURCE_GROUP_ARM_ID",
         "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/app",
     )
@@ -367,16 +574,18 @@ def _assert_bicep_topology(compiled: str, data: str, ai_service: str) -> None:
     ],
 )
 def test_selected_service_composition_and_offline_native_sources(
-    source: Path,
+    renders: Renders,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     iac: str,
     data: str,
     ai_service: str,
 ) -> None:
-    root = _render(source, tmp_path / "consumer", iac, data, ai_service)
+    root = _render(renders, tmp_path / "consumer", iac, data, ai_service)
     infra = root / "infra"
-    main = (infra / ("main.bicep" if iac == "bicep" else "main.tf")).read_text()
+    main = (infra / ("main.bicep" if iac == "bicep" else "main.tf")).read_text(
+        encoding="utf-8"
+    )
     assert ("/postgresql/" in main) == (data == "postgresql")
     assert ("/ai-foundry/" in main) == (ai_service == "text")
     assert "/managed-redis/" not in main
@@ -420,14 +629,12 @@ def test_selected_service_composition_and_offline_native_sources(
 
 @pytest.mark.parametrize("iac", ["bicep", "terraform"])
 def test_cloud_redis_fails_explicitly_without_key_fallback(
-    source: Path, tmp_path: Path, iac: str
+    renders: Renders, iac: str
 ) -> None:
     for selected in ({}, {"data": "postgresql", "ai_service": "text"}):
         with pytest.raises(ValueError, match="Azure Redis Entra runtime"):
-            run_copy(
-                str(source),
-                tmp_path / "consumer",
-                data={
+            renders.shared(
+                {
                     "service": "api",
                     "iac": iac,
                     "cache": "redis",
@@ -435,29 +642,23 @@ def test_cloud_redis_fails_explicitly_without_key_fallback(
                     **selected,
                 },
                 settings=Settings(),
-                defaults=True,
-                quiet=True,
             )
 
 
-def test_ai_guidance_does_not_provision_ai(source: Path, tmp_path: Path) -> None:
-    run_copy(
-        str(source),
-        tmp_path / "consumer",
-        data={"service": "api", "iac": "bicep", "ai": True, "kit_commit": _COMMIT},
+def test_ai_guidance_does_not_provision_ai(renders: Renders) -> None:
+    root = renders.shared(
+        {"service": "api", "iac": "bicep", "ai": True, "kit_commit": _COMMIT},
         settings=Settings(),
-        defaults=True,
-        quiet=True,
     )
-    main = (tmp_path / "consumer/infra/main.bicep").read_text()
+    main = (root / "infra/main.bicep").read_text(encoding="utf-8")
     assert "/ai-foundry/" not in main
     assert "APP_AI_API_BASE" not in main
 
 
 def test_bicep_provisioner_owned_names_reject_both_user_maps(
-    source: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    renders: Renders, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _render(source, tmp_path / "consumer", "bicep")
+    root = _render(renders, tmp_path / "consumer", "bicep")
     starter_iac._fixture_vendor(root, monkeypatch)
     infra = root / "infra"
     cases = (
@@ -468,35 +669,25 @@ def test_bicep_provisioner_owned_names_reject_both_user_maps(
         ("{}", "['app_ai_api_base']", False),
     )
     for values, secrets, accepted in cases:
-        (infra / "collision.bicepparam").write_text(
-            "using none\nimport { requireUserEnvironment } from './main.bicep'\n"
-            f"param checked = requireUserEnvironment({values}, {secrets}, "
-            "['APP_ENVIRONMENT', 'APP_POSTGRES_HOST', 'APP_AI_API_BASE'])\n",
-            encoding="utf-8",
-        )
-        result = subprocess.run(  # noqa: S603 - installed compiler and synthetic offline parameters
-            [
-                starter_iac._tool("bicep"),
-                "build-params",
-                "collision.bicepparam",
-                "--no-restore",
-                "--stdout",
-            ],
-            cwd=infra,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=_TIMEOUT,
+        result, _ = starter_iac._snapshot(
+            infra,
+            "collision",
+            "import { requireUserEnvironment } from './main.bicep'\n",
+            {
+                "checked": f"requireUserEnvironment({values}, {secrets}, "
+                "['APP_ENVIRONMENT', 'APP_POSTGRES_HOST', 'APP_AI_API_BASE'])"
+            },
         )
         assert (result.returncode == 0) is accepted, result.stderr
         if not accepted:
+            assert "The template variable 'checked' is not valid: " in result.stderr
             assert "collide with provisioner-owned settings" in result.stderr
 
 
 def test_bicep_root_accepts_staging_and_rejects_local(
-    source: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    renders: Renders, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _render(source, tmp_path / "consumer", "bicep")
+    root = _render(renders, tmp_path / "consumer", "bicep")
     starter_iac._fixture_vendor(root, monkeypatch)
     infra = root / "infra"
     for stage in ("staging", "local"):
@@ -603,9 +794,9 @@ def _stage_plan(stage: str, data: str, ai_service: str) -> str:
     ],
 )
 def test_terraform_service_matrix_first_plans_all_stages_offline(
-    source: Path, tmp_path: Path, data: str, ai_service: str
+    renders: Renders, tmp_path: Path, data: str, ai_service: str
 ) -> None:
-    root = _render(source, tmp_path / "consumer", "terraform", data, ai_service)
+    root = _render(renders, tmp_path / "consumer", "terraform", data, ai_service)
     group = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/app"
     variables: dict[str, object] = {
         "resource_group_id": group,
@@ -613,6 +804,8 @@ def test_terraform_service_matrix_first_plans_all_stages_offline(
         "registry_name": "sampleacr",
         # Public dev and test registries; prod-like runs override it with Premium.
         "registry_sku": "Basic",
+        # The separate image identity, never the deploying principal, gets AcrPush.
+        "image_push_principal_id": "55555555-5555-4555-8555-555555555555",
         "container_image": "sampleacr.azurecr.io/app@sha256:" + "a" * 64,
         "network_address_prefix": "10.44.0.0/22",
         "alert_action_group_resource_id": (
@@ -637,7 +830,7 @@ def test_terraform_service_matrix_first_plans_all_stages_offline(
         f"  {name} = {json.dumps(value)}" for name, value in variables.items()
     )
     # Data sources are read at plan time: the identity lookup needs a client ID and
-    # the registry's AcrPush grant needs the deploying principal's object ID.
+    # delivery modules (Key Vault, PostgreSQL) read the client tenant.
     mock = (
         'mock_provider "azapi" {\n'
         '  mock_data "azapi_resource" {\n'
@@ -657,6 +850,12 @@ def test_terraform_service_matrix_first_plans_all_stages_offline(
             f'  variables {{\n    stage = "{stage}"\n    registry_sku = "{sku}"\n  }}\n'
             "  expect_failures = [var.registry_sku]\n}\n"
             for stage, sku in _REGISTRY_SKU_MISMATCHES
+        ),
+        (
+            'run "reject_image_push_connection_name" {\n  command = plan\n'
+            '  variables {\n    stage = "dev"\n'
+            '    image_push_principal_id = "azure-image-dev"\n  }\n'
+            "  expect_failures = [var.image_push_principal_id]\n}\n"
         ),
     ]
     owned_names = (

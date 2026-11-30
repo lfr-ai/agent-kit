@@ -7,17 +7,18 @@ from enum import StrEnum, unique
 import hashlib
 import json
 from pathlib import Path, PurePosixPath
-import re
 import sys
 from typing import TYPE_CHECKING, Final
 
 from agent_kit.application.catalog import CatalogService
 from agent_kit.application.native_delivery import render_native_agents
+from agent_kit.application.provenance.hashes import SHA256_HEX
 from agent_kit.core.errors import InputTypeError
 from agent_kit.core.guards import JSONObject, is_json_object
 from agent_kit.core.models import BundleKind
 from agent_kit.core.primitives import JSON_INDENT, NativeRuntime
 from agent_kit.infrastructure.catalog import FileCatalogAdapter
+from agent_kit.infrastructure.documents import load_json
 from agent_kit.infrastructure.owned_output import (
     OwnedPathError,
     OwnedPathIssue,
@@ -39,7 +40,6 @@ _PROFILE_ROOT = "profiles"
 _RUNTIMES = tuple(NativeRuntime)
 _NATIVE_ROOT = f"{_PROFILE_ROOT}/native"
 _VERSION_PREFIX = "v"
-_DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 
 
 @unique
@@ -306,18 +306,21 @@ def _load_ledger(root: Path) -> dict[str, str]:
     if not path.exists():
         return {}
     try:
-        document = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise ProfileBuildError(_ProfileIssue.UNREADABLE_LEDGER) from error
+        document = load_json(path.read_text(encoding="utf-8"))
+    except (OSError, RecursionError, ValueError) as error:
+        # ValueError covers undecodable bytes, malformed JSON, and repeated keys.
+        raise ProfileBuildError(
+            _ProfileIssue.UNREADABLE_LEDGER, path=_LOCK_PATH
+        ) from error
     files = ledger_entries(document)
     if files is None:
-        raise ProfileBuildError(_ProfileIssue.INVALID_LEDGER)
+        raise ProfileBuildError(_ProfileIssue.INVALID_LEDGER, path=_LOCK_PATH)
     hashes = {
         name: digest
         for name, digest in files.items()
         if name.startswith(f"{_PROFILE_ROOT}/")
         and isinstance(digest, str)
-        and _DIGEST.fullmatch(digest) is not None
+        and SHA256_HEX.fullmatch(digest) is not None
     }
     if len(hashes) != len(files):
         raise ProfileBuildError(_ProfileIssue.INVALID_LEDGER_ENTRY)
@@ -387,8 +390,9 @@ def check(root: Path) -> list[str]:
         f"unexpected profile output: {name}" for name in sorted(actual - output.keys())
     )
     for name, content in output.items():
+        # _owned_path already refuses linked paths.
         path = _owned_path(root, name)
-        if path.is_symlink() or not path.is_file() or path.read_bytes() != content:
+        if not path.is_file() or path.read_bytes() != content:
             failures.append(f"profile output differs from catalog: {name}")
     return failures
 

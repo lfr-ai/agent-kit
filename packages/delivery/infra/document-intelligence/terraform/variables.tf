@@ -42,6 +42,10 @@ variable "principal_id" {
   type        = string
   description = "Object (principal) ID of the existing app identity that analyzes documents."
   nullable    = false
+  validation {
+    condition     = can(regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", var.principal_id))
+    error_message = "principalId must be a GUID object (principal) ID."
+  }
 }
 
 variable "private_endpoint" {

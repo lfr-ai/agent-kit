@@ -1,5 +1,7 @@
 name: Capability change
-description: Propose a lasting fix or addition to a skill, instruction, prompt, role or template using a synthetic example.
+description: >-
+  Propose a lasting fix or addition to a skill, instruction, prompt, role or template
+  using a synthetic example.
 title: "Capability: "
 labels: [enhancement]
 body:

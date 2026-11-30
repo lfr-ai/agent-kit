@@ -1,42 +1,44 @@
+# Use the pinned uv_build backend to build this package.
 [build-system]
-requires = ["hatchling==1.27.0"]
-build-backend = "hatchling.build"
+requires = ["uv_build==0.13.8"]
+build-backend = "uv_build"
 
 [project]
 name = "agent-kit"
 version = "0.1.0"
 description = "APM-first capability sources and repository validation library."
-readme = "README.md"
 requires-python = ">=3.13,<3.15"
 license = "MIT"
 license-files = ["LICENSE"]
-authors = [{ name = "Agent Kit contributors" }]
+authors = [{ name = "Laurits Fromberg" }]
+classifiers = ["Private :: Do Not Upload"] # Prevent accidental uploads to PyPI.
 dependencies = ["PyYAML>=6.0.2,<7"]
-classifiers = [
-  "Development Status :: 3 - Alpha",
-  "Programming Language :: Python :: 3",
-  "Programming Language :: Python :: 3.13",
-  "Programming Language :: Python :: 3.14",
-  "Topic :: Software Development :: Quality Assurance",
-]
+
+[project.urls]
+Changelog = "https://github.com/lfr-ai/agent-kit/blob/main/CHANGELOG.md"
+Documentation = "https://github.com/lfr-ai/agent-kit/tree/main/docs"
+Homepage = "https://github.com/lfr-ai/agent-kit"
+Issues = "https://github.com/lfr-ai/agent-kit/issues"
 
 [dependency-groups]
-# Development tools never ship. Dependabot updates their exact pins with
-# uv.lock.
 dev = [
-  "apm-cli==0.35.0",
+  "apm-cli==0.35.1",
   "commitizen==4.19.2",
   "copier==9.19.1",
+  "coverage==7.16.2",
+  "django==5.2.19",
   "filelock==4.2.1",
   "go-task-bin==3.54.0",
   "httpx==0.28.1",
   "hypothesis==6.168.5",
   "import-linter==2.15",
-  "litellm==1.103.7",
+  "openai==2.54.0",
   "platform-kit-runtime[ai,auth,database,ocr,ratelimit,retrieval,telemetry]==0.1.0",
   "pre-commit==4.6.2",
+  "pydantic-settings==2.16.2",
   "pytest==9.1.1",
   "pytest-cov==7.1.0",
+  "pytest-django==4.14.0",
   "pytest-timeout==2.4.0",
   "pytest-xdist==3.8.0",
   "ruff==0.17.1",
@@ -46,23 +48,12 @@ dev = [
 ]
 
 [tool.uv]
-# The audit gate needs JSON reports and the `audit-command` preview feature name.
 required-version = ">=0.12.0,<0.14"
-default-groups = ["dev"]
-# Pins the isolated build backend closure, which uv.lock does not cover.
-build-constraint-dependencies = [
-  "hatchling==1.27.0",
-  "packaging==26.3",
-  "pathspec==1.1.1",
-  "pluggy==1.6.0",
-  "trove-classifiers==2026.9.21.13",
-]
 
-[tool.uv.workspace]
-members = ["packages/runtime"]
-
+# Resolve platform-kit-runtime from packages/runtime instead of a package index.
 [tool.uv.sources]
 platform-kit-runtime = { workspace = true }
 
-[tool.hatch.build.targets.wheel]
-packages = ["src/agent_kit"]
+# Include platform-kit-runtime in agent-kit's workspace so both share one lockfile.
+[tool.uv.workspace]
+members = ["packages/runtime"]

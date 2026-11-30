@@ -24,8 +24,10 @@ _SETTINGS_SOURCES = {
         f"{{% if service == 'api' %}}.env.{stage}.example{{% endif %}}.jinja"
         for stage in ("dev", "test", "staging", "prod")
     ),
-    "{% if service == 'api' %}src{% endif %}/app/settings.py.jinja",
-    "{% if service == 'api' %}tests{% endif %}/test_settings.py.jinja",
+    "{% if service == 'api' %}src{% endif %}/app/{% if framework == 'fastapi' %}settings.py{% endif %}.jinja",
+    "{% if service == 'api' %}src{% endif %}/app/{% if framework == 'django' %}settings.py{% endif %}.jinja",
+    "{% if service == 'api' %}tests{% endif %}/{% if framework == 'fastapi' %}test_settings.py{% endif %}.jinja",
+    "{% if service == 'api' %}tests{% endif %}/{% if framework == 'django' %}settings.py{% endif %}.jinja",
 }
 _BASE_PROFILES = {
     "toolkit": {"extends": [], "bundles": ["toolkit", "shared"]},
@@ -167,5 +169,6 @@ def test_settings_layer_sources_render_only_for_the_api_service() -> None:
         if path.is_file() and ("settings" in path.name or ".env" in path.name)
     }
 
-    assert sources == _SETTINGS_SOURCES
-    assert all(source.startswith(_API_ONLY) for source in sources)
+    # Editor settings belong to every workspace; application settings remain opt-in.
+    assert sources == _SETTINGS_SOURCES | {".vscode/settings.json"}
+    assert all(source.startswith(_API_ONLY) for source in _SETTINGS_SOURCES)

@@ -1,0 +1,39 @@
+"""Django's PostgreSQL backend with a fresh Entra token for each new connection.
+
+Azure Database for PostgreSQL accepts a Microsoft Entra access token as the
+password. Tokens expire, so each new Django connection acquires a token inside
+its own credential context and closes that context on success or failure.
+Persistent connections
+(``CONN_MAX_AGE``) outlive tokens safely: the server checks the token only at
+sign-in.
+"""
+
+from azure.core.exceptions import AzureError
+from azure.identity import ManagedIdentityCredential
+from django.db import OperationalError
+from django.db.backends.postgresql import base
+
+_SCOPE = "https://ossrdbms-aad.database.windows.net/.default"
+
+
+def _credential(client_id: str) -> ManagedIdentityCredential:
+    """Return a credential owned by one connection's token acquisition context."""
+    return ManagedIdentityCredential(client_id=client_id)
+
+
+class DatabaseWrapper(base.DatabaseWrapper):
+    """Use the configured managed identity's token as the connection password."""
+
+    def get_connection_params(self) -> dict[str, object]:
+        """Return token parameters or raise ``OperationalError`` on Azure failure."""
+        params = super().get_connection_params()
+        client_id = str(self.settings_dict["MANAGED_IDENTITY_CLIENT_ID"])
+        try:
+            with _credential(client_id) as credential:
+                token = credential.get_token(_SCOPE).token
+        except AzureError as error:
+            # A database error lets readiness answer 503 instead of failing.
+            message = "Microsoft Entra token for PostgreSQL is unavailable."
+            raise OperationalError(message) from error
+        params["password"] = token
+        return params

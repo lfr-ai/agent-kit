@@ -31,6 +31,25 @@ characterize canonical spelling, traversal, origin and failure behavior before
 replacing a predicate. Move an equivalent shared invariant to an inward owner;
 do not merge validators with different acceptance contracts.
 
+## Comments
+
+This contract applies to source, configuration and template comments:
+
+- Comment only useful, non-obvious intent; do not restate what the code or
+  configuration already says.
+- Standalone prose begins with a capital and ends with suitable punctuation.
+  Short inline fragments may begin lowercase and omit final punctuation;
+  full inline sentences use ordinary capitalization and punctuation.
+- Apply this to sentences, not each physical line. Preserve identifier and
+  tool spelling, wrapped continuation lines, labels/headings, machine
+  directives and metadata, shebangs, SPDX notices, URLs, and disabled
+  code/examples.
+- Follow the format's comment syntax and placement: use separate lines for
+  INI comments and no comments in strict JSON. Keep explanatory prose
+  separate when a tool parses the directive's tail.
+- Review sentence boundaries and exceptions in context, not with per-line
+  capitalization or punctuation heuristics.
+
 ## Quality gates
 
 - Ordinary, boundary and failing inputs preserve observable results.

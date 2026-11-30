@@ -1,36 +1,23 @@
 [run]
-# Measure toolkit, runtime, and delivery helper code.
-source =
+source_pkgs =
     agent_kit
     platform_kit_runtime
     packages/delivery/delivery_tools
-# Measure control-flow branches as well as executed lines.
+# Ensure tests exercise all decision paths through the code.
 branch = true
-# Keep process data separate and measure Python child processes.
-parallel = true
+# Ensure code run in Python subprocesses contributes to overall coverage.
 patch = subprocess
-# Store checkout-relative paths so reports combine across machines.
-relative_files = true
 
-# Merge source and installed copies of the runtime into one file set.
+# Map installed-wheel paths to checkout source for coverage reports.
 [paths]
 runtime =
     packages/runtime/src/platform_kit_runtime
-    installed/platform_kit_runtime
     */installed/platform_kit_runtime
 
 [report]
-show_missing = true
-# Omit files with no executable statements from the report.
-skip_empty = true
 fail_under = 90
-# Exclude typing-only code, script entry guards, and abstract placeholders.
 exclude_also =
-    if TYPE_CHECKING:
     if __name__ == .__main__.:
-    raise NotImplementedError
-    ^\s*\.\.\.\s*$
 
-# One XML report location for CI uploads and tox runs.
 [xml]
 output = build/coverage/coverage.xml

@@ -7,6 +7,8 @@
 #   DEPLOYMENT_ENVIRONMENT  e.g. dev, prod
 #   OTLP_BACKEND_ENDPOINT   host:port of the telemetry backend (TLS)
 
+# The 0.0.0.0 endpoints override the localhost defaults so other containers
+# and the orchestrator's probes can reach the collector.
 extensions:
   health_check:
     endpoint: 0.0.0.0:13133
@@ -16,15 +18,18 @@ receivers:
     protocols:
       grpc:
         endpoint: 0.0.0.0:4317
+        # Raises the 4 MiB gRPC limit so large batches from SDKs are not rejected.
         max_recv_msg_size_mib: 8
       http:
         endpoint: 0.0.0.0:4318
 
 processors:
   # First in every pipeline: refuse data before the process runs out of memory.
+  # check_interval has no usable default and must be set.
   memory_limiter:
     check_interval: 1s
     limit_percentage: 80
+    # The default is 20% of limit_percentage (16); 20 starts refusing earlier.
     spike_limit_percentage: 20
 
   # Drop health-check noise before it costs anything downstream.
@@ -35,6 +40,8 @@ processors:
       span:
         - 'attributes["url.path"] == "/healthz"'
         - 'attributes["url.path"] == "/readyz"'
+        - 'attributes["url.path"] == "/health/live"'
+        - 'attributes["url.path"] == "/health/ready"'
 
   # Remove attributes that may carry credentials or personal data.
   attributes/scrub:
@@ -57,33 +64,26 @@ processors:
 
   # Last before export: fewer, larger requests.
   batch:
-    send_batch_size: 8192
+    # Caps a batch (default 0, unbounded) so one export stays under backend limits.
     send_batch_max_size: 16384
+    # Waits longer than the 200ms default to send fewer, fuller batches.
     timeout: 5s
 
+# gzip compression and retry_on_failure are exporter defaults.
 exporters:
   otlp:
     endpoint: ${env:OTLP_BACKEND_ENDPOINT}
-    compression: gzip
+    # A deeper queue (default 1000) drained by fewer workers (default 10)
+    # rides out short backend outages without parallel bursts.
     sending_queue:
-      enabled: true
       num_consumers: 4
       queue_size: 5000
-    retry_on_failure:
-      enabled: true
-      initial_interval: 5s
-      max_interval: 30s
-      max_elapsed_time: 300s
 
-  # Local troubleshooting only; remove or keep at 'basic' in production.
+  # Local troubleshooting only, at the default 'basic' verbosity.
   debug:
-    verbosity: basic
 
 service:
   extensions: [health_check]
-  telemetry:
-    metrics:
-      level: normal
   pipelines:
     traces:
       receivers: [otlp]

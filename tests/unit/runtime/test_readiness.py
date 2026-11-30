@@ -8,8 +8,6 @@ from platform_kit_runtime.application.readiness import (
     ReadinessUnavailableError,
 )
 
-pytestmark = pytest.mark.unit
-
 
 def test_timeout_error_preserves_cause_and_safe_reason() -> None:
     class WaitingProbe:

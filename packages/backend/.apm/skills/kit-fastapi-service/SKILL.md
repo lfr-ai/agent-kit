@@ -1,6 +1,6 @@
 ---
 name: kit-fastapi-service
-description: Use when wiring FastAPI app factories, lifespan, DI, routers, middleware, errors or health.
+description: Use when wiring FastAPI apps, lifespan, DI, routers, middleware, errors or health.
 license: MIT
 ---
 
@@ -39,7 +39,9 @@ license: MIT
 7. Raise framework-free [service errors](assets/exceptions.py.template) and map
    them once in [errors.py](assets/errors.py.template) through the
    [problem builder](assets/problems.py.template); see
-   [errors and responses](references/errors-and-responses.md).
+   [errors and responses](references/errors-and-responses.md). Those handlers
+   do not normalize responses returned directly by middleware or the server;
+   the [middleware boundary](references/middleware.md) explains the limits.
 8. Add [health endpoints](assets/health.py.template): liveness without
    dependencies, readiness with bounded probes, per
    [operations](references/operations.md). Configure OpenAPI metadata and
@@ -50,7 +52,11 @@ license: MIT
 10. Test through the factory with fake adapters
     ([test template](assets/test_api.py.template),
     [testing guide](references/testing.md)): success, each error mapping,
-    limits, headers, readiness failure, and dependency overrides. Run the
+    limits, headers, readiness failure, and dependency overrides. Probe
+    untrusted-host rejection, allowed and rejected CORS preflight, and an
+    unhandled 500 with server-exception propagation disabled. Check status,
+    media type, body, request id, CORS, and security headers against the actual
+    serving stack before promising an end-to-end contract. Run the
     [store contract tests](assets/test_redis_rate_limit.py.template) against
     a real Redis-compatible container.
 11. Run [check_fastapi_wiring.py](assets/check_fastapi_wiring.py) on the
@@ -73,8 +79,11 @@ prove runtime wiring.
   container factories. No module-level app, client, or pool is created at import.
 - Every router is included under a versioned prefix or a deliberate
   unversioned path (health), and the checker reports no findings.
-- Every error response is `application/problem+json`, including validation,
-  unknown routes, limits, and unexpected errors; 5xx bodies are generic.
+- Application-generated errors covered by the API contract use
+  `application/problem+json`, including mapped validation, unknown routes,
+  and limits; 5xx bodies are generic. Middleware/server responses are separate
+  boundaries: document observed gaps and fix the owning boundary before
+  guaranteeing a uniform envelope or headers. Template presence is not proof.
 - Middleware order matches the reference; CORS never combines credentials
   with a wildcard; body size and rate limits have tests.
 - Rate limiting uses a shared store when more than one process serves

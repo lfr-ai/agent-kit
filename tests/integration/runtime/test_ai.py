@@ -1,13 +1,27 @@
 import asyncio
-from copy import deepcopy
+from dataclasses import replace
 import logging
-import subprocess
 import sys
 import traceback
 from types import ModuleType
 from typing import Final
 
 import pytest
+from tests.integration.runtime.probes import run_isolated
+from tests.unit.runtime.openai_fakes import (
+    FakeAPIConnectionError,
+    FakeAPIStatusError,
+    FakeAPITimeoutError,
+    FakeAuthenticationError,
+    FakeBadRequestError,
+    FakeInternalServerError,
+    FakeNotFoundError,
+    FakeOpenAI,
+    FakePermissionDeniedError,
+    FakeRateLimitError,
+    FakeResponse,
+    FakeUnprocessableEntityError,
+)
 
 from platform_kit_runtime.ai import (
     AIAuthenticationError,
@@ -22,34 +36,14 @@ from platform_kit_runtime.ai import (
     TextRequest,
     create_text_generator,
 )
-
-pytestmark = pytest.mark.integration
+from platform_kit_runtime.infrastructure.azure_openai import (
+    AzureOpenAITextGenerator,
+    OpenAITextGenerator,
+    load_openai,
+)
 
 SENSITIVE_VALUE: Final[str] = "private-key-prompt-completion-endpoint"
-
-
-class FakeSDKError(Exception):
-    pass
-
-
-class FakeAuthenticationError(FakeSDKError):
-    pass
-
-
-class FakeBadRequestError(FakeSDKError):
-    pass
-
-
-class FakeConnectionError(FakeSDKError):
-    pass
-
-
-class FakeResponse:
-    def __init__(self, *, payload: object) -> None:
-        self.payload = payload
-
-    def model_dump(self) -> object:
-        return self.payload
+ENDPOINT: Final[str] = "https://provider.invalid/openai/v1/"
 
 
 def response_payload() -> dict[str, object]:
@@ -65,41 +59,22 @@ def response_payload() -> dict[str, object]:
 
 
 @pytest.fixture
-def sdk(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
-    module = ModuleType("litellm")
-    for name in (
-        "AuthenticationError",
-        "PermissionDeniedError",
-    ):
-        setattr(module, name, FakeAuthenticationError)
-    for name in (
-        "BadRequestError",
-        "NotFoundError",
-        "UnprocessableEntityError",
-        "UnsupportedParamsError",
-    ):
-        setattr(module, name, FakeBadRequestError)
-    for name in (
-        "Timeout",
-        "APIConnectionError",
-        "ServiceUnavailableError",
-        "InternalServerError",
-        "RateLimitError",
-        "APIError",
-    ):
-        setattr(module, name, FakeConnectionError)
-    vars(module).update(
-        ModelResponse=FakeResponse,
-        callbacks=[],
-        api_key="unchanged",
-        set_verbose=False,
+def sdk(monkeypatch: pytest.MonkeyPatch) -> FakeOpenAI:
+    fake = FakeOpenAI()
+    monkeypatch.setitem(sys.modules, "openai", fake.module)
+    return fake
+
+
+def config(*, model: str = "openai/test") -> TextGenerationConfig:
+    return TextGenerationConfig(
+        model=model,
+        api_key=SENSITIVE_VALUE,
+        api_base=(
+            "https://gateway.invalid/team/v1/"
+            if model.startswith("gateway/")
+            else ENDPOINT
+        ),
     )
-    monkeypatch.setitem(sys.modules, "litellm", module)
-    return module
-
-
-def config() -> TextGenerationConfig:
-    return TextGenerationConfig(model="openai/test", api_key=SENSITIVE_VALUE)
 
 
 def request() -> TextRequest:
@@ -109,13 +84,19 @@ def request() -> TextRequest:
 def entra_config(*, timeout_seconds: float = 30) -> TextGenerationConfig:
     return TextGenerationConfig(
         model="openai/deployment",
-        api_base="https://provider.invalid/openai/v1/",
+        api_base=ENDPOINT,
         entra_authentication=True,
         timeout_seconds=timeout_seconds,
     )
 
 
-def test_caller_owned_token_provider_is_renewed_per_call(sdk: ModuleType) -> None:
+def test_missing_endpoint_fails_before_a_client_exists(sdk: FakeOpenAI) -> None:
+    with pytest.raises(AIConfigurationError):
+        replace(config(), api_base=None)
+    assert sdk.clients == []
+
+
+def test_caller_owned_token_provider_is_renewed_per_call(sdk: FakeOpenAI) -> None:
     calls: list[dict[str, object]] = []
     tokens = iter(("synthetic-first", "synthetic-renewed"))
 
@@ -126,7 +107,7 @@ def test_caller_owned_token_provider_is_renewed_per_call(sdk: ModuleType) -> Non
         calls.append(kwargs)
         return FakeResponse(payload=response_payload())
 
-    vars(sdk)["acompletion"] = complete
+    sdk.chat = complete
     generator = create_text_generator(
         config=entra_config(), token_provider=token_provider
     )
@@ -136,30 +117,51 @@ def test_caller_owned_token_provider_is_renewed_per_call(sdk: ModuleType) -> Non
             assert (await generator.generate(request=request())).text == "answer"
 
     asyncio.run(scenario())
-    assert [call["api_key"] for call in calls] == [
-        "synthetic-first",
-        "synthetic-renewed",
-    ]
-    assert all(call["model"] == "openai/deployment" for call in calls)
+    assert sdk.bearers == ["synthetic-first", "synthetic-renewed"]
+    assert all(call["model"] == "deployment" for call in calls)
     assert all(call["stream"] is False for call in calls)
-    assert all("api_version" not in call for call in calls)
+    [client] = sdk.clients
+    assert client["base_url"] == ENDPOINT
+    assert client["default_query"] is None
 
 
-@pytest.mark.parametrize("configured", [True, False])
-def test_token_provider_and_auth_mode_must_match(configured: bool) -> None:
+@pytest.mark.parametrize("direct", [True, False])
+@pytest.mark.parametrize("model", ["entra", "openai/test", "gateway/triage-job"])
+def test_token_provider_and_auth_mode_must_match(
+    sdk: FakeOpenAI, *, direct: bool, model: str
+) -> None:
     async def token_provider() -> str:
         return SENSITIVE_VALUE
 
-    with pytest.raises(AIConfigurationError):
-        create_text_generator(
-            config=entra_config() if configured else config(),
-            token_provider=None if configured else token_provider,
-        )
+    configured = model == "entra"
+    settings = entra_config() if configured else config(model=model)
+    supplier = None if configured else token_provider
+    if direct:
+        module = load_openai()
+        assert module is not None
+        with pytest.raises(AIConfigurationError):
+            OpenAITextGenerator(config=settings, sdk=module, token_provider=supplier)
+    else:
+        with pytest.raises(AIConfigurationError):
+            create_text_generator(config=settings, token_provider=supplier)
+    assert sdk.clients == []
+
+
+def test_historical_azure_tracing_import_still_generates(sdk: FakeOpenAI) -> None:
+    async def complete(**kwargs: object) -> FakeResponse:
+        return FakeResponse(payload=response_payload())
+
+    sdk.chat = complete
+    module = load_openai()
+    assert module is not None
+    generator = AzureOpenAITextGenerator(config=config(), sdk=module)
+
+    assert asyncio.run(generator.generate(request=request())).text == "answer"
 
 
 @pytest.mark.parametrize("failure", ["exception", "empty", "newline", "timeout"])
 def test_token_failures_are_safe_and_logged_once(
-    sdk: ModuleType, caplog: pytest.LogCaptureFixture, failure: str
+    sdk: FakeOpenAI, caplog: pytest.LogCaptureFixture, failure: str
 ) -> None:
     async def token_provider() -> str:
         if failure == "exception":
@@ -169,9 +171,9 @@ def test_token_failures_are_safe_and_logged_once(
         return "" if failure == "empty" else f"{SENSITIVE_VALUE}\n"
 
     async def complete(**kwargs: object) -> object:
-        pytest.fail("Failed token acquisition must not call LiteLLM")
+        pytest.fail("Failed token acquisition must not call the SDK")
 
-    vars(sdk)["acompletion"] = complete
+    sdk.chat = complete
     generator = create_text_generator(
         config=entra_config(), token_provider=token_provider
     )
@@ -186,7 +188,7 @@ def test_token_failures_are_safe_and_logged_once(
 
 @pytest.mark.parametrize("cancel", [True, False])
 def test_token_acquisition_shares_deadline_and_cancellation(
-    sdk: ModuleType, caplog: pytest.LogCaptureFixture, cancel: bool
+    sdk: FakeOpenAI, caplog: pytest.LogCaptureFixture, cancel: bool
 ) -> None:
     finished: list[bool] = []
 
@@ -198,9 +200,9 @@ def test_token_acquisition_shares_deadline_and_cancellation(
         return "unreachable"
 
     async def complete(**kwargs: object) -> object:
-        pytest.fail("Unfinished token acquisition must not call LiteLLM")
+        pytest.fail("Unfinished token acquisition must not call the SDK")
 
-    vars(sdk)["acompletion"] = complete
+    sdk.chat = complete
     generator = create_text_generator(
         config=entra_config(timeout_seconds=0.01), token_provider=token_provider
     )
@@ -268,12 +270,15 @@ def test_token_acquisition_shares_deadline_and_cancellation(
         },
     ],
 )
-def test_malformed_responses_never_fall_back(sdk: ModuleType, payload: object) -> None:
+@pytest.mark.parametrize("model", ["openai/test", "gateway/review-job"])
+def test_malformed_responses_never_fall_back(
+    sdk: FakeOpenAI, payload: object, model: str
+) -> None:
     async def complete(**kwargs: object) -> FakeResponse:
         return FakeResponse(payload=payload)
 
-    vars(sdk)["acompletion"] = complete
-    generator = create_text_generator(config=config())
+    sdk.chat = complete
+    generator = create_text_generator(config=config(model=model))
     with pytest.raises(AIProtocolError):
         asyncio.run(generator.generate(request=request()))
 
@@ -281,29 +286,41 @@ def test_malformed_responses_never_fall_back(sdk: ModuleType, payload: object) -
 @pytest.mark.parametrize(
     ("vendor_error", "safe_error"),
     [
-        (FakeAuthenticationError, AIAuthenticationError),
-        (FakeBadRequestError, AIConfigurationError),
-        (FakeConnectionError, AIUnavailableError),
-        (RuntimeError, AIProtocolError),
+        (FakeAuthenticationError(SENSITIVE_VALUE), AIAuthenticationError),
+        (FakePermissionDeniedError(SENSITIVE_VALUE), AIAuthenticationError),
+        (FakeBadRequestError(SENSITIVE_VALUE), AIConfigurationError),
+        (FakeNotFoundError(SENSITIVE_VALUE), AIConfigurationError),
+        (FakeUnprocessableEntityError(SENSITIVE_VALUE), AIConfigurationError),
+        (FakeAPIConnectionError(SENSITIVE_VALUE), AIUnavailableError),
+        (FakeAPITimeoutError(SENSITIVE_VALUE), AIUnavailableError),
+        (FakeRateLimitError(SENSITIVE_VALUE), AIUnavailableError),
+        (FakeInternalServerError(SENSITIVE_VALUE), AIUnavailableError),
+        (FakeAPIStatusError(SENSITIVE_VALUE, status_code=409), AIUnavailableError),
+        (FakeBadRequestError(SENSITIVE_VALUE, status_code=401), AIAuthenticationError),
+        (FakeBadRequestError(SENSITIVE_VALUE, status_code=429), AIUnavailableError),
+        (FakeAPIStatusError(SENSITIVE_VALUE, status_code=503), AIUnavailableError),
+        (RuntimeError(SENSITIVE_VALUE), AIProtocolError),
     ],
 )
+@pytest.mark.parametrize("model", ["openai/test", "gateway/review-job"])
 def test_sensitive_failures_have_no_vendor_exception_chain(
-    sdk: ModuleType,
+    sdk: FakeOpenAI,
     caplog: pytest.LogCaptureFixture,
-    vendor_error: type[Exception],
+    vendor_error: Exception,
     safe_error: type[Exception],
+    model: str,
 ) -> None:
     async def complete(**kwargs: object) -> object:
         try:
             fail()
         except ValueError as error:
-            raise vendor_error(SENSITIVE_VALUE) from error
+            raise vendor_error from error
 
     def fail() -> None:
         raise ValueError(SENSITIVE_VALUE)
 
-    vars(sdk)["acompletion"] = complete
-    generator = create_text_generator(config=config())
+    sdk.chat = complete
+    generator = create_text_generator(config=config(model=model))
     with caplog.at_level(logging.WARNING), pytest.raises(safe_error) as caught:
         asyncio.run(generator.generate(request=request()))
     assert SENSITIVE_VALUE not in "".join(traceback.format_exception(caught.value))
@@ -314,30 +331,44 @@ def test_sensitive_failures_have_no_vendor_exception_chain(
     assert caught.value.__cause__.__context__ is None
 
 
-def test_call_is_explicit_and_does_not_mutate_sdk_globals(sdk: ModuleType) -> None:
+def test_call_is_explicit_and_does_not_mutate_sdk_globals(sdk: FakeOpenAI) -> None:
     calls: list[dict[str, object]] = []
 
     async def complete(**kwargs: object) -> FakeResponse:
         calls.append(kwargs)
         return FakeResponse(payload=response_payload())
 
-    vars(sdk)["acompletion"] = complete
-    before = deepcopy(vars(sdk))
+    sdk.chat = complete
+    before = dict(vars(sdk.module))
     generator = create_text_generator(config=config())
     result = asyncio.run(generator.generate(request=request()))
     assert result.text == "answer"
     assert result.usage.total_tokens == 3
-    assert vars(sdk) == before
-    assert calls[0]["api_key"] == SENSITIVE_VALUE
-    assert calls[0]["model"] == "openai/test"
-    assert calls[0]["stream"] is False
-    assert calls[0]["num_retries"] == 0
-    assert calls[0]["timeout"] == 30
-    assert calls[0]["max_tokens"] == 1024
-    assert calls[0]["no-log"] is True
+    assert vars(sdk.module) == before
+    assert sdk.clients == [
+        {
+            "api_key": SENSITIVE_VALUE,
+            "base_url": ENDPOINT,
+            "timeout": 30,
+            "max_retries": 0,
+            "default_query": None,
+        }
+    ]
+    assert calls == [
+        {
+            "model": "test",
+            "messages": [{"role": "user", "content": SENSITIVE_VALUE}],
+            "max_completion_tokens": 1024,
+            "stream": False,
+            "n": 1,
+        }
+    ]
 
 
-def test_cancellation_propagates_and_deadline_cancels_sdk(sdk: ModuleType) -> None:
+@pytest.mark.parametrize("model", ["openai/test", "gateway/review-job"])
+def test_cancellation_propagates_and_deadline_cancels_sdk(
+    sdk: FakeOpenAI, caplog: pytest.LogCaptureFixture, model: str
+) -> None:
     cancelled: list[bool] = []
 
     async def complete(**kwargs: object) -> object:
@@ -346,15 +377,15 @@ def test_cancellation_propagates_and_deadline_cancels_sdk(sdk: ModuleType) -> No
         finally:
             cancelled.append(True)
 
-    vars(sdk)["acompletion"] = complete
+    sdk.chat = complete
     generator = create_text_generator(
-        config=TextGenerationConfig(
-            model="openai/test", api_key=SENSITIVE_VALUE, timeout_seconds=0.01
-        )
+        config=replace(config(model=model), timeout_seconds=0.01)
     )
     with pytest.raises(AIUnavailableError):
         asyncio.run(generator.generate(request=request()))
     assert cancelled == [True]
+    assert len(caplog.records) == 1
+    caplog.clear()
 
     async def cancel() -> None:
         task = asyncio.create_task(generator.generate(request=request()))
@@ -365,17 +396,21 @@ def test_cancellation_propagates_and_deadline_cancels_sdk(sdk: ModuleType) -> No
 
     asyncio.run(cancel())
     assert cancelled == [True, True]
+    assert not caplog.records
 
 
-def test_missing_optional_dependency_is_safe(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("model", ["openai/test", "gateway/review-job"])
+def test_missing_optional_dependency_is_safe(
+    monkeypatch: pytest.MonkeyPatch, model: str
+) -> None:
     def missing(name: str) -> ModuleType:
         raise ModuleNotFoundError(SENSITIVE_VALUE)
 
     monkeypatch.setattr(
-        "platform_kit_runtime.infrastructure.litellm.import_module", missing
+        "platform_kit_runtime.infrastructure.azure_openai.import_module", missing
     )
     with pytest.raises(AIDependencyError) as caught:
-        create_text_generator(config=config())
+        create_text_generator(config=config(model=model))
     assert SENSITIVE_VALUE not in "".join(traceback.format_exception(caught.value))
 
 
@@ -385,7 +420,9 @@ import importlib.abc
 import sys
 class BlockSDK(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, path=None, target=None):
-        if fullname.split('.')[0] in {'litellm', 'openai', 'httpx', 'aiohttp', 'azure'}:
+        if fullname.split('.')[0] in {
+            'openai', 'httpx', 'aiohttp', 'azure', 'litellm', 'anthropic', 'mistralai'
+        }:
             raise AssertionError('optional SDK imported')
 sys.meta_path.insert(0, BlockSDK())
 from platform_kit_runtime import RuntimeConfig, create_app
@@ -393,54 +430,56 @@ import platform_kit_runtime.ai
 app = create_app(config=RuntimeConfig(), probes=())
 assert app is not None
 """
-    result = subprocess.run(  # noqa: S603 - fixed offline interpreter probe
-        [sys.executable, "-I", "-c", script],
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
+    result = run_isolated(script)
     assert result.returncode == 0, result.stderr
 
 
 @pytest.mark.parametrize(
-    "provider", ["azure/deployment", "anthropic/test", "openai/test"]
+    ("provider", "deployment", "api_base"),
+    [
+        ("azure/deployment", "deployment", "https://private.invalid"),
+        ("azure_ai/test", "test", "https://private.invalid/"),
+        ("openai/test", "test", "https://private.invalid/openai/v1/"),
+    ],
 )
-def test_provider_configuration_passes_through(sdk: ModuleType, provider: str) -> None:
+def test_every_route_calls_the_v1_api(
+    sdk: FakeOpenAI, provider: str, deployment: str, api_base: str
+) -> None:
     calls: list[dict[str, object]] = []
 
     async def complete(**kwargs: object) -> FakeResponse:
         calls.append(kwargs)
         return FakeResponse(payload=response_payload())
 
-    vars(sdk)["acompletion"] = complete
+    sdk.chat = complete
     generator = create_text_generator(
         config=TextGenerationConfig(
             model=provider,
             api_key=SENSITIVE_VALUE,
-            api_base="https://private.invalid",
-            api_version="version",
+            api_base=api_base,
+            api_version="preview",
             num_retries=2,
         )
     )
     asyncio.run(generator.generate(request=request()))
-    assert calls[0]["model"] == provider
-    assert calls[0]["api_base"] == "https://private.invalid"
-    assert calls[0]["api_version"] == "version"
-    assert calls[0]["num_retries"] == 2
+    assert calls[0]["model"] == deployment
+    [client] = sdk.clients
+    assert client["base_url"] == "https://private.invalid/openai/v1/"
+    assert client["default_query"] == {"api-version": "preview"}
+    assert client["max_retries"] == 2
 
 
 @pytest.mark.parametrize("result", [None, {}, "answer", []])
-def test_non_sdk_response_is_rejected(sdk: ModuleType, result: object) -> None:
+def test_non_sdk_response_is_rejected(sdk: FakeOpenAI, result: object) -> None:
     async def complete(**kwargs: object) -> object:
         return result
 
-    vars(sdk)["acompletion"] = complete
+    sdk.chat = complete
     with pytest.raises(AIProtocolError):
         asyncio.run(create_text_generator(config=config()).generate(request=request()))
 
 
-def test_response_serialization_failure_is_sanitized(sdk: ModuleType) -> None:
+def test_response_serialization_failure_is_sanitized(sdk: FakeOpenAI) -> None:
     class BrokenResponse(FakeResponse):
         def model_dump(self) -> object:
             raise ValueError(SENSITIVE_VALUE)
@@ -448,7 +487,7 @@ def test_response_serialization_failure_is_sanitized(sdk: ModuleType) -> None:
     async def complete(**kwargs: object) -> BrokenResponse:
         return BrokenResponse(payload=None)
 
-    vars(sdk)["acompletion"] = complete
+    sdk.chat = complete
     with pytest.raises(AIProtocolError) as caught:
         asyncio.run(create_text_generator(config=config()).generate(request=request()))
     assert SENSITIVE_VALUE not in "".join(traceback.format_exception(caught.value))
@@ -465,7 +504,7 @@ def test_response_serialization_failure_is_sanitized(sdk: ModuleType) -> None:
     ],
 )
 def test_non_text_message_shapes_are_rejected(
-    sdk: ModuleType, message: dict[str, object]
+    sdk: FakeOpenAI, message: dict[str, object]
 ) -> None:
     async def complete(**kwargs: object) -> FakeResponse:
         return FakeResponse(
@@ -475,7 +514,7 @@ def test_non_text_message_shapes_are_rejected(
             }
         )
 
-    vars(sdk)["acompletion"] = complete
+    sdk.chat = complete
     with pytest.raises(AIProtocolError):
         asyncio.run(create_text_generator(config=config()).generate(request=request()))
 
@@ -491,7 +530,7 @@ def test_non_text_message_shapes_are_rejected(
     ],
 )
 def test_empty_tool_and_refusal_fields_keep_text(
-    sdk: ModuleType, fields: dict[str, object]
+    sdk: FakeOpenAI, fields: dict[str, object]
 ) -> None:
     async def complete(**kwargs: object) -> FakeResponse:
         message = {"role": "assistant", "content": "answer", **fields}
@@ -502,7 +541,7 @@ def test_empty_tool_and_refusal_fields_keep_text(
             }
         )
 
-    vars(sdk)["acompletion"] = complete
+    sdk.chat = complete
     result = asyncio.run(
         create_text_generator(config=config()).generate(request=request())
     )
@@ -511,7 +550,7 @@ def test_empty_tool_and_refusal_fields_keep_text(
 
 @pytest.mark.parametrize("content", ["", "truncated answer"])
 def test_explicit_empty_text_and_truncation_are_not_fabricated(
-    sdk: ModuleType, content: str
+    sdk: FakeOpenAI, content: str
 ) -> None:
     async def complete(**kwargs: object) -> FakeResponse:
         return FakeResponse(
@@ -526,7 +565,7 @@ def test_explicit_empty_text_and_truncation_are_not_fabricated(
             }
         )
 
-    vars(sdk)["acompletion"] = complete
+    sdk.chat = complete
     result = asyncio.run(
         create_text_generator(config=config()).generate(request=request())
     )
@@ -534,6 +573,9 @@ def test_explicit_empty_text_and_truncation_are_not_fabricated(
     assert result.finish_reason is AIFinishReason.LENGTH
 
 
-def test_incompatible_optional_sdk_is_rejected(sdk: ModuleType) -> None:
+def test_incompatible_optional_sdk_is_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(sys.modules, "openai", ModuleType("openai"))
     with pytest.raises(AIDependencyError):
         create_text_generator(config=config())

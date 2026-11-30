@@ -16,9 +16,11 @@ repository, and extensions they are advised not to use there.
   them as not recommended for this workspace.
 
 The [extensions template](../assets/extensions.json.template) recommends
-EditorConfig, the Task integration, YAML, Markdown lint, a spell checker, the
-Python language and debugger extensions, Ruff and ty. Other Python formatters,
-linters and type checkers (including Mypy and Pylance) are unwanted. Ruff owns
+EditorConfig, the Task integration, YAML, TOML, Markdown lint, a spell checker,
+the Python language, environments and debugger extensions, Ruff and ty. Each
+formatter named in the settings template is recommended here. Other Python
+formatters, linters and type checkers (including Mypy, Pylance and Pyright) are
+unwanted; keep both lists sorted. Ruff owns
 formatting, linting and imports; ty owns types. Remove the Python entries and
 matching settings in a repository without Python.
 
@@ -82,7 +84,11 @@ The template uses this layout:
 | `ctrl+k ctrl+alt+p` | type `task --list` into the focused terminal | only when the terminal has focus |
 
 `workbench.action.tasks.runTask` takes the task **label** as `args`. The label
-must match exactly, so keep labels stable once keybindings refer to them.
+must match exactly, so keep labels stable once keybindings refer to them. The
+template's `Verify`, `Test` and `Lint` labels are those of the
+[workspace tasks template](../assets/tasks.json.template). When a repository
+names its tasks differently (for example `Verify toolkit` for its build task),
+change the chord's `args` to that label rather than renaming the task.
 
 ### Rules for adding a binding
 

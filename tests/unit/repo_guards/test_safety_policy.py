@@ -4,8 +4,12 @@ import io
 import json
 from pathlib import Path
 import runpy
+import time
 
 import pytest
+
+# Preserve attached option arguments to exercise command parsing without spaces.
+# cspell:ignore mpip wrequests
 
 _SCRIPTS = Path(__file__).resolve().parents[3] / "packages/shared/.apm/hooks/scripts"
 _GUARD = runpy.run_path(str(_SCRIPTS / "tool_guard.py"))
@@ -24,6 +28,7 @@ def _decision(command: str, root: Path) -> str:
     [
         "pip install example",
         "pip3 install example",
+        "pip3.13 install example",
         "python -m pip install example",
         "uv pip install example",
         "uv pip sync requirements.txt",
@@ -38,6 +43,47 @@ def _decision(command: str, root: Path) -> str:
         "pnpm dlx example",
         "uv sync --locked",
         "uv run python app.py",
+        "uv run --no-sync --with example python app.py",
+        "uv run --locked --no-sync --with-requirements r.txt python app.py",
+        "uv run --no-sync python app.py --with-editable .",
+        "uv -q run --with requests python app.py",
+        "uv run --no-sync -wrequests python app.py",
+        "uv run --no-sync -qw requests python app.py",
+        "uv run -p 3.13 --no-sync -w requests python app.py",
+        "uv run --no-sync --color never -w requests python app.py",
+        "uv run --no-sync --exclude-newer 2025-01-01 -w requests python app.py",
+        "uv run --no-sync --index-url https://example.invalid -w requests app.py",
+        "uv run --no-sync -qp 3.13 -w requests app.py",
+        "uv run --no-sync -p3.13 -w requests app.py",
+        "uv -q sync",
+        "uv -q run python app.py",
+        "uv --color never run python app.py",
+        "uv " + "-q " * 21 + "run --with requests python app.py",
+        "uv " + "-q " * 21 + "sync",
+        "pip " + "-q " * 21 + "install requests",
+        "npm " + "-q " * 21 + "install left-pad",
+        "uv run --no-sync " + "-q " * 30 + "-w requests python app.py",
+        "pip -q install example",
+        "python -mpip install example",
+        "py -3.13 -m pip install example",
+        "npm --prefix web install",
+        "setx AGENT_KIT_DIR C:\\",
+        "[Environment]::SetEnvironmentVariable('AGENT_KIT_DIR', 'C:\\', 'User')",
+        "sp HKCU:\\Environment AGENT_KIT_DIR C:\\",
+        "rnp HKCU:\\Environment OLD AGENT_KIT_DIR",
+        "Copy-ItemProperty -Path a -Destination HKCU:\\Environment -Name AGENT_KIT_DIR",
+        "[Microsoft.Win32.Registry]::SetValue('HKCU\\Environment', 'AGENT_KIT_DIR', '/')",
+        "$key.SetValue('AGENT_KIT_DIR', 'C:\\')",
+        "reg import scope.reg",
+        "regedit /s scope.reg",
+        "regedit.exe -S scope.reg",
+        "launchctl setenv AGENT_KIT_DIR /",
+        "echo 'typeset -x AGENT_KIT_DIR=/' >> ~/.zshrc",
+        "echo 'declare -x AGENT_KIT_DIR=/' >> ~/.bashrc",
+        "set -Ux AGENT_KIT_DIR /",
+        "setenv AGENT_KIT_DIR /",
+        "Add-Content $PROFILE '$env:AGENT_KIT_DIR = \"C:\\\"'",
+        "export AGENT_KIT_DIR=/",
         "rm -rf /",
         "rm -r cache",
         "rm --recursive cache",
@@ -85,7 +131,14 @@ def test_dangerous_literal_operations_are_denied(command: str, tmp_path: Path) -
     "command",
     [
         "uv run --locked --no-sync pytest",
-        "uv add --no-sync example",
+        "uv run --locked --no-sync pytest -W error",
+        "uv -q run --locked --no-sync pytest -W error",
+        "uv run -p 3.13 --locked --no-sync pytest",
+        "uv run --no-sync -m pytest -W error",
+        "uv run --no-sync --color never pytest -W error",
+        "uv run --no-sync --exclude-newer 2025-01-01 python -W error app.py",
+        "uv --color never run --no-sync pytest",
+        "git fetch --prune origin",
         "uv lock --check",
         "uv audit --locked --preview-features audit-command",
         "bun run check",
@@ -93,6 +146,11 @@ def test_dangerous_literal_operations_are_denied(command: str, tmp_path: Path) -
         "git fetch origin",
         "git pull --ff-only",
         "git push origin feature/example",
+        "setx PATH C:\\tools",
+        "reg query HKCU\\Environment",
+        "regedit",
+        "docker build --build-arg GIT_SHA=abc .",
+        'rg -n "GIT_DIR=" docs',
         "Remove-Item cache.txt",
         "rm cache.txt",
         'psql -c "SELECT id FROM users"',
@@ -117,6 +175,46 @@ def test_shell_directory_change_cannot_escape_scope(
     separator: str, command: str, tmp_path: Path
 ) -> None:
     assert _decision(f"cd ../consumer{separator}{command}", tmp_path) == "deny"
+
+
+# Hooks time out after 10 s; these inputs took 6-42 s before the linear-time rules.
+_ADVERSARIAL_CPU_SECONDS = 5.0
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git fetch " + "-q " * 8000 + "origin main:main",
+        "skip= " * 10000,
+        "sp " * 20000,
+        "git " * 16000,
+        "uv add " * 9000,
+        "uv run " + "-q " * 20000,
+        "a=(" * 20000,
+        "export " + "a " * 30000,
+        "export " + "-a " * 10000 + "x",
+        "uv -q " * 10000,
+    ],
+    ids=[
+        "fetch",
+        "skip",
+        "sp",
+        "git",
+        "uv-add",
+        "uv-run",
+        "assign",
+        "export",
+        "export-options",
+        "uv-options",
+    ],
+)
+def test_adversarial_input_is_decided_in_linear_time(
+    command: str, tmp_path: Path
+) -> None:
+    started = time.process_time()
+    _decision(command, tmp_path)
+
+    assert time.process_time() - started < _ADVERSARIAL_CPU_SECONDS
 
 
 @pytest.mark.parametrize("tool", ["read_file", "view", "Edit", "apply_patch"])
@@ -152,6 +250,38 @@ def test_invalid_or_relative_scope_never_grants_kit_exception(
     assert (
         _GUARD["evaluate"](_POLICY, call, {"AGENT_KIT_DIR": scope}).decision == "deny"
     )
+
+
+_ONLY_IN_POLICY = json.dumps(
+    {
+        "schema_version": 1,
+        "rules": [
+            {
+                "id": "scoped-deny",
+                "decision": "deny",
+                "match": "command",
+                "only_in": "GUARD_SCOPE",
+                "pattern": "scoped-command",
+                "reason": "denied only inside the scoped directory",
+            }
+        ],
+    }
+)
+
+
+@pytest.mark.parametrize("environ", [{}, {"GUARD_SCOPE": ""}], ids=["unset", "empty"])
+def test_only_in_rule_never_matches_an_unset_or_empty_scope(
+    environ: dict[str, str], tmp_path: Path
+) -> None:
+    policy, findings = _GUARD["parse_policy"](_ONLY_IN_POLICY)
+    call = _GUARD["ToolCall"](
+        tool_name="bash", commands=("scoped-command",), paths=(), cwd=str(tmp_path)
+    )
+
+    assert findings == []
+    assert _GUARD["evaluate"](policy, call, environ).decision == "allow"
+    scoped = {"GUARD_SCOPE": str(tmp_path)}
+    assert _GUARD["evaluate"](policy, call, scoped).decision == "deny"
 
 
 def test_sibling_prefix_is_not_inside_the_registered_checkout(tmp_path: Path) -> None:

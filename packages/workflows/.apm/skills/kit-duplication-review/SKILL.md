@@ -23,7 +23,7 @@ should usually be unified. If no, it is coincidence and should stay apart.
 3. **Run the scan** reproducibly and keep the JSON report:
 
    ```text
-   npx jscpd --config .jscpd.json src
+   jscpd --config .jscpd.json src
    ```
 
 4. **Summarize** the report with the [summarizer](assets/summarize_jscpd_report.py),

@@ -31,12 +31,10 @@ license: MIT
 7. Exercise invalid inputs, error propagation, and changed boundary behavior; record the
    red and green runs of the original symptom.
 8. Before handoff, inspect untracked artifacts, including unexpected root files, and
-   verify them with the project's declared gate. Authorized external research downloads
-   and reports use explicit absolute temporary/session paths, never relative checkout
-   paths; include these path and permission constraints in delegated research tasks.
-   Retain source links and decisions, not copies. Run the declared completion gate
-   after the last edit; in CI-equivalent mode use `--keep-going` and `--report` with an
-   explicit absolute temporary/session path.
+   remove or justify each one; keep scratch downloads and reports outside the checkout
+   unless the project designates a location. Run the declared completion gate after
+   the last edit; in CI-equivalent mode use `--keep-going` and `--report` with a path
+   outside tracked sources.
 9. Keep pre-commit and CI on the same definition and tool versions
    ([parity guidance](references/precommit-ci-parity.md),
    [pre-commit template](assets/pre-commit-config.yaml.template),

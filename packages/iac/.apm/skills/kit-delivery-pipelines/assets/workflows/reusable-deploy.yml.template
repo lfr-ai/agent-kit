@@ -17,9 +17,9 @@
 # pinned by revision name. The new revision gets 0% until its label URL passes
 # the smoke check, then takes 100%; the old revision stays active at 0% (label
 # "previous") so a rollback is a traffic switch. The environment must define
-# the variables AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID, and
-# AZURE_RESOURCE_GROUP. The caller grants permissions; this workflow can only
-# narrow them. Replace every PIN_FULL_COMMIT_SHA with a reviewed full SHA.
+# the variables AZURE_DEPLOY_CLIENT_ID, AZURE_TENANT_ID,
+# AZURE_SUBSCRIPTION_ID, and AZURE_RESOURCE_GROUP. The caller grants
+# permissions; this workflow can only narrow them. Replace every PIN_FULL_COMMIT_SHA with a reviewed full SHA.
 name: reusable-deploy
 
 on:
@@ -49,7 +49,7 @@ on:
         description: Readiness path that the smoke check calls.
         required: false
         type: string
-        default: /healthz
+        default: /health/ready
     outputs:
       revision:
         description: Revision that now receives all traffic.
@@ -96,7 +96,6 @@ jobs:
       url: ${{ steps.prepare.outputs.url }}
     concurrency:
       group: deploy-${{ inputs.app-name }}-${{ inputs.environment }}
-      cancel-in-progress: false
     permissions:
       contents: read
       id-token: write
@@ -109,11 +108,19 @@ jobs:
       IMAGE_REF: ${{ inputs.image }}@${{ inputs.digest }}
       SUFFIX: ${{ inputs.revision-suffix }}
       HEALTH_PATH: ${{ inputs.health-path }}
+      # Revision provisioning wait: polls x interval.
+      PROVISION_POLLS: '60'
+      POLL_INTERVAL_SECONDS: '10'
+      CURL_MAX_TIME_SECONDS: '10'
+      SMOKE_RETRIES: '12'
+      SMOKE_RETRY_DELAY_SECONDS: '5'
+      # Shorter retry budget once the revision already serves traffic.
+      POST_SWITCH_SMOKE_RETRIES: '6'
     steps:
       - name: Azure login (OIDC, no stored secret)
         uses: azure/login@PIN_FULL_COMMIT_SHA # v3
         with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          client-id: ${{ vars.AZURE_DEPLOY_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
@@ -147,14 +154,14 @@ jobs:
           az containerapp update -n "${APP}" -g "${RG}" \
             --image "${IMAGE_REF}" --revision-suffix "${SUFFIX}" -o none
           state=""
-          for _ in $(seq 1 60); do
+          for _ in $(seq 1 "${PROVISION_POLLS}"); do
             state="$(az containerapp revision show -n "${APP}" -g "${RG}" \
               --revision "${NEW}" --query properties.provisioningState -o tsv)"
             case "${state}" in
               Provisioned) break ;;
               Failed) echo "::error::${NEW} failed to provision"; exit 1 ;;
             esac
-            sleep 10
+            sleep "${POLL_INTERVAL_SECONDS}"
           done
           [ "${state}" = "Provisioned" ] || { echo "::error::${NEW} did not provision"; exit 1; }
           az containerapp revision label add -n "${APP}" -g "${RG}" \
@@ -164,9 +171,15 @@ jobs:
         env:
           URL: ${{ steps.prepare.outputs.candidate-url }}
         run: |
-          curl --fail --silent --show-error --max-time 10 \
-            --retry 12 --retry-delay 5 --retry-all-errors \
-            "${URL}${HEALTH_PATH}" > /dev/null
+          set -euo pipefail
+          status="$(curl --fail --silent --show-error --output /dev/null --write-out '%{http_code}' \
+            --proto '=https' --max-time "${CURL_MAX_TIME_SECONDS}" \
+            --retry "${SMOKE_RETRIES}" --retry-delay "${SMOKE_RETRY_DELAY_SECONDS}" \
+            --retry-all-errors "${URL}${HEALTH_PATH}")"
+          if [[ ! "${status}" =~ ^2[0-9]{2}$ ]]; then
+            echo "::error::Readiness answered HTTP ${status}, not 2xx"
+            exit 1
+          fi
 
       - name: Switch all traffic to the candidate
         env:
@@ -189,9 +202,15 @@ jobs:
         env:
           URL: ${{ steps.prepare.outputs.url }}
         run: |
-          curl --fail --silent --show-error --max-time 10 \
-            --retry 6 --retry-delay 5 --retry-all-errors \
-            "${URL}${HEALTH_PATH}" > /dev/null
+          set -euo pipefail
+          status="$(curl --fail --silent --show-error --output /dev/null --write-out '%{http_code}' \
+            --proto '=https' --max-time "${CURL_MAX_TIME_SECONDS}" \
+            --retry "${POST_SWITCH_SMOKE_RETRIES}" --retry-delay "${SMOKE_RETRY_DELAY_SECONDS}" \
+            --retry-all-errors "${URL}${HEALTH_PATH}")"
+          if [[ ! "${status}" =~ ^2[0-9]{2}$ ]]; then
+            echo "::error::Readiness answered HTTP ${status}, not 2xx"
+            exit 1
+          fi
 
       - name: Restore traffic to the previous revision
         if: failure() && steps.prepare.outputs.stable != ''

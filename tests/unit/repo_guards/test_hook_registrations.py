@@ -35,9 +35,12 @@ def test_registration_uses_the_copilot_schema_version(registration: Path) -> Non
 
 @pytest.mark.parametrize("registration", _REGISTRATIONS, ids=lambda path: path.name)
 def test_every_entry_names_both_shells(registration: Path) -> None:
-    """Windows hosts read ``powershell``; Linux hosts and the cloud agent read ``bash``."""
+    """Windows hosts read ``powershell``; Linux hosts and the cloud agent read ``bash``.
+
+    ``type`` is omitted because Copilot and APM both default it to ``command``.
+    """
     for entry in _entries(registration):
-        assert entry["type"] == "command"
+        assert "type" not in entry
         assert str(entry["bash"]).startswith("python3 ./scripts/")
         assert str(entry["powershell"]).startswith("python ./scripts/")
         assert (
@@ -79,10 +82,10 @@ def test_registered_scripts_and_their_policy_ship_together(registration: Path) -
 
 
 def test_policy_enforces_and_fails_closed() -> None:
+    """The engine defaults are enforce, fail-closed and 2 MiB, so none is restated."""
     policy = json.loads((_SCRIPTS / "git-guard.policy").read_text(encoding="utf-8"))
 
-    assert policy["mode"] == "enforce"
-    assert policy["fail_mode"] == "closed"
+    assert {"mode", "fail_mode", "max_input_bytes"}.isdisjoint(policy)
 
 
 def _run_launcher(directory: Path) -> subprocess.CompletedProcess[str]:
@@ -115,3 +118,24 @@ def test_launcher_blocks_when_the_engine_is_broken(tmp_path: Path) -> None:
 
     assert result.returncode == _EXIT_BLOCK
     assert "blocked" in result.stderr
+
+
+def test_launcher_blocks_when_the_engine_cannot_import(tmp_path: Path) -> None:
+    """Python 3.10 lacks ``datetime.UTC``; an ImportError must not fail open."""
+    shutil.copy(_SCRIPTS / "git_guard.py", tmp_path / "git_guard.py")
+    (tmp_path / "tool_guard.py").write_text(
+        "import agent_kit_missing_module\n", encoding="utf-8"
+    )
+
+    result = _run_launcher(tmp_path)
+
+    assert result.returncode == _EXIT_BLOCK
+    assert "blocked" in result.stderr
+    assert result.stdout == ""
+
+
+@pytest.mark.parametrize("registration", _REGISTRATIONS, ids=lambda path: path.name)
+def test_claude_blocks_the_action_when_a_hook_cannot_run(registration: Path) -> None:
+    """Covers failures the launcher cannot report, such as a missing interpreter."""
+    for entry in _entries(registration):
+        assert entry["onFailure"] == "block"

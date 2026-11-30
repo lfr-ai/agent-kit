@@ -18,8 +18,6 @@ from platform_kit_runtime.identity import (
     install_identity_handlers,
 )
 
-pytestmark = pytest.mark.integration
-
 
 def _runtime() -> IdentityRuntime:
     return create_identity(

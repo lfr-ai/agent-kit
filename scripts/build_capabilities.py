@@ -1,7 +1,7 @@
 """Build a selected, licensed APM source archive without plugin conversion."""
 
 import argparse
-from enum import Enum, unique
+from enum import StrEnum, unique
 import json
 from pathlib import Path
 import stat
@@ -22,7 +22,7 @@ _ZIP_MODE_SHIFT = 16
 
 
 @unique
-class _ArchiveIssue(Enum):
+class _ArchiveIssue(StrEnum):
     """Stable failures for the final licensed-archive contract."""
 
     MISSING_REQUIRED_ENTRIES = "archive is missing required source entries"

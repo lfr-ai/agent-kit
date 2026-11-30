@@ -8,27 +8,42 @@ license: MIT
 
 ## Procedure
 
-1. Locate the route, schemas, clients, published API description, and
-   versioning policy. Record the current wire shape, status codes, headers, and
-   error format before editing.
+1. Identify the framework from dependencies and route wiring: FastAPI, plain
+   Django, or Django REST framework (DRF). Do not infer it from an `api/`
+   directory. Locate schemas, clients, the published API description, and
+   versioning policy; record wire shapes, statuses, headers, and errors.
 2. Design resources, methods, and status codes per
    [REST resource design](references/rest-resource-design.md).
 3. Validate untrusted input at transport entry; do not pass framework request
    objects inward. Define missing, null, malformed, and out-of-range behavior
    separately.
-4. Return only intended fields through explicit response models; never expose
-   internal models, credentials, or personal data. Let the return annotation be
-   the response model and do not repeat it in `response_model=`.
-5. Emit every error as [problem details](references/problem-details.md)
-   (`application/problem+json`), mapping domain failures to stable problem
-   types without stack traces or provider details.
-6. Paginate growing collections with opaque cursors per
-   [pagination](references/pagination.md).
+4. Return only intended fields; never expose internal models, credentials, or
+   personal data. For FastAPI, use its
+   [response-model rules](references/openapi-contract-testing.md) without
+   repeating an identical return annotation in `response_model=`.
+   Plain Django requires explicit serialization; DRF uses serializers.
+   Neither turns a view's return annotation into a response schema; follow
+   the companion skill kit-django-service, reference
+   `references/api-and-drf.md`.
+5. Implement the API's [problem details](references/problem-details.md)
+   contract (`application/problem+json`) for application-generated errors,
+   mapping domain failures without stack traces or provider details.
+   Framework default errors are not this contract; test method,
+   authentication, validation, and CSRF failures too. Middleware, proxy, and
+   server responses may bypass application handlers; see the companion skill
+   kit-fastapi-service, reference `references/middleware.md`.
+   Record their actual behavior rather than assuming templates normalize it.
+6. Bound growing collections with a documented pagination strategy; use
+   [cursor pagination](references/pagination.md) where appropriate or the
+   project's native DRF pagination with its wire shape recorded.
 7. Make retries safe: use idempotent methods or an `Idempotency-Key` per
    [idempotency](references/idempotency.md); document non-idempotent effects.
-8. Update the OpenAPI 3.1 description ([template](assets/openapi.yml.template))
-   and validate it per
-   [OpenAPI contract testing](references/openapi-contract-testing.md).
+8. Select the schema owner: FastAPI generation, an explicitly chosen DRF
+   generator, or a maintained schema for plain Django. Record the OpenAPI
+   version and validate against that version. The supplied
+   [template](assets/openapi.yml.template) and
+   [contract-testing reference](references/openapi-contract-testing.md)
+   target 3.1; do not relabel a 3.0 generator's output as 3.1.
 9. Classify every difference from the released description with
    [compatibility rules](references/compatibility-rules.md), using
    [compare_openapi.py](assets/compare_openapi.py) or the project's diff tool,
@@ -38,20 +53,29 @@ license: MIT
     (`Deprecation`, `Sunset`, and `Link` headers, published timeline).
 11. Test successful serialization and representative invalid, unauthorized,
     not-found, conflict, and idempotent-retry cases
-    ([contract test template](assets/test_router_contract.py.template)).
+    (adapt the FastAPI-specific
+    [test template](assets/test_router_contract.py.template), or use
+    the companion skill kit-django-service, reference `references/testing.md`).
+    Probe host rejection, allowed and rejected CORS preflight, and unhandled
+    500 responses in the actual serving stack, with server-exception
+    propagation disabled when using a test client. Verify status, media type,
+    body, and required headers before promising end-to-end uniformity.
 12. Update examples, changelog, and migration notes when clients must change.
 
 ## Acceptance gates
 
-- The published description validates as OpenAPI 3.1 and every operation has an
+- The published description validates at its declared OpenAPI version and every operation has an
   `operationId`, documented success and error responses, and schemas.
 - The compatibility diff shows no unapproved breaking change; approved ones
   have a version or deprecation plan and named consumers.
-- Every 4xx and 5xx response uses the shared problem schema
+- Application-generated 4xx and 5xx responses use the shared problem schema
   ([JSON Schema](assets/problem-details.schema.json.template)).
+  Middleware/server responses have separately verified contracts or explicit
+  limitations; a uniform-contract claim requires fixing any observed gaps
+  at their owning boundary, not merely copying a template.
 - Provider contract tests assert status, media type, headers, and schema
   validity for success and each documented error.
-- No route passes a `response_model` identical to its return annotation
+- No FastAPI route passes a `response_model` identical to its return annotation
   ([check_response_model_redundancy.py](assets/check_response_model_redundancy.py)).
 
 ## Failure modes
@@ -72,14 +96,17 @@ adapter only while a real old consumer needs it, with a test and a removal date.
 | [openapi.yml.template](assets/openapi.yml.template) | OpenAPI 3.1 contract with pagination, idempotency, and problem responses |
 | [problem-details.schema.json.template](assets/problem-details.schema.json.template) | RFC 9457 envelope as JSON Schema 2020-12 |
 | [router.py.template](assets/router.py.template) | FastAPI router with explicit models and problem handlers |
-| [test_router_contract.py.template](assets/test_router_contract.py.template) | Provider contract tests against the published schema |
+| [test_router_contract.py.template](assets/test_router_contract.py.template) | FastAPI provider tests against the published schema |
 | [contract-review.md.template](assets/contract-review.md.template) | Compatibility evidence record |
 | [compare_openapi.py](assets/compare_openapi.py) | Standard-library breaking-change report for JSON descriptions |
-| [check_response_model_redundancy.py](assets/check_response_model_redundancy.py) | Flags `response_model` equal to the return annotation |
+| [check_response_model_redundancy.py](assets/check_response_model_redundancy.py) | FastAPI-only: flags `response_model` equal to the return annotation |
+
+From this skill directory, with project-supplied JSON schema snapshots and
+source paths (the second command applies only to FastAPI):
 
 ```text
-python compare_openapi.py released.json candidate.json
-python check_response_model_redundancy.py src --require-type
+python assets/compare_openapi.py released.json candidate.json
+python assets/check_response_model_redundancy.py src --require-type
 ```
 
 Both print one finding per line and exit 1 on findings. A path-only text diff

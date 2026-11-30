@@ -32,10 +32,10 @@ jobs:
       attestations: write
       artifact-metadata: write
     steps:
-      - uses: actions/checkout@PIN_FULL_COMMIT_SHA # v6
+      - uses: actions/checkout@PIN_FULL_COMMIT_SHA # v7
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@PIN_FULL_COMMIT_SHA # v7
+      - uses: astral-sh/setup-uv@PIN_FULL_COMMIT_SHA # v10
         with:
           version: "PIN_UV_VERSION"
           enable-cache: false
@@ -57,7 +57,7 @@ jobs:
         with:
           subject-path: dist/*
           sbom-path: sbom/runtime.cdx.json
-      - uses: actions/upload-artifact@PIN_FULL_COMMIT_SHA # v5
+      - uses: actions/upload-artifact@PIN_FULL_COMMIT_SHA # v7
         with:
           name: dist-and-sbom
           path: |

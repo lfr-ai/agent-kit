@@ -26,7 +26,11 @@ export type UseLiveOrdersOptions = Readonly<{
   onInvalidEvent?: (payload: unknown) => void;
 }>;
 
-export function useLiveOrders({ enabled, streamUrl, onInvalidEvent }: UseLiveOrdersOptions): LiveOrders {
+export function useLiveOrders({
+  enabled,
+  streamUrl,
+  onInvalidEvent,
+}: UseLiveOrdersOptions): LiveOrders {
   const queryClient = useQueryClient();
   const [socket, setSocket] = useState<ReconnectingSocket | null>(null);
   const [status, setStatus] = useState<ConnectionStatus>({ kind: "idle" });

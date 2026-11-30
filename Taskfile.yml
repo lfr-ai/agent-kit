@@ -2,19 +2,22 @@
 version: "3"
 
 env:
-  # Give child tools the checkout root, even when Task starts elsewhere.
+  # A default only: Task lets an AGENT_KIT_DIR already in the process environment win.
   AGENT_KIT_DIR: "{{.ROOT_DIR}}"
 
 tasks:
   default:
     desc: List the available targets
-    silent: true
     cmds:
-      - "{{.TASK_EXE}} --list"
+      - '"{{.TASK_EXE}}" --list'
 
   bootstrap:
     desc: Audit the locks, then install the locked environments and repository hooks
     preconditions:
+      - sh: 'case "$(command -v uv)" in *.[bB][aA][tT]|*.[cC][mM][dD]) false;; esac'
+        msg: >-
+          `uv` resolves to a .bat/.cmd version-manager shim; put the native uv.exe first
+          on PATH or remove the shim (see docs/devtools.md), then rerun `task bootstrap`.
       - sh: uv --version
         msg: Install uv (see CONTRIBUTING.md), then rerun `task bootstrap`.
       - sh: bun --version
@@ -31,7 +34,7 @@ tasks:
     desc: Register this checkout for future Windows sessions (user environment)
     preconditions:
       - sh: test "{{OS}}" = windows
-        msg: Persistent registration is Windows-only; Task already sets AGENT_KIT_DIR for its child processes.
+        msg: Persistent registration is Windows-only; Task already defaults AGENT_KIT_DIR for its child processes.
     cmds:
       - powershell -NoProfile -NonInteractive -File scripts/register_checkout.ps1
 
@@ -48,8 +51,8 @@ tasks:
   format:
     desc: Explicit authoring formatter (writes files)
     cmds:
-      - uv run --locked ruff format
-      - uv run --locked ruff check --fix
+      - uv run --locked --no-sync ruff check --fix
+      - uv run --locked --no-sync ruff format
 
   typecheck:
     desc: ty over every Python root declared in ty.toml
@@ -59,7 +62,7 @@ tasks:
   test:
     desc: All test tiers; pass pytest paths, markers, or options after --
     cmds:
-      - uv run --locked pytest -n auto {{.CLI_ARGS}}
+      - uv run --locked --no-sync pytest -n auto {{.CLI_ARGS}}
 
   check:
     desc: Fast inner loop - fix format and lint, then types, imports, and fast unit and property tests
@@ -82,13 +85,13 @@ tasks:
   precommit:
     desc: Pre-commit-stage hooks on every file
     cmds:
-      - uv run --locked pre-commit run --all-files
+      - uv run --locked --no-sync pre-commit run --all-files
 
   commit:
     desc: Write a Conventional Commit interactively
     interactive: true
     cmds:
-      - uv run --locked cz commit
+      - uv run --locked --no-sync cz commit
 
   version:preview:
     desc: Preview the next version and generated changelog without writing files
@@ -136,14 +139,14 @@ tasks:
   capabilities:build:
     desc: Create a new licensed APM source archive without replacing an existing artifact
     cmds:
-      - uv run --locked python scripts/build_capabilities.py {{.CLI_ARGS}}
+      - uv run --locked --no-sync python scripts/build_capabilities.py {{.CLI_ARGS}}
 
   profiles:build:
     desc: Generate compact catalog-backed APM profile manifests
     cmds:
-      - uv run --locked python scripts/build_profiles.py --write
+      - uv run --locked --no-sync python scripts/build_profiles.py --write
 
   apm:smoke:
     desc: Exercise selected source-package delivery in disposable consumer projects
     cmds:
-      - uv run --locked python scripts/apm_smoke.py {{.CLI_ARGS}}
+      - uv run --locked --no-sync python scripts/apm_smoke.py {{.CLI_ARGS}}

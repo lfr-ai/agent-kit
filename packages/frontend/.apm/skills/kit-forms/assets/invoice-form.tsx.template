@@ -61,7 +61,9 @@ export function InvoiceForm({
     setSaved(false);
     idempotencyKey.current ??= newKey();
     try {
-      await onSubmit(toCreateInvoiceRequest(values), { idempotencyKey: idempotencyKey.current });
+      await onSubmit(toCreateInvoiceRequest(values), {
+        idempotencyKey: idempotencyKey.current,
+      });
       idempotencyKey.current = null;
       setSaved(true);
     } catch (error) {
@@ -110,14 +112,26 @@ export function InvoiceForm({
       <p role="status">{saved ? "Invoice saved." : ""}</p>
 
       <FormField label="Customer email" required error={errors.customerEmail?.message}>
-        {(control) => <input {...control} type="email" autoComplete="email" {...register("customerEmail")} />}
+        {(control) => (
+          <input
+            {...control}
+            type="email"
+            autoComplete="email"
+            {...register("customerEmail")}
+          />
+        )}
       </FormField>
 
       <FormField label="Issue date" required error={errors.issueDate?.message}>
         {(control) => <input {...control} type="date" {...register("issueDate")} />}
       </FormField>
 
-      <FormField label="Due date" required hint="On or after the issue date." error={errors.dueDate?.message}>
+      <FormField
+        label="Due date"
+        required
+        hint="On or after the issue date."
+        error={errors.dueDate?.message}
+      >
         {(control) => <input {...control} type="date" {...register("dueDate")} />}
       </FormField>
 
@@ -131,10 +145,20 @@ export function InvoiceForm({
         <ol>
           {fields.map((field, index) => (
             <li key={field.id}>
-              <FormField label={`Line ${index + 1} description`} required error={errors.lines?.[index]?.description?.message}>
-                {(control) => <input {...control} {...register(`lines.${index}.description`)} />}
+              <FormField
+                label={`Line ${index + 1} description`}
+                required
+                error={errors.lines?.[index]?.description?.message}
+              >
+                {(control) => (
+                  <input {...control} {...register(`lines.${index}.description`)} />
+                )}
               </FormField>
-              <FormField label={`Line ${index + 1} quantity`} required error={errors.lines?.[index]?.quantity?.message}>
+              <FormField
+                label={`Line ${index + 1} quantity`}
+                required
+                error={errors.lines?.[index]?.quantity?.message}
+              >
                 {(control) => (
                   <input
                     {...control}
@@ -146,7 +170,11 @@ export function InvoiceForm({
                   />
                 )}
               </FormField>
-              <FormField label={`Line ${index + 1} unit price`} required error={errors.lines?.[index]?.unitPrice?.message}>
+              <FormField
+                label={`Line ${index + 1} unit price`}
+                required
+                error={errors.lines?.[index]?.unitPrice?.message}
+              >
                 {(control) => (
                   <input
                     {...control}

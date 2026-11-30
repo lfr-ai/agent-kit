@@ -1,4 +1,4 @@
-"""Public opt-in AI facade and composition root; import does not load LiteLLM."""
+"""Public opt-in AI facade and composition root; import does not load the OpenAI SDK."""
 
 from typing import Final
 
@@ -19,6 +19,7 @@ from platform_kit_runtime.core.ai import (
     TextGenerator,
     TextRequest,
     TextResult,
+    validate_token_provider,
 )
 
 __all__: Final[list[str]] = [
@@ -44,11 +45,14 @@ __all__: Final[list[str]] = [
 def create_text_generator(
     *, config: TextGenerationConfig, token_provider: AsyncTokenProvider | None = None
 ) -> TextGenerator:
-    """Return an async text generator composed over the optional LiteLLM SDK.
+    """Return async chat inference over Azure v1 or an explicit compatible gateway.
 
-    It is a plain interface, not an HTTP endpoint or agent, and sets no SDK
-    settings or callbacks globally. SDK loading can raise ``AIDependencyError``
-    when the optional dependency is unavailable or incompatible.
+    It uses the optional OpenAI SDK's chat completions against the configured
+    Azure OpenAI or Foundry ``/openai/v1/`` endpoint, or an opt-in
+    ``gateway/<job-alias>`` with an explicit v1 base and virtual key. It is a
+    stateless chat interface, not an HTTP endpoint or agent, and sets no SDK
+    settings globally. No LiteLLM or upstream provider SDK is loaded.
+    Core validation rejects authentication/provider mismatches before SDK loading.
 
     Args:
         config (TextGenerationConfig): Explicit provider and authentication settings.
@@ -60,19 +64,19 @@ def create_text_generator(
         TextGenerator: Typed text-only inference with sanitized errors.
 
     Raises:
-        AIConfigurationError: Authentication mode and token provider disagree.
+        AIDependencyError: The optional SDK is unavailable or incompatible.
     """
-    if config.entra_authentication != (token_provider is not None):
-        raise AIConfigurationError
-    if token_provider is not None and not callable(token_provider):
-        raise AIConfigurationError
-    from platform_kit_runtime.infrastructure.litellm import (  # noqa: PLC0415 - SDK adapter is opt-in composition only
-        LiteLLMTextGenerator,
-        load_litellm,
+    validate_token_provider(config=config, token_provider=token_provider)
+    from platform_kit_runtime.infrastructure.azure_openai import (  # noqa: PLC0415 - SDK adapter is opt-in composition only
+        OpenAITextGenerator,
+        load_openai,
     )
 
+    sdk = load_openai()
+    if sdk is None:
+        raise AIDependencyError from AIError()
     return TextGenerationService(
-        generator=LiteLLMTextGenerator(
-            config=config, sdk=load_litellm(), token_provider=token_provider
+        generator=OpenAITextGenerator(
+            config=config, sdk=sdk, token_provider=token_provider
         )
     )

@@ -16,7 +16,8 @@ public details. There is no guaranteed response SLA or paid bounty.
 
 ## Supported versions
 
-Only the current released 0.1.x line is eligible for security fixes.
+No version has been released yet, so no line receives security fixes. After the
+first release, only the current released 0.1.x line is eligible.
 This is an early-adoption toolkit, not a declaration of live-runtime certification.
 Use pinned versions; a newer unsupported line or a moving branch is not implicitly covered.
 

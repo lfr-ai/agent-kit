@@ -8,22 +8,25 @@ import { defineConfig } from "vite";
 export default defineConfig({
   plugins: [react()],
   resolve: {
+    // Mirrors the "@/*" paths entry in tsconfig.app.json.
     alias: {
       "@": fileURLToPath(new URL("./src", import.meta.url)),
     },
   },
   server: {
-    port: 5173,
+    // Fails on a busy port instead of moving on; preview inherits this.
     strictPort: true,
     // Forward API calls in development so the browser sees one origin and the
     // backend URL never needs to be compiled into the bundle.
     proxy: {
-      "/api": { target: "http://localhost:8000", changeOrigin: false },
+      "/api": { target: "http://localhost:8000" },
     },
   },
-  preview: { port: 4173, strictPort: true },
+  // preview.proxy defaults to server.proxy; an empty map keeps preview
+  // production-like, so a missing API origin fails here instead of in production.
+  preview: { proxy: {} },
   build: {
-    target: "es2022",
-    sourcemap: true,
+    // Hidden maps for error tracking upload; delete them from dist before deploy.
+    sourcemap: "hidden",
   },
 });

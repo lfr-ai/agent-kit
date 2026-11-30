@@ -1,47 +1,91 @@
-# Local development only. Optional services start with --profile redis or postgres.
+# Local base: services and hardening only. Host ports and the optional .env file
+# live in compose.override.yaml, which `docker compose up` merges automatically;
+# `docker compose -f compose.yaml ...` uses this file alone. Optional services
+# start with --profile redis or postgres.
 services:
   app:
     build: .
-    env_file:
-      - path: .env
-        required: false
-    ports:
-      # Loopback only; LOCAL_APP_PORT in .env moves the host port if 8080 is taken.
-      - "127.0.0.1:${LOCAL_APP_PORT:-8080}:8080"
-{% if data == 'postgresql' or cache == 'redis' %}
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      # The slim image has no curl; the interpreter is already there.
+      test: ["CMD", "python", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/health/live', timeout=2).status == 200 else 1)"]
+      interval: 15s
+      timeout: 3s
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          # Matches the container-apps module default.
+          cpus: "0.5"
+          memory: 1G
+    stop_grace_period: 20s
+{%- if data == 'postgresql' or cache == 'redis' %}
+    # Service names on the Compose network replace the loopback addresses in .env.
     environment:
-{% if data == 'postgresql' %}
+{%- if data == 'postgresql' %}
       APP_POSTGRES_HOST: postgres
       APP_POSTGRES_PORT: "5432"
-{% endif %}
-{% if cache == 'redis' %}
+{%- endif %}
+{%- if cache == 'redis' %}
       APP_REDIS_URL: redis://redis:6379/0
-{% endif %}
-{% endif %}
+{%- endif %}
+    # With required: false, the app still starts when that service's profile is off.
+    depends_on:
+{%- if data == 'postgresql' %}
+      postgres:
+        condition: service_healthy
+        required: false
+{%- endif %}
+{%- if cache == 'redis' %}
+      redis:
+        condition: service_healthy
+        required: false
+{%- endif %}
+{%- endif %}
+{%- if cache == 'redis' %}
 
-{% if cache == 'redis' %}
   redis:
-    image: redis:8.2-alpine@sha256:fe9daae35cd4fd6ec22416aa4fe0cf6b3e36741e06ff45b9986253fe2a81c041
+    image: redis:8.10-alpine@sha256:7958cfbb9d152f87dadfbc89f1b0b15938f0b81ff8982feb327476f4911935c3
     profiles: [redis]
-    ports:
-      - "127.0.0.1:${LOCAL_REDIS_PORT:-6379}:6379"
-{% endif %}
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+{%- endif %}
+{%- if data == 'postgresql' %}
 
-{% if data == 'postgresql' %}
   postgres:
-    image: postgres:17-alpine@sha256:3540c0362c809df084ffac0ae69fe794515f9de92692f02178bcdce0ef0302ac
+    # Same major as the delivery PostgreSQL module.
+    image: postgres:18-alpine@sha256:b6972e1115a4ff8eba5d7f7d19184926d1e16d7d1136ae1e1a7ebf286da0f015
     profiles: [postgres]
+    security_opt:
+      - no-new-privileges:true
     environment:
       # Set locally in the shell or an untracked .env file; never commit it.
       POSTGRES_PASSWORD: ${APP_POSTGRES_PASSWORD:?Set APP_POSTGRES_PASSWORD in .env}
       POSTGRES_USER: ${APP_POSTGRES_USER:?Set APP_POSTGRES_USER in .env}
       POSTGRES_DB: ${APP_POSTGRES_DATABASE:?Set APP_POSTGRES_DATABASE in .env}
-    ports:
-      # The host port follows APP_POSTGRES_PORT so it can avoid a native server.
-      - "127.0.0.1:${APP_POSTGRES_PORT:-5432}:5432"
     volumes:
-      - postgres-data:/var/lib/postgresql/data
+      # PostgreSQL 18+ images keep data under a versioned folder here.
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      # $$ defers expansion to the container, which holds the configured names.
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 10s
+      timeout: 3s
+      start_period: 30s
+      start_interval: 1s
 
 volumes:
   postgres-data:
-{% endif %}
+{%- endif %}

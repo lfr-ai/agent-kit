@@ -82,5 +82,5 @@ filtering with explicit query parameters (`?status=open`) and a documented
 - [RFC 7396 - JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396.html)
 - [RFC 6585 - Additional HTTP status codes (428, 429)](https://www.rfc-editor.org/rfc/rfc6585.html)
 - [RFC 3339 - Date and time on the Internet](https://www.rfc-editor.org/rfc/rfc3339.html)
-- [Google Cloud API design guide](https://cloud.google.com/apis/design)
+- [Azure Architecture Center: RESTful web API design](https://learn.microsoft.com/azure/architecture/best-practices/api-design)
 - [Microsoft REST API guidelines](https://github.com/microsoft/api-guidelines/blob/vNext/azure/Guidelines.md)

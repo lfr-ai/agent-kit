@@ -1,3 +1,4 @@
+# Stop searching parent directories so formatting is consistent across machines.
 root = true
 
 [*]
@@ -8,9 +9,15 @@ trim_trailing_whitespace = true
 indent_style = space
 indent_size = 2
 
-[*.py]
+[*.{py,py.jinja,py.template}]
 indent_size = 4
 max_line_length = 88
 
-[*.ps1]
+[*.{js,jsx,mjs,cjs,ts,ts.jinja,ts.template,tsx,tsx.jinja,tsx.template}]
+max_line_length = 88
+
+[*.{ps1,ps1.template,sql,sql.template}]
 indent_size = 4
+
+[*.{md,md.jinja,md.template,yaml,yaml.template,yml,yml.jinja,yml.template}]
+max_line_length = 120

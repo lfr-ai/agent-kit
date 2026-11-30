@@ -1,4 +1,4 @@
-"""Restricted Langfuse adapter. Copy to ``llm/adapters/langfuse_prompts.py``.
+"""Restricted Langfuse client. Copy to ``chat/infrastructure/langfuse_prompts.py``.
 
 The injected SDK facade exposes only chat retrieval. Store a static system
 message and a dollar-style user template; native Langfuse interpolation,
@@ -9,12 +9,12 @@ from dataclasses import dataclass
 import string
 from typing import Literal, Protocol, final
 
-from llm.managed_prompts import (
+from chat.application.managed_prompts import (
     ManagedPromptError,
     ManagedPromptUnavailable,
     PromptSelection,
 )
-from llm.port import PromptTemplate
+from chat.core import PromptTemplate
 
 _SUPPORTED_MESSAGE_COUNT = 2
 _MESSAGE_KEYS = {"role", "content"}

@@ -38,7 +38,6 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@PIN_FULL_COMMIT_SHA # v10
         with:
-          enable-cache: true
           cache-dependency-glob: uv.lock
       - name: Install from the lockfile
         run: uv sync --locked
@@ -57,7 +56,6 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@PIN_FULL_COMMIT_SHA # v10
         with:
-          enable-cache: true
           cache-dependency-glob: uv.lock
       - name: Install from the lockfile
         run: uv sync --locked

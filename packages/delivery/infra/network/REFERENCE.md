@@ -96,7 +96,8 @@ network requirements with Azure Policy and post-deployment checks.
 ## Offline evidence and limitations
 
 The integration test copies byte-identical sources away from the checkout.
-Installed Bicep **0.39.26** checks format, lint, build and parameter compilation.
+Bicep **0.49.2** checks format, lint, build and parameter compilation; `bicep
+snapshot` evaluates the guards offline.
 The exported address and zone guards are evaluated with accepted and rejected
 inputs, and an unknown zone key must fail type checking. Compiled ARM assertions
 check the subnet expressions, delegation, NSG associations, zone links and
@@ -128,8 +129,8 @@ synthetic IDs overridden during plan. They assert the following:
   mode without an ID.
 
 No test applies resources. Missing tools or a missing mirror produce explicit
-skips. The tests were run with Terraform 1.16.7; the 1.11.3 baseline is the
-declared minimum, not separately exercised here.
+skips. The tests were run with Terraform 1.17.2; 1.11.3 is the declared
+minimum, not separately exercised here.
 
 API pins:
 

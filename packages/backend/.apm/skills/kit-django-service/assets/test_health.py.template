@@ -1,0 +1,217 @@
+"""HTTP boundary tests for health, error handlers, and deployment checks.
+
+Copy into ``tests/test_health.py``; run with pytest-django and
+``DJANGO_SETTINGS_MODULE=tests.settings``. Before importing ``app.settings``,
+test settings discard inherited app/Azure/telemetry variables, disable the
+Pydantic dotenv source, and set synthetic ``APP_ENVIRONMENT=test`` and
+``APP_ALLOWED_HOSTS=["testserver"]`` values.
+Only tests that need PostgreSQL are marked ``django_db``; pytest-django blocks
+database access in the others. Drop the Entra test without ``app.postgresql``.
+"""
+
+import logging
+from http import HTTPStatus
+from typing import NoReturn, Self
+from uuid import UUID
+
+import pytest
+from azure.core.exceptions import ClientAuthenticationError
+from django.core.management import call_command
+from django.db import OperationalError, connections
+from django.db.migrations.loader import MigrationLoader
+from django.http import HttpResponse
+from django.test import Client, RequestFactory
+from pytest_django import Settings
+
+from app import apps
+from app.logging import RequestContextFilter
+from app.middleware import RequestContextMiddleware
+from app.postgresql import base as entra
+
+_PROBLEM = "application/problem+json"
+# Valid for Django responses, but not a member of HTTPStatus.
+_UNDEFINED_STATUS = 599
+
+
+def test_liveness_needs_no_database(client: Client) -> None:
+    """Liveness answers without touching any dependency."""
+    response = client.get("/health/live")
+    assert response.status_code == HTTPStatus.OK
+    assert response.json() == {"status": "ok"}
+    assert response["Cache-Control"] == "no-store"
+
+
+def test_probes_bypass_host_validation_and_https_redirect(client: Client) -> None:
+    """Probes over HTTP with a replica address as host are still answered."""
+    response = client.get("/health/live", headers={"host": "10.0.0.7:8080"})
+    assert response.status_code == HTTPStatus.OK
+
+
+def test_valid_request_ids_are_kept_and_others_replaced(client: Client) -> None:
+    """A safe inbound ``X-Request-ID`` is echoed; anything else becomes a UUID4."""
+    kept = client.get("/health/live", headers={"x-request-id": "client-123"})
+    replaced = client.get("/health/live", headers={"x-request-id": "not valid"})
+    assert kept["X-Request-ID"] == "client-123"
+    assert UUID(replaced["X-Request-ID"]).version == 4
+
+
+def test_unknown_host_is_rejected_without_logging_it(
+    client: Client, caplog: pytest.LogCaptureFixture
+) -> None:
+    """``DisallowedHost`` is a 400 problem; the client's host never reaches logs."""
+    response = client.get(
+        "/api/v1/version", headers={"host": "attacker.test"}, secure=True
+    )
+    assert response.status_code == HTTPStatus.BAD_REQUEST
+    assert response["Content-Type"] == _PROBLEM
+    assert "attacker" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("status", "phrase"),
+    [
+        (HTTPStatus.INTERNAL_SERVER_ERROR, "Internal Server Error"),
+        (_UNDEFINED_STATUS, "Unknown Status Code"),
+    ],
+    ids=["standard", "undefined"],
+)
+def test_server_error_records_name_the_status_not_the_path(
+    status: int, phrase: str
+) -> None:
+    """``django.request`` messages carry the standard phrase, never the path."""
+    record = logging.makeLogRecord(
+        {
+            "name": "django.request",
+            "msg": "%s: %s",
+            "args": ("Custom reason", "/api/v1/synthetic-secret"),
+            "status_code": status,
+        }
+    )
+    RequestContextFilter().filter(record)
+    assert record.getMessage() == phrase
+
+
+def test_records_logged_after_the_middleware_keep_the_request_id(
+    rf: RequestFactory,
+) -> None:
+    """A 5xx that Django logs after the middleware still carries the request ID."""
+    request = rf.get("/health/ready")
+    response = RequestContextMiddleware(
+        lambda _request: HttpResponse(status=HTTPStatus.SERVICE_UNAVAILABLE)
+    )(request)
+    record = logging.makeLogRecord(
+        {
+            "name": "django.request",
+            "status_code": HTTPStatus.SERVICE_UNAVAILABLE,
+            "request": request,
+        }
+    )
+    RequestContextFilter().filter(record)
+    assert record.request_id == response["X-Request-ID"]
+
+
+@pytest.mark.django_db
+def test_readiness_reports_a_reachable_database(client: Client) -> None:
+    """Readiness is 200 when ``SELECT 1`` succeeds."""
+    response = client.get("/health/ready")
+    assert response.status_code == HTTPStatus.OK
+    assert response.json()["status"] == "ready"
+
+
+def test_readiness_is_unavailable_when_the_database_fails(
+    client: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Readiness is a 503 problem document without the database error."""
+    refused = OperationalError("connection refused")
+
+    def refuse() -> None:
+        raise refused
+
+    monkeypatch.setattr(connections["default"], "cursor", refuse)
+    response = client.get("/health/ready")
+    assert response.status_code == HTTPStatus.SERVICE_UNAVAILABLE
+    assert response["Content-Type"] == _PROBLEM
+    assert response["Cache-Control"] == "no-store"
+    assert "refused" not in response.content.decode()
+
+
+def test_unknown_route_returns_problem_json_without_the_path(client: Client) -> None:
+    """Unknown routes use the JSON 404 handler and never echo the path."""
+    response = client.get("/api/v1/missing-secret-path", secure=True)
+    assert response.status_code == HTTPStatus.NOT_FOUND
+    assert response["Content-Type"] == _PROBLEM
+    assert "missing-secret-path" not in response.content.decode()
+
+
+def test_plain_http_api_requests_redirect_to_https(client: Client) -> None:
+    """Outside the local stage, API traffic over HTTP is redirected."""
+    response = client.get("/api/v1/version")
+    assert response.status_code == HTTPStatus.MOVED_PERMANENTLY
+
+
+def test_csrf_failure_returns_problem_json() -> None:
+    """A cookie-style POST without a CSRF token gets the JSON 403 problem."""
+    response = Client(enforce_csrf_checks=True).post("/api/v1/version", secure=True)
+    assert response.status_code == HTTPStatus.FORBIDDEN
+    assert response["Content-Type"] == _PROBLEM
+    assert "CSRF" not in response.content.decode()
+
+
+def test_entra_token_failure_is_an_operational_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failed token request reads as an unavailable database, not a 500."""
+
+    class NoToken:
+        closed = False
+
+        def __enter__(self) -> Self:
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            self.closed = True
+
+        def get_token(self, *scopes: str) -> NoReturn:
+            del scopes
+            message = "no managed identity"
+            raise ClientAuthenticationError(message)
+
+    credential = NoToken()
+    monkeypatch.setattr(entra, "_credential", lambda _client_id: credential)
+    database = {
+        **connections["default"].settings_dict,
+        "MANAGED_IDENTITY_CLIENT_ID": "00000000-0000-0000-0000-000000000000",
+    }
+    with pytest.raises(OperationalError):
+        entra.DatabaseWrapper(database).get_connection_params()
+
+    assert credential.closed
+
+
+def test_version_needs_no_database(client: Client) -> None:
+    """Database access is blocked here, so any query would fail the request."""
+    response = client.get("/api/v1/version", secure=True)
+    assert response.json() == {"version": "1"}
+
+
+def test_deploy_checks_pass_at_warning_level() -> None:
+    """``check --deploy`` reports nothing at WARNING or above."""
+    call_command("check", deploy=True, fail_level="WARNING")
+
+
+def test_models_and_migrations_agree(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``makemigrations --check`` finds no pending model changes."""
+    # Detecting changes needs no database; skip the applied-history query.
+    monkeypatch.setattr(
+        MigrationLoader, "check_consistent_history", lambda *_args: None
+    )
+    call_command("makemigrations", check=True, dry_run=True, verbosity=0)
+
+
+def test_signing_app_without_a_stable_key_is_an_error(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings
+) -> None:
+    """Installing a signing app without ``APP_SECRET_KEY`` fails ``app.E001``."""
+    monkeypatch.setattr(apps.apps, "is_installed", lambda _name: True)
+    settings.SECRET_KEY_CONFIGURED = False
+    assert [message.id for message in apps.stable_secret_key()] == ["app.E001"]

@@ -1,5 +1,5 @@
 ---
-description: Build a typed, accessible React feature slice with every UI state, behavior tests first, a clear state owner, and import boundaries checked.
+description: Build a typed, accessible React feature slice with every UI state, tests first, and checked imports.
 argument-hint: The feature and its user outcome, e.g. "list and filter invoices"
 agent: agent
 ---

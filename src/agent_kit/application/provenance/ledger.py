@@ -45,7 +45,8 @@ _POST_INSTALL_METADATA = frozenset(
 )
 _LOCAL_INSTALLATION = ".apm-local/installation"
 _LOCAL_INSTALLATION_IGNORE = ".apm-local/.gitignore"
-_LOCAL_INSTALLATION_ID = re.compile(rb"[0-9a-f]{32}\n\Z")
+_INSTALLATION_ID_HEX_DIGITS = 32
+_LOCAL_INSTALLATION_ID = re.compile(rb"[0-9a-f]{%d}\n\Z" % _INSTALLATION_ID_HEX_DIGITS)
 
 
 def _local_installation_metadata(snapshot: ComposedSnapshot) -> set[str]:

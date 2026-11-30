@@ -5,10 +5,7 @@
       "name": "Python: current file",
       "type": "debugpy",
       "request": "launch",
-      "program": "${file}",
-      "cwd": "${workspaceFolder}",
-      "console": "integratedTerminal",
-      "justMyCode": true
+      "program": "${file}"
     },
     {
       "name": "Python: package module",
@@ -16,10 +13,7 @@
       "request": "launch",
       "module": "REPLACE_WITH_PACKAGE",
       "args": ["--help"],
-      "cwd": "${workspaceFolder}",
-      "console": "integratedTerminal",
-      "envFile": "${workspaceFolder}/.env.local",
-      "justMyCode": true
+      "envFile": "${workspaceFolder}/.env.local"
     },
     {
       "name": "Python: pytest current file",
@@ -27,8 +21,6 @@
       "request": "launch",
       "module": "pytest",
       "args": ["${file}", "-q"],
-      "cwd": "${workspaceFolder}",
-      "console": "integratedTerminal",
       "justMyCode": false
     },
     {
@@ -38,16 +30,13 @@
       "connect": {"host": "127.0.0.1", "port": 5678},
       "pathMappings": [
         {"localRoot": "${workspaceFolder}", "remoteRoot": "."}
-      ],
-      "justMyCode": true
+      ]
     },
     {
       "name": "Node: current file",
       "type": "node",
       "request": "launch",
       "program": "${file}",
-      "cwd": "${workspaceFolder}",
-      "skipFiles": ["<node_internals>/**"],
       "console": "integratedTerminal"
     }
   ]

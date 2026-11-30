@@ -1,3 +1,4 @@
+# Ignore JSON compiled from Bicep; Bicep config and the vendor manifest stay tracked.
 *.json
 !bicepconfig.json
 !vendor/

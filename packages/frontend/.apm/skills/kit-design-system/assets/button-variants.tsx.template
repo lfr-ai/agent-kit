@@ -25,7 +25,8 @@ export const buttonVariants = cva(
     variants: {
       intent: {
         primary: "bg-primary text-primary-foreground hover:bg-primary-hover",
-        secondary: "border border-border bg-surface text-foreground hover:bg-surface-raised",
+        secondary:
+          "border border-border bg-surface text-foreground hover:bg-surface-raised",
         danger: "bg-danger text-danger-foreground",
         ghost: "bg-transparent text-foreground hover:bg-surface-raised",
       },

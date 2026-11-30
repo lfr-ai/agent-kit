@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 from agent_kit.application.findings import add_finding
 from agent_kit.application.provenance.record import PROVENANCE_FILE
-from agent_kit.core.guards import is_json_object
+from agent_kit.core.guards import is_json_object, unique_json_object
 
 if TYPE_CHECKING:
     from agent_kit.core.models import ComposedSnapshot, Finding, SourceDocument
@@ -20,9 +20,15 @@ def selected_targets(manifest: object) -> list[object]:
 
 
 def json_value(document: SourceDocument | None) -> object:
-    """Decode captured JSON; return ``None`` for absent or invalid configuration."""
+    """Decode captured JSON; return ``None`` for absent or invalid configuration.
+
+    A repeated object key counts as invalid because parsers disagree on which
+    value wins, so callers report the document as differing from source.
+    """
+    if document is None or document.text is None:
+        return None
     try:
-        return json.loads(document.text or "") if document is not None else None
+        return json.loads(document.text, object_pairs_hook=unique_json_object)
     except ValueError:
         return None
 

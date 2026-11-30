@@ -13,14 +13,16 @@ license: MIT
    anything else.
 2. Check the catalog and neighboring skills for overlap; extend or link an
    existing skill instead of adding a competing trigger.
-3. Choose a stable, lowercase `kit-` identifier equal to its flat directory.
+3. Choose a stable name equal to its directory: 1-64 lowercase letters, digits
+   and single hyphens, not starting or ending with a hyphen. Use the catalog's
+   prefix if it has one; do not adopt another catalog's prefix.
 4. Write the description as a routing rule following
    [trigger descriptions](references/triggers.md): trigger first, the
    requester's task words, and what distinguishes it from neighbors.
 5. Lay out the skill for progressive disclosure as in
    [structure](references/structure.md): a short numbered procedure with
-   acceptance gates in `SKILL.md`, detail in references, copyable files in
-   assets, deterministic checks in scripts. Start from the
+   acceptance gates in `SKILL.md`, detail in `references/`, copyable templates
+   and static files in `assets/`, runnable checks in `scripts/`. Start from the
    [skill template](assets/SKILL.md.template) and the
    [reference template](assets/reference.md.template).
 6. Write original guidance grounded in official documentation, listed under

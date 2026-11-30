@@ -18,21 +18,13 @@ without filling memory with transcripts or one-off details.
 ## Procedure
 
 1. Load [kit-context-onboarding](../skills/kit-context-onboarding/SKILL.md) and
-   follow its [self-reflection loop](../skills/kit-context-onboarding/references/self-reflection.md).
-2. List candidate lessons: wrong assumptions, commands that failed, rules you
-   had to discover, and checks that would have caught a mistake earlier.
-3. Discard anything that is task-specific, unverified, already documented, or
-   a restatement of general knowledge.
-4. For each remaining lesson, choose the single owning place, in this order of
-   preference: an automated check or test, the owning skill or instruction,
-   the project facts file, then a dated memory entry.
-5. Before writing, read the target file and search it for an existing entry;
+   follow its [self-reflection loop](../skills/kit-context-onboarding/references/self-reflection.md);
+   it owns candidate collection, destinations, the quality bar and anti-patterns.
+2. Focus candidates on the user-supplied argument when one is given; discard
+   anything task-specific, unverified or already documented.
+3. Before writing, read the target file and search it for an existing entry;
    update or supersede instead of duplicating.
-6. Write each memory entry with a date, scope, evidence (command or file), and
-   the action it implies. Keep it to a few lines.
-7. Never record credentials, personal data, conversation transcripts, or
-   private facts in a portable bundle.
-8. If the right fix is a code or policy change outside the current task,
+4. If the right fix is a code or policy change outside the current task,
    propose it instead of making it.
 
 ## Acceptance gates

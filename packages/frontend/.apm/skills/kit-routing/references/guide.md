@@ -7,7 +7,7 @@
 - Inventory path/query parameters, old links, canonicalization rules, permitted
   return destinations and server authorization. Do not invent a migration of URLs.
 - Use synthetic routes/data and the existing route/browser test harness. Direct
-  reload needs an actual host; an in-memory router cannot verify host fallback.
+  reload needs an actual host; in-memory history cannot verify host fallback.
 
 ## Route quality gates
 

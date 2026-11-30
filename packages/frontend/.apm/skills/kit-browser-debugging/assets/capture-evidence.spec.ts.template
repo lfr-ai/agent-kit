@@ -19,7 +19,12 @@ test.use({ trace: "on", video: "off", screenshot: "on" });
 
 test.describe("defect reproduction: {{short defect title}}", () => {
   test("reproduces the reported sequence", async ({ page }, testInfo) => {
-    const evidence: Evidence = { console: [], pageErrors: [], failedRequests: [], slowRequests: [] };
+    const evidence: Evidence = {
+      console: [],
+      pageErrors: [],
+      failedRequests: [],
+      slowRequests: [],
+    };
     const started = new Map<Request, number>();
 
     page.on("console", (message) => {
@@ -27,42 +32,68 @@ test.describe("defect reproduction: {{short defect title}}", () => {
         evidence.console.push(`${message.type()}: ${message.text()}`);
       }
     });
-    page.on("pageerror", (error) => evidence.pageErrors.push(`${error.name}: ${error.message}\n${error.stack ?? ""}`));
+    page.on("pageerror", (error) =>
+      evidence.pageErrors.push(`${error.name}: ${error.message}\n${error.stack ?? ""}`),
+    );
     page.on("request", (request) => started.set(request, Date.now()));
     page.on("requestfailed", (request) => {
-      evidence.failedRequests.push(`${request.method()} ${redactUrl(request.url())}: ${request.failure()?.errorText ?? "failed"}`);
+      evidence.failedRequests.push(
+        `${request.method()} ${redactUrl(request.url())}: ${request.failure()?.errorText ?? "failed"}`,
+      );
     });
     page.on("requestfinished", async (request) => {
       const response = await request.response();
       const elapsed = Date.now() - (started.get(request) ?? Date.now());
       if (response && response.status() >= 400) {
-        evidence.failedRequests.push(`${request.method()} ${redactUrl(request.url())}: HTTP ${response.status()}`);
+        evidence.failedRequests.push(
+          `${request.method()} ${redactUrl(request.url())}: HTTP ${response.status()}`,
+        );
       }
       if (elapsed > slowThresholdMs) {
-        evidence.slowRequests.push(`${request.method()} ${redactUrl(request.url())}: ${elapsed} ms`);
+        evidence.slowRequests.push(
+          `${request.method()} ${redactUrl(request.url())}: ${elapsed} ms`,
+        );
       }
     });
 
     // 1. Replace with the reported steps; keep them minimal and synthetic.
     await page.goto("/orders");
-    await page.getByRole("combobox", { name: "Status" }).selectOption({ label: "Paid" });
+    await page
+      .getByRole("combobox", { name: "Status" })
+      .selectOption({ label: "Paid" });
     await page.getByRole("link", { name: "ORD-1001" }).click();
 
     // 2. Capture navigation timing for the final page.
     const timing = await page.evaluate(() => {
-      const [navigation] = performance.getEntriesByType("navigation") as PerformanceNavigationTiming[];
+      const [navigation] = performance.getEntriesByType(
+        "navigation",
+      ) as PerformanceNavigationTiming[];
       return navigation
-        ? { domContentLoaded: navigation.domContentLoadedEventEnd, load: navigation.loadEventEnd }
+        ? {
+            domContentLoaded: navigation.domContentLoadedEventEnd,
+            load: navigation.loadEventEnd,
+          }
         : null;
     });
 
     await testInfo.attach("evidence.json", {
-      body: JSON.stringify({ ...evidence, timing, viewport: page.viewportSize(), browser: testInfo.project.name }, null, 2),
+      body: JSON.stringify(
+        {
+          ...evidence,
+          timing,
+          viewport: page.viewportSize(),
+          browser: testInfo.project.name,
+        },
+        null,
+        2,
+      ),
       contentType: "application/json",
     });
 
     // 3. Assert the expected behavior; the test fails while the defect exists.
-    await expect(page.getByRole("heading", { level: 1, name: "Order ORD-1001" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Order ORD-1001" }),
+    ).toBeVisible();
     expect(evidence.pageErrors).toEqual([]);
   });
 });

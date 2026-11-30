@@ -137,7 +137,12 @@ def test_policy_is_a_separate_fail_closed_enforcement_layer() -> None:
 
     assert policy.fail_mode == "closed"
     assert policy.mode == "enforce"
-    assert len(policy.rules) == 25
+    assert len(policy.rules) == 36
+    assert any(
+        rule.identifier == "azure-pipeline-directory-writes"
+        and rule.target == "directory-write-path"
+        for rule in policy.rules
+    )
 
 
 def _decide(command: str, *, cwd: str, kit: str | None) -> str:
@@ -156,6 +161,21 @@ def _decide(command: str, *, cwd: str, kit: str | None) -> str:
         "git fetch origin",
         "git pull --ff-only",
         "git push origin feature/example",
+        "git push origin feature/refs-cleanup",
+        "git push origin v2-migration",
+        "git fetch origin --shallow-since=2024-01-01T00:00:00",
+        "git fetch origin --depth 1",
+        "git pull --rebase origin feature/x",
+        "SKIP=ruff pre-commit run --all-files",
+        "git fetch --shallow-since=2025-01-01 origin main",
+        "echo $env:SKIP",
+        "cd $env:GIT_DIR",
+        "$env:SKIPPER = 'x'",
+        "export SKIP_CACHE=1",
+        'export PATH="/usr/bin:$PATH"',
+        "cat ac.txt; echo $env:SKIP",
+        'git commit -m "Set timeout and skip slow gates"',
+        'git commit -m "docs: export git_guard helpers"',
     ],
 )
 def test_kit_checkout_may_stage_and_commit(command: str, tmp_path: Path) -> None:
@@ -195,6 +215,49 @@ def test_other_checkouts_stay_read_only(command: str, tmp_path: Path) -> None:
         "git push origin --all",
         "git push origin --tags",
         "git push origin feature/x --no-verify",
+        "git push origin refs/tags/v9.9.9",
+        "git push origin refs/heads/main",
+        "git push origin tags/v1",
+        "git push origin v9.9.9",
+        "git push origin 1.2.3",
+        "git push --receive-pack=evil origin feature/x",
+        "git fetch . HEAD:refs/tags/v0.1.0",
+        "git fetch origin +main",
+        "git pull origin main:main",
+        "git fetch https://example.com/repo",
+        "git fetch ../other main",
+        "git pull . feature",
+        "git fetch origin tag v9",
+        "git fetch --force --tags origin",
+        "git fetch --upload-pack=evil origin",
+        (
+            "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath "
+            "GIT_CONFIG_VALUE_0=x git commit -m x"
+        ),
+        "GIT_CONFIG_PARAMETERS=x git commit -m x",
+        "SKIP=detect-secrets git commit -m x",
+        "(SKIP=detect-secrets git commit -m x)",
+        'SKIP="ruff, mypy" git commit -m x',
+        "SKIP=ruff command git commit -m x",
+        "GIT_DIR=../other task check",
+        "$env:SKIP = 'ruff'",
+        "${env:SKIP}='detect-secrets'",
+        "$env:SKIP += ',ruff'",
+        "$env:GIT_DIR ??= '../other'",
+        "Set-Item env:GIT_CONFIG_COUNT 1",
+        "Set-Content env:SKIP ruff",
+        "Add-Content env:SKIP ruff",
+        "Rename-Item env:FOO SKIP",
+        "Copy-Item env:PATH env:SKIP",
+        "New-Item -Path env: -Name SKIP -Value ruff",
+        "export SKIP=ruff",
+        "export SKIP",
+        "export FOO=1 SKIP=ruff",
+        "declare -x SKIP=ruff",
+        "typeset -x GIT_DIR=../other",
+        "set -gx SKIP ruff",
+        "setx GIT_TRACE 1",
+        "PRE_COMMIT_ALLOW_NO_CONFIG=1 git commit -m x",
         "git reset --hard",
         "git tag v1",
         "git commit --no-verify -m x",

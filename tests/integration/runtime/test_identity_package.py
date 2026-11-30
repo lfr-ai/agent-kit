@@ -13,8 +13,6 @@ from tests.integration.runtime import test_package
 
 import platform_kit_runtime
 
-pytestmark = pytest.mark.integration
-
 _IDENTITY_INSTALLED_SMOKE = """
 import importlib.abc
 
@@ -67,7 +65,7 @@ def no_network(*args, **kwargs):
     raise AssertionError("Artifact smoke must not access the network")
 
 import platform_kit_runtime.ai as ai
-assert "litellm" not in sys.modules
+assert "openai" not in sys.modules
 for name in (
     "core.identity.models", "core.identity.data", "core.identity.ports",
     "infrastructure.identity.graph", "infrastructure.identity.http",

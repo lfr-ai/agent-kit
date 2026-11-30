@@ -6,8 +6,8 @@ import { describe, expect, it } from "vitest";
 import config from "./vite.config";
 
 describe("vite.config", () => {
-  it("exposes only the VITE_ prefix to client code", () => {
-    expect(config.envPrefix).toEqual(["VITE_"]);
+  it("exposes only the default VITE_ prefix to client code", () => {
+    expect(config.envPrefix).toBeUndefined();
   });
 
   it("does not link or inline source maps in production output", () => {
@@ -16,7 +16,8 @@ describe("vite.config", () => {
   });
 
   it("keeps the development proxy out of preview", () => {
-    expect(config.preview?.proxy).toBeUndefined();
+    // Undefined would inherit server.proxy; only an empty map turns it off.
+    expect(config.preview?.proxy).toEqual({});
   });
 
   it("emits a manifest for long-lived cache headers", () => {

@@ -98,7 +98,9 @@ def test_polars_templates_use_lazy_v2_pipeline_and_stable_order() -> None:
     }
     pipeline = trees["lazy_pipeline.py.template"]
     test = trees["test_lazy_pipeline.py.template"]
-    pipeline_text = (_POLARS / "assets/lazy_pipeline.py.template").read_text()
+    pipeline_text = (_POLARS / "assets/lazy_pipeline.py.template").read_text(
+        encoding="utf-8"
+    )
 
     assert "pl.scan_parquet" in pipeline_text
     assert "maintain_order" not in pipeline_text

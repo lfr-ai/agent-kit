@@ -41,7 +41,7 @@ Key options:
 
 | Option | Meaning |
 | --- | --- |
-| `name` | commit rules; `cz_conventional_commits` for Conventional Commits |
+| `name` | commit rules; the default `cz_conventional_commits` is Conventional Commits |
 | `version_provider` | where the version lives: `commitizen` (in the config), `pep621` or `uv` (`pyproject.toml`), `npm`, `cargo`, `scm` (tags only) |
 | `version_scheme` | `semver2` or `pep440` formatting of pre-releases |
 | `tag_format` | for example `v$version` |

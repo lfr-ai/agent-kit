@@ -9,10 +9,11 @@ sibling module would need ``sys.path`` changes that break relocation.
 
 import argparse
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from enum import StrEnum, auto, unique
 import json
 import os
+from pathlib import Path
 import re
 import shutil
 import subprocess
@@ -70,6 +71,7 @@ _REPOSITORY_PLACEHOLDER = "REPOSITORY_ID_FROM_ADO"
 _TASK_CHECK = "fe1de3ee-a436-41b4-bb20-f6eb4cb879a7"
 _BRANCH_PROTECTION = "86b05a0c-73e6-4f7d-b3cf-e38f3b39a75b"
 _CHECK_TIMEOUT_MINUTES = 1440
+_MINIMUM_APPROVER_COUNT = 1
 _EMIT_NOTE = (
     "Printed for review only; nothing was executed. Verify each command against the "
     "current CLI/REST reference and run it as an authorized operator."
@@ -134,6 +136,29 @@ class Access(StrEnum):
 
     READ = auto()
     DEPLOY = auto()
+
+
+@unique
+class Purpose(StrEnum):
+    """Select which split CI identity this run bootstraps.
+
+    Attributes:
+        DEPLOY: Runs IaC and Container App updates; emitted as ``AZURE_DEPLOY_CLIENT_ID``
+            and the ``azure-deploy-<environment>`` service connection by default.
+        IMAGE: Pushes images only; emitted as ``AZURE_IMAGE_CLIENT_ID`` and the
+            ``azure-image-<environment>`` service connection by default. Its AcrPush
+            grant comes from the registry (``imagePushPrincipalId``), never this script.
+    """
+
+    DEPLOY = auto()
+    IMAGE = auto()
+
+
+# Service connection naming; {environment} becomes --ado-environment. Organizations pass
+# their own standard through --ado-service-connection, matching the pipeline templates'
+# serviceConnection parameter.
+_ENVIRONMENT_PLACEHOLDER_NAME = "{environment}"
+_DEFAULT_CONNECTION = "azure-{purpose}-" + _ENVIRONMENT_PLACEHOLDER_NAME
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -210,7 +235,8 @@ class Options:
     Attributes:
         tenant_id: Expected Entra tenant UUID.
         subscription_id: Selected subscription UUID, never a global default.
-        resource_group: Dedicated project resource group name.
+        resource_group: Dedicated workload resource group and grant scope.
+        identity_resource_group: Group holding the CI identity and federation.
         location: Azure public-cloud region name.
         identity_name: Dedicated user-assigned managed identity name.
         ci_host: Reviewed GitHub or Azure DevOps trust source.
@@ -219,6 +245,7 @@ class Options:
         audience: Explicit Azure token-exchange audience.
         apply: Whether native mutations were explicitly requested.
         access: Authorization level granted to the identity at RG scope.
+        purpose: Split CI identity role: deploy or image publishing.
         emit: CI host whose setup commands are printed, or ``None``.
         deploy_branch: Branch allowed to deploy in printed CI-host commands.
         ado: Azure DevOps names for ``--emit azure-devops``, otherwise ``None``.
@@ -227,6 +254,7 @@ class Options:
     tenant_id: str
     subscription_id: str
     resource_group: str
+    identity_resource_group: str
     location: str
     identity_name: str
     ci_host: str
@@ -235,9 +263,15 @@ class Options:
     audience: str
     apply: bool
     access: Access
+    purpose: Purpose = Purpose.DEPLOY
     emit: str | None = None
     deploy_branch: str = "main"
     ado: AdoTarget | None = None
+
+    @property
+    def client_variable(self) -> str:
+        """GitHub environment variable holding this identity's client ID."""
+        return f"AZURE_{self.purpose.upper()}_CLIENT_ID"
 
     @property
     def scope(self) -> str:
@@ -247,7 +281,12 @@ class Options:
     @property
     def identity_id(self) -> str:
         """Selected managed identity ARM ID."""
-        return f"{self.scope}/providers/Microsoft.ManagedIdentity/userAssignedIdentities/{self.identity_name}"
+        return f"{self.identity_scope}/providers/Microsoft.ManagedIdentity/userAssignedIdentities/{self.identity_name}"
+
+    @property
+    def identity_scope(self) -> str:
+        """Resource group ARM ID containing the CI identity."""
+        return f"/subscriptions/{self.subscription_id}/resourceGroups/{self.identity_resource_group}"
 
     @property
     def trusts(self) -> tuple[Trust, ...]:
@@ -264,7 +303,7 @@ class Options:
         return f"{self.identity_id}/federatedIdentityCredentials/{name}"
 
     def grant(self, role: str, guid: str, condition: str | None = None) -> Grant:
-        """Build one pinned assignment with a stable per-identity/role UUID.
+        """Build a stable assignment UUID, including scope for separated groups.
 
         Args:
             role: Built-in role display name.
@@ -272,7 +311,10 @@ class Options:
             condition: Optional ABAC condition (version 2.0).
         """
         role_id = f"/subscriptions/{self.subscription_id}/providers/Microsoft.Authorization/roleDefinitions/{guid}"
-        name = str(uuid5(NAMESPACE_URL, f"{self.identity_id}|{role_id}"))
+        seed = f"{self.identity_id}|{role_id}"
+        if self.identity_scope != self.scope:
+            seed = f"{seed}|{self.scope}"
+        name = str(uuid5(NAMESPACE_URL, seed))
         return Grant(role=role, role_id=role_id, name=name, condition=condition)
 
     @property
@@ -459,6 +501,7 @@ def _validate_apply_targets(options: Options) -> None:
         )
     for value in (
         options.resource_group,
+        options.identity_resource_group,
         options.location,
         options.identity_name,
         *options.subjects,
@@ -470,7 +513,11 @@ def _validate_apply_targets(options: Options) -> None:
 
 
 def _ado_target(args: argparse.Namespace) -> AdoTarget | None:
-    """Collect Azure DevOps names, or ``None`` when none were supplied."""
+    """Collect Azure DevOps names, or ``None`` when none were supplied.
+
+    The service connection name is a naming pattern in which ``{environment}``
+    becomes ``--ado-environment``; it defaults to ``azure-<purpose>-{environment}``.
+    """
     values = (args.ado_organization, args.ado_project, args.ado_environment)
     if all(value is None for value in (*values, args.ado_service_connection)):
         return None
@@ -480,11 +527,16 @@ def _ado_target(args: argparse.Namespace) -> AdoTarget | None:
             "and --ado-environment."
         )
         raise BootstrapError(message)
+    naming = args.ado_service_connection or _DEFAULT_CONNECTION.replace(
+        "{purpose}", args.purpose
+    )
     return AdoTarget(
         organization=args.ado_organization,
         project=args.ado_project,
         environment=args.ado_environment,
-        service_connection=args.ado_service_connection or args.identity_name,
+        service_connection=naming.replace(
+            _ENVIRONMENT_PLACEHOLDER_NAME, args.ado_environment
+        ),
     )
 
 
@@ -519,10 +571,23 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--apply", action="store_true")
     parser.add_argument(
+        "--identity-resource-group",
+        help="Identity/federation group; deploy requires an explicit distinct group.",
+    )
+    parser.add_argument(
         "--access",
         choices=tuple(Access),
         default=Access.READ.value,
         help="RG-scoped grant: read (Reader) or deploy (Contributor + constrained RBAC admin).",
+    )
+    parser.add_argument(
+        "--purpose",
+        choices=tuple(Purpose),
+        default=Purpose.DEPLOY.value,
+        help=(
+            "Split CI identity: deploy (AZURE_DEPLOY_CLIENT_ID, azure-deploy-<env>) or "
+            "image (AZURE_IMAGE_CLIENT_ID, azure-image-<env>; --access read only)."
+        ),
     )
     parser.add_argument(
         "--emit",
@@ -534,8 +599,15 @@ def _parser() -> argparse.ArgumentParser:
         default="main",
         help="Branch allowed to deploy in printed commands (default main).",
     )
-    for name in ("organization", "project", "environment", "service-connection"):
+    for name in ("organization", "project", "environment"):
         parser.add_argument(f"--ado-{name}", help="Only with --emit azure-devops.")
+    parser.add_argument(
+        "--ado-service-connection",
+        help=(
+            "Only with --emit azure-devops. Connection name; {environment} becomes "
+            "--ado-environment (default azure-<purpose>-{environment})."
+        ),
+    )
     return parser
 
 
@@ -544,10 +616,26 @@ def parse_options(argv: list[str] | None) -> Options:
     parser = _parser()
     args = parser.parse_args(argv)
     try:
+        if args.access == Access.DEPLOY:
+            _require(
+                condition=args.identity_resource_group is not None
+                and args.identity_resource_group.lower() != args.resource_group.lower(),
+                message="--access deploy requires an explicit distinct --identity-resource-group.",
+            )
+        _require(
+            condition=not (
+                args.purpose == Purpose.IMAGE and args.access == Access.DEPLOY
+            ),
+            message=(
+                "--purpose image takes --access read; the image identity gets AcrPush "
+                "from the registry (imagePushPrincipalId), never Contributor."
+            ),
+        )
         options = Options(
             tenant_id=_uuid(args.tenant_id),
             subscription_id=_uuid(args.subscription_id),
             resource_group=args.resource_group,
+            identity_resource_group=args.identity_resource_group or args.resource_group,
             location=args.location,
             identity_name=args.identity_name,
             ci_host=args.ci_host,
@@ -556,11 +644,13 @@ def parse_options(argv: list[str] | None) -> Options:
             audience=args.audience,
             apply=args.apply,
             access=Access(args.access),
+            purpose=Purpose(args.purpose),
             emit=args.emit,
             deploy_branch=args.deploy_branch,
             ado=_ado_target(args),
         )
         _matches(_NAME, options.resource_group, "resource group")
+        _matches(_NAME, options.identity_resource_group, "--identity-resource-group")
         _matches(_NAME, options.identity_name, "identity name")
         _matches(r"[a-z][a-z0-9]{1,31}", options.location, "location")
         _validate_subjects(options)
@@ -573,21 +663,59 @@ def parse_options(argv: list[str] | None) -> Options:
     return options
 
 
+def _find_az() -> str | None:
+    """Return ``az`` from absolute ``PATH`` entries only.
+
+    A bare ``shutil.which("az")`` on Windows searches the current directory
+    first, so a planted ``az.exe`` in the working tree would run instead.
+    """
+    names = ("az.exe", "az.cmd", "az.bat") if sys.platform == "win32" else ("az",)
+    for entry in os.environ.get("PATH", "").split(os.pathsep):
+        if not entry or not Path(entry).is_absolute():
+            continue
+        for name in names:
+            found = shutil.which(Path(entry) / name)
+            if found is not None:
+                return found
+    return None
+
+
+def _az_argv(executable: str) -> tuple[tuple[str, ...], dict[str, str]]:
+    r"""Return a shell-free launcher for ``executable`` and its extra environment.
+
+    The Windows MSI ships ``wbin\az.cmd``, which only runs the bundled Python.
+    Batch files always go through ``cmd.exe``, whose ``%`` and ``!`` expansion
+    would rewrite arguments, so the bundled interpreter is launched directly.
+    """
+    wrapper = Path(executable)
+    if wrapper.suffix.lower() not in {".bat", ".cmd"}:
+        return (executable,), {}
+    interpreter = wrapper.parent.parent / "python.exe"
+    _require(
+        condition=interpreter.is_file(),
+        message="Azure CLI resolves to a batch wrapper without its bundled Python; "
+        "refusing to run it through cmd.exe. Install the MSI or a native az.",
+    )
+    return (str(interpreter), "-IBm", "azure.cli"), {"AZ_INSTALLER": "MSI"}
+
+
 def _execute(command: tuple[str, ...]) -> str:
     """Run native Azure CLI without a shell or raise redacted ``BootstrapError``."""
-    executable = shutil.which("az")
+    executable = _find_az()
     _require(
         condition=executable is not None,
         message="Azure CLI is missing; install it separately.",
     )
+    launcher, extra = _az_argv(str(executable))
     env = {
         **os.environ,
+        **extra,
         "AZURE_EXTENSION_USE_DYNAMIC_INSTALL": "no",
         "AZURE_CORE_COLLECT_TELEMETRY": "no",
     }
     try:
         result = subprocess.run(  # noqa: S603 - fixed CLI, validated argv, no shell
-            (str(executable), *command[1:]),
+            (*launcher, *command[1:]),
             check=False,
             capture_output=True,
             text=True,
@@ -653,10 +781,12 @@ class Azure:
     Attributes:
         options: Explicit target choices.
         execute: Injected process boundary; tests supply only fake responses.
+        created: ARM IDs this run created, reported (not deleted) on failure.
     """
 
     options: Options
     execute: Execute
+    created: list[str] = field(default_factory=list)
 
     def read(self, args: tuple[str, ...]) -> object:
         """Return parsed CLI output or raise ``BootstrapError`` on invalid JSON."""
@@ -720,14 +850,15 @@ def _owned(resource: Record, options: Options, resource_id: str) -> None:
     _equal(_record(resource.get("tags")), dict(options.tags), "resource tags")
 
 
-def _group(resource: Record, options: Options) -> None:
+def _group(resource: Record, options: Options, scope: str) -> None:
     """Require an owned resource group in a completed provisioning state.
 
     Args:
         resource: Inspected or created group.
         options: Validated target.
+        scope: Expected workload or identity resource group ARM ID.
     """
-    _owned(resource, options, options.scope)
+    _owned(resource, options, scope)
     _equal(
         _record(resource.get("properties")),
         {"provisioningState": "Succeeded"},
@@ -744,9 +875,9 @@ def _identity(resource: Record, options: Options) -> None:
     """
     _owned(resource, options, options.identity_id)
     _equal(resource, {"tenantId": options.tenant_id}, "identity tenant")
-    for field in ("principalId", "clientId"):
+    for key in ("principalId", "clientId"):
         _require(
-            condition=UUID(_uuid(resource.get(field))).int != 0,
+            condition=UUID(_uuid(resource.get(key))).int != 0,
             message="Identity returned an empty UUID.",
         )
 
@@ -858,13 +989,15 @@ class Inventory:
     """Hold the validated pre-mutation inventory.
 
     Attributes:
-        group: Whether the owned group exists.
+        group: Whether the owned workload group exists.
+        identity_group: Whether the owned identity group exists.
         identity: Existing verified identity, if present.
         credentials: Subjects whose exact trust already exists.
         roles: Names of exact expected assignments that already exist.
     """
 
     group: bool
+    identity_group: bool
     identity: Record | None
     credentials: frozenset[str]
     roles: frozenset[str]
@@ -882,7 +1015,7 @@ def _inspect_trust(azure: Azure, identity: Record | None) -> frozenset[str]:
                 "federated-credential",
                 "list",
                 "--resource-group",
-                options.resource_group,
+                options.identity_resource_group,
                 "--identity-name",
                 options.identity_name,
             )
@@ -911,8 +1044,14 @@ def _bootstrap_names(options: Options) -> set[str]:
     return {grant.name for level in levels for grant in level.grants}
 
 
-def _inspect_roles(azure: Azure, identity: Record | None) -> frozenset[str]:
-    """Inspect ARM roles without Graph or guessing the logged-in principal."""
+def _inspect_roles(azure: Azure, identity: Record | None, scope: str) -> frozenset[str]:
+    """Inspect ARM roles, refusing any identity authority outside the workload scope.
+
+    Args:
+        azure: CLI adapter for the reviewed target.
+        identity: Verified identity, if present.
+        scope: Existing group or resource to inspect, including inherited assignments.
+    """
     options = azure.options
     principal = _uuid(identity.get("principalId")) if identity else None
     roles = _records(
@@ -922,7 +1061,7 @@ def _inspect_roles(azure: Azure, identity: Record | None) -> frozenset[str]:
                 "assignment",
                 "list",
                 "--scope",
-                options.scope,
+                scope,
                 "--include-inherited",
                 "--fill-principal-name",
                 "false",
@@ -938,7 +1077,11 @@ def _inspect_roles(azure: Azure, identity: Record | None) -> frozenset[str]:
         if _uuid(role.get("name")) in owned
         or _uuid(role.get("principalId")) == principal
     ]
-    expected = {grant.name: grant for grant in options.grants}
+    expected = (
+        {grant.name: grant for grant in options.grants}
+        if scope == options.scope
+        else {}
+    )
     names = [_uuid(role.get("name")) for role in relevant]
     _require(
         condition=len(set(names)) == len(names) and set(names) <= expected.keys(),
@@ -949,65 +1092,121 @@ def _inspect_roles(azure: Azure, identity: Record | None) -> frozenset[str]:
     return frozenset(names)
 
 
-def _inspect(azure: Azure) -> Inventory:
-    """Verify all existing resources before the first possible mutation."""
-    _verify_account(azure)
-    options = azure.options
-    group = _named(_records(azure.read(("group", "list"))), options.resource_group)
-    if group is None:
-        return Inventory(
-            group=False, identity=None, credentials=frozenset(), roles=frozenset()
-        )
-    _group(group, options)
-    identity = _named(
+def _inspect_identity_roles(azure: Azure, *, identity: Record | None) -> None:
+    """Reject authority at the separated identity's group and resource scopes.
+
+    Args:
+        azure: CLI adapter for the reviewed target.
+        identity: Verified identity, if present.
+    """
+    _inspect_roles(azure, identity, azure.options.identity_scope)
+    if identity is not None:
+        _inspect_roles(azure, identity, azure.options.identity_id)
+
+
+def _find_identity(azure: Azure, group: str) -> Record | None:
+    """Find the selected identity in an existing group.
+
+    Args:
+        azure: CLI adapter for the reviewed target.
+        group: Validated existing group name.
+    """
+    return _named(
         _records(
             azure.read(
                 (
                     "identity",
                     "list",
                     "--resource-group",
-                    options.resource_group,
+                    group,
                 )
             )
         ),
-        options.identity_name,
+        azure.options.identity_name,
+    )
+
+
+def _inspect(azure: Azure) -> Inventory:
+    """Verify both groups and existing identity authority before any mutation."""
+    _verify_account(azure)
+    options = azure.options
+    groups = _records(azure.read(("group", "list")))
+    group = _named(groups, options.resource_group)
+    identity_group = _named(groups, options.identity_resource_group)
+    if group is not None:
+        _group(group, options, options.scope)
+    if identity_group is not None:
+        _group(identity_group, options, options.identity_scope)
+    separated = options.identity_scope != options.scope
+    if separated and group is not None:
+        _require(
+            condition=_find_identity(azure, options.resource_group) is None,
+            message="An identity in the workload group requires operator migration review.",
+        )
+    identity = (
+        _find_identity(azure, options.identity_resource_group)
+        if identity_group is not None
+        else None
     )
     if identity is not None:
         _identity(identity, options)
     credentials = _inspect_trust(azure, identity)
-    roles = _inspect_roles(azure, identity)
+    roles = (
+        _inspect_roles(azure, identity, options.scope)
+        if group is not None
+        else frozenset()
+    )
+    if separated and identity_group is not None:
+        _inspect_identity_roles(azure, identity=identity)
     return Inventory(
-        group=True, identity=identity, credentials=credentials, roles=roles
+        group=group is not None,
+        identity_group=identity_group is not None,
+        identity=identity,
+        credentials=credentials,
+        roles=roles,
+    )
+
+
+def _group_create(options: Options, name: str) -> tuple[str, ...]:
+    """Compose creation of one owned group.
+
+    Args:
+        options: Validated target and ownership marker.
+        name: Workload or identity group name.
+    """
+    return (
+        "group",
+        "create",
+        "--name",
+        name,
+        "--location",
+        options.location,
+        "--tags",
+        f"{_TAG}={options.tags[_TAG]}",
     )
 
 
 def _creates(options: Options) -> dict[str, tuple[str, ...]]:
     """Compose the group and identity operations; trust and roles are separate."""
-    group = ("--resource-group", options.resource_group)
+    group = ("--resource-group", options.identity_resource_group)
     tag = f"{_TAG}={options.tags[_TAG]}"
-    return {
-        "group": (
-            "group",
-            "create",
-            "--name",
-            options.resource_group,
-            "--location",
-            options.location,
-            "--tags",
-            tag,
-        ),
-        "identity": (
-            "identity",
-            "create",
-            *group,
-            "--name",
-            options.identity_name,
-            "--location",
-            options.location,
-            "--tags",
-            tag,
-        ),
-    }
+    commands = {"group": _group_create(options, options.resource_group)}
+    if options.identity_scope != options.scope:
+        commands["identity_group"] = _group_create(
+            options, options.identity_resource_group
+        )
+    commands["identity"] = (
+        "identity",
+        "create",
+        *group,
+        "--name",
+        options.identity_name,
+        "--location",
+        options.location,
+        "--tags",
+        tag,
+    )
+    return commands
 
 
 def _credential_create(options: Options, trust: Trust) -> tuple[str, ...]:
@@ -1022,7 +1221,7 @@ def _credential_create(options: Options, trust: Trust) -> tuple[str, ...]:
         "federated-credential",
         "create",
         "--resource-group",
-        options.resource_group,
+        options.identity_resource_group,
         "--identity-name",
         options.identity_name,
         "--name",
@@ -1105,6 +1304,22 @@ def _trust_summary(options: Options) -> Record:
     return summary
 
 
+def _companion_note(options: Options, name: str) -> str:
+    """Explain the split identities: this run emits only its own name.
+
+    Args:
+        options: Validated operator choices.
+        name: Variable or service connection emitted for this identity.
+    """
+    other = Purpose.IMAGE if options.purpose is Purpose.DEPLOY else Purpose.DEPLOY
+    return (
+        f"Sets {name} for the {options.purpose} identity only. Bootstrap the separate "
+        f"{other} identity with --purpose {other} and its own --identity-name; never "
+        "point both names at one identity. Image identities get AcrPush from the "
+        "registry's imagePushPrincipalId."
+    )
+
+
 def _github_emit(options: Options, client_id: str) -> Record:
     """Print GitHub environment, branch-policy and variable commands for review.
 
@@ -1114,7 +1329,7 @@ def _github_emit(options: Options, client_id: str) -> Record:
     """
     commands: list[list[str]] = []
     values = (
-        ("AZURE_CLIENT_ID", client_id),
+        (options.client_variable, client_id),
         ("AZURE_TENANT_ID", options.tenant_id),
         ("AZURE_SUBSCRIPTION_ID", options.subscription_id),
     )
@@ -1174,6 +1389,7 @@ def _github_emit(options: Options, client_id: str) -> Record:
             "PUT replaces environment protection settings; merge with existing reviewers.",
             "Add required reviewers (numeric user/team IDs) with prevent_self_review=true.",
             "Rerunning the branch-policy POST fails if the policy already exists.",
+            _companion_note(options, options.client_variable),
             "Set TFSTATE_STORAGE_ACCOUNT/TFSTATE_CONTAINER for Terraform separately.",
             (
                 "In environment settings, clear 'Allow administrators to bypass "
@@ -1313,7 +1529,7 @@ def _ado_emit(options: Options, ado: AdoTarget, client_id: str) -> Record:
             "--branch",
             options.deploy_branch,
             "--minimum-approver-count",
-            "1",
+            str(_MINIMUM_APPROVER_COUNT),
             "--creator-vote-counts",
             "false",
             "--allow-downvotes",
@@ -1341,6 +1557,7 @@ def _ado_emit(options: Options, ado: AdoTarget, client_id: str) -> Record:
                 "afterwards. Rerun bootstrap with that exact subject before first use."
             ),
             "Do not grant the service connection to all pipelines; authorize per pipeline.",
+            _companion_note(options, ado.service_connection),
             "Add Approvals and Exclusive lock checks in the environment UI (need user IDs).",
             "Check type and definition IDs are from the Branch control check; verify them.",
         ],
@@ -1376,6 +1593,7 @@ def plan(options: Options) -> Record:
         "subscription_id": options.subscription_id,
         "resource_group_id": options.scope,
         "identity_id": options.identity_id,
+        "purpose": options.purpose.value,
         **_trust_summary(options),
         **_access_summary(options),
         "ownership_tags": options.tags,
@@ -1417,23 +1635,44 @@ def _ensure_roles(azure: Azure, existing: frozenset[str], principal: str) -> Non
         if grant.name not in existing:
             command = _role_create(options, grant, principal)
             _role(_record(azure.read(command)), grant, options, principal)
+            azure.created.append(
+                f"{options.scope}/providers/Microsoft.Authorization/roleAssignments/{grant.name}"
+            )
+
+
+def _ensure_groups(azure: Azure, inventory: Inventory) -> None:
+    """Create and verify only missing groups from the validated inventory.
+
+    Args:
+        azure: CLI adapter for the reviewed target.
+        inventory: All resources inspected before any mutation.
+    """
+    options = azure.options
+    commands = _creates(options)
+    for key, exists, scope in (
+        ("group", inventory.group, options.scope),
+        ("identity_group", inventory.identity_group, options.identity_scope),
+    ):
+        if not exists and key in commands:
+            _group(_record(azure.read(commands[key])), options, scope)
+            azure.created.append(scope)
 
 
 def apply(azure: Azure) -> Record:
     """Inspect before creating; surface every failure and retain partial resources."""
     inventory = _inspect(azure)
     options = azure.options
-    commands = _creates(options)
-    if not inventory.group:
-        _group(_record(azure.read(commands["group"])), options)
+    _ensure_groups(azure, inventory)
     identity = inventory.identity
     if identity is None:
-        identity = _record(azure.read(commands["identity"]))
+        identity = _record(azure.read(_creates(options)["identity"]))
         _identity(identity, options)
+        azure.created.append(options.identity_id)
     for trust in options.trusts:
         if trust.subject not in inventory.credentials:
             created = _record(azure.read(_credential_create(options, trust)))
             _credential(created, options, trust)
+            azure.created.append(options.credential_id(trust.name))
     principal = _uuid(identity.get("principalId"))
     client_id = _uuid(identity.get("clientId"))
     _ensure_roles(azure, inventory.roles, principal)
@@ -1443,6 +1682,7 @@ def apply(azure: Azure) -> Record:
         "subscription_id": options.subscription_id,
         "resource_group_id": options.scope,
         "identity_id": options.identity_id,
+        "purpose": options.purpose.value,
         **_trust_summary(options),
         "client_id": client_id,
         "principal_id": principal,
@@ -1463,15 +1703,17 @@ def main(argv: list[str] | None = None, *, execute: Execute = _execute) -> int:
         execute: Native process adapter or an offline test fake.
     """
     options = parse_options(argv)
+    azure = Azure(options=options, execute=execute)
     try:
-        result = (
-            apply(Azure(options=options, execute=execute))
-            if options.apply
-            else plan(options)
-        )
+        result = apply(azure) if options.apply else plan(options)
     except BootstrapError as error:
+        created = (
+            "Created by this run (still present): " + ", ".join(azure.created) + "\n"
+            if azure.created
+            else "Nothing was created by this run.\n"
+        )
         sys.stderr.write(
-            f"Bootstrap refused/failed: {error}\n"
+            f"Bootstrap refused/failed: {error}\n{created}"
             "Partial resources may remain; inspect before retrying. No rollback attempted.\n"
         )
         return 1

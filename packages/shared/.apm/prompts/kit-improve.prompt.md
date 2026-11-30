@@ -25,8 +25,9 @@ Do not patch the installed copy and do not keep a local workaround.
    this project, and state the expected behavior.
 5. Edit the owning source in the checkout, run `task verify` there, and commit
    on a branch only because the user asked for this change.
-6. Show the exact push and pull request commands and wait for approval before
-   running them. Never push or merge to the default branch.
+6. Show the exact push command and wait for approval before running it; hand
+   the pull request commands to the user to run.
+   Never push or merge to the default branch.
 
 ## Acceptance gates
 

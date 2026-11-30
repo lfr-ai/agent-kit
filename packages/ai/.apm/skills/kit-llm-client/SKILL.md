@@ -1,6 +1,6 @@
 ---
 name: kit-llm-client
-description: Use when integrating LLM providers behind bounded, validated, privacy-aware clients.
+description: Use when calling Azure OpenAI or Foundry models via bounded, privacy-aware clients.
 license: MIT
 ---
 
@@ -8,26 +8,37 @@ license: MIT
 
 ## Procedure
 
-1. Keep provider SDKs and gateways inside adapters and expose the narrow
-   request, result and error contract in
-   [llm_port.py.template](assets/llm_port.py.template); read
+1. Keep the `openai` SDK and any gateway inside infrastructure and expose the
+   narrow request, result and error contract in
+   [core.py.template](assets/core.py.template); read
    [provider-abstraction.md](references/provider-abstraction.md).
-2. Read the installed SDK or gateway documentation for the exact version,
-   async behavior, default retries, and exception types; disable hidden
-   retries in the adapter
-   ([litellm_adapter.py.template](assets/litellm_adapter.py.template)).
-3. Address models by job-named aliases resolved from configuration; load
-   credentials from the environment or a secret store only.
+2. Call the Azure OpenAI v1 endpoint (`https://<resource>.openai.azure.com/openai/v1/`)
+   with `AsyncOpenAI` only for deployments documented to support it. Claude
+   uses a separate native API; an operator-owned LiteLLM gateway can translate
+   compatible chat requests. Do not add an in-process LiteLLM dependency. Read the
+   installed SDK version's documentation for async behavior, default retries
+   and exception types; disable SDK retries and map Azure's
+   `content_filter` and `context_length_exceeded` errors in the adapter
+   ([azure_openai.py.template](assets/azure_openai.py.template)). Send the
+   output cap as `max_completion_tokens`; Azure deprecates `max_tokens`. For
+   the stateful Responses API, read the Responses API section of
+   [references/guide.md](references/guide.md).
+3. Address models by job-named aliases resolved to Azure OpenAI or Foundry
+   deployments from configuration. Authenticate with Microsoft Entra (managed
+   identity and `get_bearer_token_provider`); use an API key only where the
+   resource permits it, loaded from the environment or a secret store.
 4. Set an output cap and per-attempt timeout on every request and an overall
    deadline per user operation.
 5. Classify errors as transient or permanent; retry only transient ones with
    capped, jittered backoff that honors Retry-After up to a limit
    ([reliability.md](references/reliability.md),
-   [llm_policies.py.template](assets/llm_policies.py.template)).
-6. Bound concurrency per provider, add a circuit breaker, and share rate
+   [policies.py.template](assets/policies.py.template)).
+6. Bound concurrency per deployment, add a circuit breaker, and share rate
    limits across processes through the gateway or a shared store.
-7. Enforce token and spend budgets before dispatch and account actual usage
-   and cost after each call.
+7. Check estimated per-request tokens and recorded spend before dispatch and
+   account actual usage after each call. The template is not a strict spend
+   cap; use a coordinated reservation or provider limit when one is required.
+   Price usage from an explicit, reviewed price table.
 8. Validate structured output with a typed model, treat truncation and
    refusals as typed errors, and allow at most one repair round
    ([structured-output.md](references/structured-output.md),
@@ -43,19 +54,21 @@ license: MIT
     redact at OTel export as well as SDK input/output; log filters alone do
     not protect third-party spans, events or other exporters.
 11. Send only data required for the task and apply the application's
-    retention, residency and privacy policy to every provider.
+    retention, residency and privacy policy to every model deployment.
 12. Test timeout, refusal, malformed output, rate limiting, outage, budget and
     breaker behavior with the scripted fake
-    ([fake_llm.py.template](assets/fake_llm.py.template)) and the copied tests
+    ([fake_chat.py.template](assets/fake_chat.py.template)) and the copied tests
     listed in [references/guide.md](references/guide.md).
 13. Measure output quality with an evaluation set before changing a prompt,
     model or parameter ([evaluation.md](references/evaluation.md)).
 14. Do not claim deterministic output or schema guarantees based only on
-    prompt wording or temperature.
+    prompt wording or temperature. Qualify roles, temperature, token caps and
+    schemas for each deployment; system roles are not universal capabilities.
 
 ## Acceptance gates
 
-- No provider import outside adapters; callers see only port types and errors.
+- No SDK or gateway import outside infrastructure; callers see only core types and
+  errors.
 - Every request has an output cap, per-attempt timeout, and overall deadline.
 - Retries are limited to transient errors, bounded, jittered, and tested.
 - Budgets refuse oversized requests before any call; usage and cost are
@@ -70,6 +83,6 @@ license: MIT
 ## Failure modes
 
 - Duplicate side effects or cost from silent SDK-level retries.
-- Sensitive content in logs, traces, or provider error messages.
+- Sensitive content in logs, traces, or service error messages.
 - Unbounded tokens, concurrency, or latency.
-- Implicit fallback across providers with different data terms.
+- Implicit fallback across deployments or regions with different data terms.

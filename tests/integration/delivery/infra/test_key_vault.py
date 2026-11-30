@@ -14,7 +14,6 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
     import subprocess
 
-pytestmark = pytest.mark.integration
 SOURCE: Final[Path] = (
     Path(__file__).resolve().parents[4] / "packages/delivery/infra/key-vault"
 )
@@ -118,6 +117,7 @@ NATIVE_TERRAFORM_CASES: Final[tuple[tuple[dict[str, object], str | None], ...]] 
     ({"name": "a" * (NAME_LENGTH[0] - 1)}, "name"),
     ({"name": "a" * (NAME_LENGTH[1] + 1)}, "name"),
     ({"principal_id": "not-a-guid"}, "principal_id"),
+    ({"principal_id": "z" * 36}, "principal_id"),
     ({"stage": "production"}, "stage"),
     ({"location": " "}, "location"),
     ({"resource_group_id": "example"}, "resource_group_id"),
@@ -297,10 +297,14 @@ def _assert_inputs(
 @pytest.mark.parametrize(
     ("pattern", "replacement", "error"),
     [
-        (r"\(stage, \{.*?\}\)", "(stage, null)", "prod_network"),
         (
-            r"requireWorkspace\(\s*stage,\s*'[^']*'\s*\)",
-            "requireWorkspace(stage, null)",
+            r"param privateEndpoint = \{.*?\n\}",
+            "param privateEndpoint = null",
+            "prod_network",
+        ),
+        (
+            r"param logAnalyticsWorkspaceId = '[^']*'",
+            "param logAnalyticsWorkspaceId = null",
             "prod_workspace",
         ),
         ("privatelink.vaultcore.azure.net'", "privatelink.azurecr.io'", "network"),

@@ -12,8 +12,9 @@ promoted to production, every promotion is gated, and rollback is rehearsed.
 ## Input
 
 - The user-supplied argument names the service, the hosting target, and the
-  environments. Ask for the cloud, approval requirements, and acceptable
-  downtime when they are not stated and cannot be read from existing workflows.
+  environments. Ask for the Azure hosting service, approval requirements, and
+  acceptable downtime when they are not stated and cannot be read from
+  existing workflows.
 
 ## Procedure
 
@@ -22,8 +23,9 @@ promoted to production, every promotion is gated, and rollback is rehearsed.
 2. Build once: one CI job builds, tests, scans, and pushes the artifact, then
    records its immutable digest. Deploy jobs never rebuild.
 3. Define each environment with its protection rules: required reviewers,
-   allowed branches or tags, secrets versus variables, and the cloud identity
-   it may assume through OIDC federation, never stored keys.
+   allowed branches or tags, secrets versus variables, and the Microsoft Entra
+   identity it may assume through workload identity federation, never stored
+   keys.
 4. Choose the rollout strategy per environment (rolling, blue-green, canary,
    slots, or revisions with traffic weights) and the health and SLO signals
    that promote or roll back automatically.
@@ -46,7 +48,7 @@ promoted to production, every promotion is gated, and rollback is rehearsed.
 
 - [ ] Production receives the same digest that passed every earlier stage.
 - [ ] Every deploy job needs the build and test jobs and runs in a protected environment.
-- [ ] Cloud access uses OIDC federation scoped per environment.
+- [ ] Azure access uses Entra workload identity federation scoped per environment.
 - [ ] Deployments never cancel each other, and every job has a timeout.
 - [ ] Rollback is a documented, tested workflow, not an ad hoc rebuild.
 

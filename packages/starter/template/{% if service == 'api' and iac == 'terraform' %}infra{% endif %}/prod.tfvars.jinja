@@ -7,6 +7,10 @@ name_prefix       = "{{ project_name[:20].rstrip('-') }}-prod"
 # Globally unique: change it if taken. Premium is required for the private endpoint.
 registry_name = "{{ (project_name | replace('-', ''))[:40] }}prodacr"
 registry_sku  = "Premium"
+
+# Object (principal) ID of the azure-image-prod identity, granted AcrPush;
+# empty grants no push. Never the deploy identity.
+image_push_principal_id = ""
 {% endif %}
 
 network_address_prefix = "REPLACE_WITH_NONOVERLAPPING_CIDR"

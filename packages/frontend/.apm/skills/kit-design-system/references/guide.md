@@ -28,9 +28,9 @@ configuration below does not apply to Tailwind 3 projects.
 | Decision | Choose | Reason |
 | --- | --- | --- |
 | Token source | `@theme { ... }` in the main CSS file | Generates utilities and CSS variables from one place |
-| Runtime-switchable values | `:root` / `.dark` variables mapped by `@theme inline` | Utilities reference the variable, so themes swap without rebuilding |
+| Runtime-switchable values | `:root` roles defined with `light-dark()`, mapped by `@theme inline` | Utilities reference the variable, so themes swap without rebuilding |
 | Remove default palette | `--color-*: initial;` inside `@theme` | Prevents off-system utilities such as `bg-red-500` |
-| Dark mode trigger | `@custom-variant dark (&:where(.dark, .dark *));` or default media query | Pick one; a class enables a user toggle |
+| Dark mode trigger | `color-scheme: light dark` on `:root`, overridden by `:root[data-theme="light"]` or `[data-theme="dark"]` | System preference by default; the toggle sets or removes `data-theme` |
 | JavaScript config | Only via `@config` for a plugin without a CSS-first form | Two sources of truth drift |
 | Arbitrary values | `w-[37px]`, `bg-[#123456]` are findings | Bypass the token scale and dark mode |
 | Content detection | Automatic; add `@source` only for files outside the project root | Explicit lists rot |
@@ -40,10 +40,18 @@ configuration below does not apply to Tailwind 3 projects.
 
 ## Dark mode and preferences
 
-- Override semantic variables under `.dark` (or the media query); components
-  stay identical. Set `color-scheme` so native controls match.
-- Apply the stored or system theme before first paint (inline script in the
-  document head or server-rendered class) to avoid a flash of the wrong theme.
+- Define each semantic role once as `light-dark(light, dark)`; components stay
+  identical. `color-scheme` picks the value and also styles native controls and
+  scrollbars, so no JavaScript media listener is needed for system changes.
+- Remove `data-theme` for `system`; set it to `light` or `dark` for an explicit
+  choice. If a component needs a `dark:` utility, define `@custom-variant dark`
+  to match the same effective scheme (explicit dark, or system dark with no
+  override), as the theme template does; Tailwind's default `dark:` follows only
+  the media query and ignores the toggle.
+- `light-dark()` is Baseline 2024; projects that support older browsers need a
+  `prefers-color-scheme` fallback.
+- Apply the stored choice before first paint (inline script in the document head
+  or a server-rendered `data-theme`) to avoid a flash of the wrong theme.
 - Under `prefers-reduced-motion: reduce`, set motion duration tokens to zero
   or switch to opacity-only transitions.
 - Under `forced-colors: active`, keep borders and focus outlines visible with
@@ -91,7 +99,7 @@ selected states. Use the measurement steps in the `kit-accessibility` skill.
 | --- | --- | --- |
 | Dark mode misses some components | Hue-named tokens or hard-coded colors | Semantic roles; run the scan |
 | Utility class missing at build | Token defined in `:root` instead of `@theme` | Move or map with `@theme inline` |
-| Theme flash on load | Theme class applied after hydration | Apply before first paint |
+| Theme flash on load | `data-theme` applied after hydration | Apply before first paint |
 | Copied component diverges silently | CLI re-run over local edits | Record origin, diff deliberately |
 | Variant explosion | Boolean props per style | `cva` variants with compounds |
 | Focus ring invisible in dark mode | Ring token not overridden | Pair `focus-ring` with each surface |
@@ -108,6 +116,9 @@ selected states. Use the measurement steps in the `kit-accessibility` skill.
 
 - Tailwind CSS theme variables: <https://tailwindcss.com/docs/theme>
 - Tailwind CSS dark mode: <https://tailwindcss.com/docs/dark-mode>
+- Tailwind CSS custom variants: <https://tailwindcss.com/docs/adding-custom-styles#adding-custom-variants>
+- MDN, `light-dark()`: <https://developer.mozilla.org/en-US/docs/Web/CSS/color_value/light-dark>
+- MDN, `color-scheme`: <https://developer.mozilla.org/en-US/docs/Web/CSS/color-scheme>
 - Tailwind CSS functions and directives: <https://tailwindcss.com/docs/functions-and-directives>
 - shadcn/ui theming: <https://ui.shadcn.com/docs/theming>
 - shadcn/ui Tailwind v4 notes: <https://ui.shadcn.com/docs/tailwind-v4>

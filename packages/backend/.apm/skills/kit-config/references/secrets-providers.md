@@ -4,9 +4,9 @@
 
 - A secret is any value whose disclosure grants access: passwords, API keys,
   signing keys, connection strings with embedded credentials, client secrets.
-- Prefer identity over secrets. A workload identity (managed identity, workload
-  identity federation, instance roles) removes the secret entirely; the
-  application asks the platform for a short-lived token.
+- Prefer identity over secrets. A workload identity (Azure managed identity or
+  workload identity federation) removes the secret entirely; the application
+  asks the platform for a short-lived token.
 - When a secret is unavoidable, it lives in a secret store and reaches the
   process at runtime. It never lives in source, images, CI variables printed to
   logs, or example files.
@@ -31,11 +31,13 @@
 | Secret store provider at startup | Central rotation and audit | Requires network and identity at startup; define timeout and failure behavior |
 | Platform reference syntax resolved before start | Managed app platforms | The platform resolves the reference and injects a plain variable |
 
-## Key Vault style providers
+## Azure Key Vault
 
-Cloud secret stores (for example Azure Key Vault, AWS Secrets Manager, Google
-Secret Manager, HashiCorp Vault) are reached with a client library and a
-credential. Two integration shapes are common:
+Azure Key Vault is the supported secret store for deployed environments; a
+git-ignored `.env` file or plain environment variables serve local development
+only (see below). Reach the vault with the Azure SDK
+(`azure-keyvault-secrets`) and an `azure-identity` credential. Two integration
+shapes are common:
 
 1. **Settings source.** `pydantic-settings` ships an optional Azure Key Vault
    source (installed with the `azure-key-vault` extra) and supports custom
@@ -43,8 +45,9 @@ credential. Two integration shapes are common:
    fields that the environment did not set. Secret names in the vault usually
    cannot contain underscores; document the mapping (for example
    `orders-database-password` to `database.password`).
-2. **Platform resolution.** The hosting platform resolves a vault reference and
-   injects the value as an environment variable or file. The application stays
+2. **Platform resolution.** Azure App Service and Azure Container Apps resolve
+   a Key Vault reference and inject the value as an environment variable (or a
+   mounted secret file in Container Apps). The application stays
    provider-agnostic and the settings class sees an ordinary variable.
 
 Either way:
@@ -83,5 +86,8 @@ Either way:
 - <https://docs.pydantic.dev/latest/concepts/pydantic_settings/>
 - <https://docs.pydantic.dev/latest/api/types/#pydantic.types.SecretStr>
 - <https://learn.microsoft.com/azure/key-vault/general/overview>
+- <https://learn.microsoft.com/python/api/overview/azure/keyvault-secrets-readme>
+- <https://learn.microsoft.com/azure/app-service/app-service-key-vault-references>
+- <https://learn.microsoft.com/azure/container-apps/manage-secrets>
 - <https://learn.microsoft.com/azure/developer/python/sdk/authentication/overview>
 - <https://12factor.net/config>

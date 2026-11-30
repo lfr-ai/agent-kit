@@ -36,14 +36,16 @@ consumer-specific controls belong in consumer tests. Adoption steps live in
 
 ## Topic coverage and placement
 
-The resource gate reports 79 canonical skills, each with a linked reference and
-asset. Structure does not prove provider semantics.
+The resource gate requires every canonical skill to link a reference and an
+asset; `uv run --locked python -m scripts.checks.resources --json` reports the
+current census. Structure does not prove provider semantics.
 
 | Requested family | Canonical owner | What is covered / what remains conditional |
 | --- | --- | --- |
 | SOLID, SRP, dependency injection, ports/adapters, DDD, DRY, KISS, YAGNI | [Hexagonal architecture](../packages/shared/.apm/skills/kit-hexagonal-architecture/SKILL.md), [domain model](../packages/backend/.apm/skills/kit-domain-model/SKILL.md), [refactoring](../packages/shared/.apm/skills/kit-refactor/SKILL.md) | Layer and adapter contracts, value records, invariants, fakes and safe simplification; not a layer for every function |
 | Python naming, idioms, types, constants, docstrings, errors, logging, ordering | [Python service](../packages/backend/.apm/skills/kit-python-service/SKILL.md), [consistency](../packages/shared/.apm/skills/kit-consistency/SKILL.md), [documentation](../packages/shared/.apm/skills/kit-documentation/SKILL.md) | Idioms reference, opt-in redundant-default rule, docstring templates and static checkers; runtime behavior needs tests |
 | FastAPI, DTOs, OpenAPI, status codes, middleware, API compatibility | [FastAPI service](../packages/backend/.apm/skills/kit-fastapi-service/SKILL.md), [API contracts](../packages/backend/.apm/skills/kit-api-contracts/SKILL.md) | App factory, lifespan, DI, middleware order, problem details, health; CORS and rate limiting only when exposed |
+| Django settings, apps, migrations, middleware, deployment checks | [Django service](../packages/backend/.apm/skills/kit-django-service/SKILL.md) | Typed settings, `check --deploy`, health middleware, problem-JSON errors, release-job migrations; business models need consumer tests |
 | Authentication and authorization | [API auth](../packages/backend/.apm/skills/kit-auth/SKILL.md), [client auth](../packages/frontend/.apm/skills/kit-client-auth/SKILL.md) | OIDC, JWT/JWKS validation, roles, 401/403; identity provider behavior needs consumer evidence |
 | Black-box API testing | [API testing](../packages/backend/.apm/skills/kit-api-testing/SKILL.md) | Postman or Newman, Bruno, `.http` files, Schemathesis, contract tests against a running service |
 | Python CLIs and SDK entry points | [CLI tool](../packages/backend/.apm/skills/kit-cli-tool/SKILL.md), [packaging](../packages/backend/.apm/skills/kit-python-package/SKILL.md) | Exit codes, JSON output, configuration precedence, CLI tests |
@@ -51,7 +53,7 @@ asset. Structure does not prove provider semantics.
 | SQL, PostgreSQL, SQLite, migrations, ORM, persistence | [SQL persistence](../packages/backend/.apm/skills/kit-sql-persistence/SKILL.md), [migrations](../packages/backend/.apm/skills/kit-database-migrations/SKILL.md) | SQLAlchemy 2 repositories, unit of work, transactions, locking; a named database is not an installed driver |
 | Neo4j and Cypher | [Graph database](../packages/backend/.apm/skills/kit-graph-database/SKILL.md) | Modeling, constraints, indexes, repositories; needs a consumer Neo4j instance |
 | FAISS, RRF, LightRAG, RAG-Anything, corrective retrieval, LlamaIndex | [Retrieval](../packages/ai/.apm/skills/kit-retrieval/SKILL.md) | Chunking, fusion, metrics, ACL/deletion, bounded corrective loops, measured backend selection |
-| LLM clients, managed prompts, gateways, local models | [LLM client](../packages/ai/.apm/skills/kit-llm-client/SKILL.md), [LLM gateway](../packages/ai/.apm/skills/kit-llm-gateway/SKILL.md) | Typed provider boundaries, retry/deadline/cost limits, prompt versions, LiteLLM, Ollama; no model calls in tests |
+| LLM clients, managed prompts, gateways | [LLM client](../packages/ai/.apm/skills/kit-llm-client/SKILL.md), [LLM gateway](../packages/ai/.apm/skills/kit-llm-gateway/SKILL.md) | Typed provider boundaries, retry/deadline/cost limits, prompt versions, Azure OpenAI v1 SDK, Azure-only LiteLLM proxy; no model calls in tests |
 | LLM evaluation and experiments | [LLM evaluation](../packages/ai/.apm/skills/kit-llm-evaluation/SKILL.md), [configuration](../packages/backend/.apm/skills/kit-config/SKILL.md) | Golden datasets, judges, statistics, CI gates, sweeps over model, `prompt_version`, `eval_dataset_version`, temperature and seed. Hydra is for LLM experiments, not training. Roles: `kit-eval-reviewer` under `kit-orchestrator` |
 | Agent systems, LangGraph, durable workflows, subagent hierarchies | [Agent systems](../packages/ai/.apm/skills/kit-agent-systems/SKILL.md), [graph workflows](../packages/ai/.apm/skills/kit-langgraph/SKILL.md), [subagent delivery](../packages/shared/.apm/skills/kit-subagent-delivery/SKILL.md), [agent runtime](../packages/shared/.apm/skills/kit-agent-runtime/SKILL.md) | Tool guardrails, budgets, bounded state, owned paths, coordinator verification |
 | SSE/WebSocket, async work, Redis, Celery, FIFO delivery | [Server streaming](../packages/ai/.apm/skills/kit-server-streaming/SKILL.md), [task queues](../packages/ai/.apm/skills/kit-task-queue/SKILL.md), [client realtime](../packages/frontend/.apm/skills/kit-client-realtime/SKILL.md) | Ordering, cancellation, backpressure, idempotency, retry; a transport label does not guarantee exactly-once |
@@ -110,7 +112,7 @@ mapping is not resource depth; see the
 
 ## What changed
 
-- 25 dedicated skills across all seven portable bundles, with scoped
+- Dedicated skills across the portable bundles, with scoped
   instructions and prompts; existing owners were deepened, not duplicated.
 - Three roles: `kit-ai-engineer`, `kit-eval-reviewer`, `kit-infra-reviewer`.
   Role assets no longer pin models: a host rejected an unavailable pinned model.
@@ -130,7 +132,7 @@ research, bounded workers and regression tests.
 
 | Order | Task | Owner | Evidence |
 | --- | --- | --- | --- |
-| 1 | Inventory topics, owners, budgets, dirty-tree boundaries | Coordinator, planner | 79-skill map; no new entries or budgets |
+| 1 | Inventory topics, owners, budgets, dirty-tree boundaries | Coordinator, planner | Skill map; no new entries or budgets |
 | 2 | Placement, dependency direction, prior art | Architecture reviewer | Existing owners reused |
 | 3 | Refresh agent, context, prompt, evaluation, supply-chain docs | Research and infrastructure workers | [Research refresh](sources.md#behavior-and-standards-refresh-2026-10-24) |
 | 4 | Trace CLI, validation, selection, provenance, relocation, roles | Code reviewer, repair worker | Negative tests plus valid controls |
@@ -171,19 +173,22 @@ or long answers for trivial tasks.
 ## Unverified runtime boundaries
 
 Templates are tested offline with fakes. Langfuse, SDK compatibility, model
-quality, LiteLLM, Ollama, Hydra composition, SQL and Neo4j, identity providers,
-reverse proxies, SSH, cloud deployment and IDE prompts need consumer evidence.
+quality, Azure OpenAI, the LiteLLM proxy, Hydra composition, SQL and Neo4j, identity providers,
+reverse proxies, SSH, Azure deployment and IDE prompts need consumer evidence.
 Hydra 1.4 is a release candidate; do not install a prerelease silently.
 Hosted protections are in the [operator checklist](github-setup.md).
 
 ## Research grounding
 
 - [Agent Skills specification](https://agentskills.io/specification): progressive disclosure.
-- [VS Code skills](https://code.visualstudio.com/docs/copilot/customization/agent-skills): discovery and on-demand resources.
-- [Langfuse prompt management](https://langfuse.com/docs/prompt-management/get-started), [versions](https://langfuse.com/docs/prompt-management/features/prompt-version-control), [masking](https://langfuse.com/docs/observability/features/masking).
+- [VS Code skills](https://code.visualstudio.com/docs/agent-customization/agent-skills): discovery and on-demand resources.
+- [Langfuse prompt
+  management](https://langfuse.com/docs/prompt-management/get-started),
+  [versions](https://langfuse.com/docs/prompt-management/features/prompt-version-control),
+  [masking](https://langfuse.com/docs/observability/features/masking).
 - [Hydra](https://github.com/hydra-ecosystem/hydra) and [instantiation](https://hydra.cc/docs/advanced/instantiate_objects/overview/).
-- [MCP security](https://modelcontextprotocol.io/specification/2025-11-25/basic/security_best_practices).
-- [GitHub Actions security](https://docs.github.com/en/actions/security-for-github-actions/security-guides/security-hardening-for-github-actions).
+- [MCP security](https://modelcontextprotocol.io/docs/2025-11-25/tutorials/security/security_best_practices).
+- [GitHub Actions security](https://docs.github.com/en/actions/reference/security/secure-use).
 - [pytest good practices](https://docs.pytest.org/en/stable/explanation/goodpractices.html).
 
 Further dated sources are in [sources](sources.md).

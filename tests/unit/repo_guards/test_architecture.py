@@ -57,6 +57,23 @@ def test_runtime_adapters_do_not_depend_on_presentation_or_application() -> None
     }
 
 
+def test_runtime_core_and_application_forbid_provider_sdk_imports() -> None:
+    config = ConfigParser()
+    config.read(SOURCE.parents[1] / ".importlinter", encoding="utf-8")
+    contract = config["importlinter:contract:runtime-frameworks"]
+
+    assert config["importlinter"].getboolean("include_external_packages")
+    assert contract["type"] == "forbidden"
+    assert {
+        "platform_kit_runtime.core",
+        "platform_kit_runtime.application",
+    } <= set(contract["source_modules"].split())
+    missing = {"openai", "litellm", "anthropic", "mistralai"} - set(
+        contract["forbidden_modules"].split()
+    )
+    assert not missing, f"runtime-frameworks must forbid SDK roots: {sorted(missing)}"
+
+
 def test_architecture_guard_rejects_outward_infrastructure_imports() -> None:
     tree = ast.parse(
         "from agent_kit.application import catalog\nfrom agent_kit.core import models\n"

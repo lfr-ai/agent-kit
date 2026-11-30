@@ -86,8 +86,10 @@ with `-` when the program would treat them as options.
 - Tokens, nonces, reset codes: `secrets.token_urlsafe(32)`, `secrets.token_bytes`,
   `secrets.choice`. The `random` module is for simulations only (Ruff `S311`).
 - Passwords: never `hashlib.sha256(password)` or any fast hash, salted or not.
-  Use Argon2id (`argon2-cffi`), scrypt (`hashlib.scrypt` with strong
-  parameters) or bcrypt (`bcrypt`), and rehash on parameter upgrades.
+  Prefer Argon2id (`argon2-cffi`); if it is unavailable use scrypt
+  (`hashlib.scrypt` with strong parameters); keep bcrypt (`bcrypt`) for legacy
+  systems; use PBKDF2-HMAC-SHA-256 (`hashlib.pbkdf2_hmac`) when FIPS-140 is
+  required. Rehash on parameter upgrades.
 - Encryption: use a high-level library (`cryptography` Fernet or AEAD
   primitives such as AES-GCM); never write a mode or padding yourself.
 - Keep TLS verification on (`verify=True` is the default; Ruff `S501` flags
@@ -133,7 +135,10 @@ with `-` when the program would treat them as options.
 ## Primary sources
 
 - Python, [subprocess security considerations](https://docs.python.org/3/library/subprocess.html#security-considerations)
-- Python, [secrets](https://docs.python.org/3/library/secrets.html), [tempfile](https://docs.python.org/3/library/tempfile.html), [tarfile extraction filters](https://docs.python.org/3/library/tarfile.html#extraction-filters)
+- Python, [secrets](https://docs.python.org/3/library/secrets.html),
+  [tempfile](https://docs.python.org/3/library/tempfile.html), [tarfile
+  extraction
+  filters](https://docs.python.org/3/library/tarfile.html#extraction-filters)
 - Python, [XML vulnerabilities](https://docs.python.org/3/library/xml.html#xml-vulnerabilities) and [defusedxml](https://github.com/tiran/defusedxml)
 - PyYAML, [yaml.load deprecation](https://github.com/yaml/pyyaml/wiki/PyYAML-yaml.load%28input%29-Deprecation)
 - OWASP, [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)

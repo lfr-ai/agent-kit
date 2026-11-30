@@ -1,22 +1,25 @@
 {
   "recommendations": [
-    "editorconfig.editorconfig",
-    "task.vscode-task",
-    "redhat.vscode-yaml",
-    "davidanson.vscode-markdownlint",
-    "streetsidesoftware.code-spell-checker",
-    "ms-python.python",
-    "ms-python.debugpy",
     "astral-sh.ty",
-    "charliermarsh.ruff"
+    "charliermarsh.ruff",
+    "davidanson.vscode-markdownlint",
+    "editorconfig.editorconfig",
+    "ms-python.debugpy",
+    "ms-python.python",
+    "ms-python.vscode-python-envs",
+    "redhat.vscode-yaml",
+    "streetsidesoftware.code-spell-checker",
+    "tamasfe.even-better-toml",
+    "task.vscode-task"
   ],
   "unwantedRecommendations": [
-    "ms-python.black-formatter",
-    "ms-python.isort",
-    "ms-python.flake8",
-    "ms-python.pylint",
+    "ms-pyright.pyright",
     "ms-python.autopep8",
+    "ms-python.black-formatter",
+    "ms-python.flake8",
+    "ms-python.isort",
     "ms-python.mypy-type-checker",
+    "ms-python.pylint",
     "ms-python.vscode-pylance"
   ]
 }

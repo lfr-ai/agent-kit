@@ -60,9 +60,11 @@ def test_composed_package_carries_its_license(
     )
     output = _materialize(source_root, tmp_path / "licensed")
 
-    manifest = json.loads((output / "apm.yml").read_text())
+    manifest = json.loads((output / "apm.yml").read_text(encoding="utf-8"))
     assert manifest["license"] == "MIT"
-    assert (output / "LICENSE").read_text() == "MIT License\nFixture content\n"
+    assert (output / "LICENSE").read_text(
+        encoding="utf-8"
+    ) == "MIT License\nFixture content\n"
 
 
 def test_feature_selection_forms_transitive_ordered_union(

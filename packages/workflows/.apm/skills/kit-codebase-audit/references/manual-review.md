@@ -4,7 +4,9 @@ Tools find patterns; people find wrong boundaries, misleading names and
 missing tests. Apply each lens to the hot spots (high churn and high
 complexity), the entry points and one representative module per layer, not to
 every file. Record each observation with `path:line` and grade it with
-[the severity rubric](severity-rubric.md).
+[the severity rubric](severity-rubric.md). Owner skills from the backend
+package (`kit-python-service`, `kit-python-decorators`, `kit-config`) apply only
+when that package is installed.
 
 ## Lenses
 
@@ -37,7 +39,7 @@ every file. Record each observation with `path:line` and grade it with
 Use one line per instance while reading, then collapse:
 
 ```text
-src/orders/service.py:88 | error handling | except Exception swallows PaymentDeclined; caller retries forever | high | medium | kit-python-service
+src/orders/service.py:88 | error handling | broad except hides PaymentDeclined; endless retry | high | medium | kit-python-service
 ```
 
 A systemic finding states the pattern, the count, the search that produced the

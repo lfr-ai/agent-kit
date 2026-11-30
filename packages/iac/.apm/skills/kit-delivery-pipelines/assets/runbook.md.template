@@ -28,9 +28,6 @@ Write the decision and time in the incident channel before acting.
   attested digest when the revision was purged.
 - App Service slots: swap the staging slot back into production; the staging
   slot holds the previous production content after a swap.
-- Kubernetes progressive delivery: abort the rollout (for example
-  `kubectl argo rollouts abort <name>`), then revert the desired state in Git
-  so the controller does not redeploy the failed version.
 - Feature flag: turn the flag off for everyone; record the flag change.
 
 Never rebuild an old commit to roll back; redeploy the digest that already ran.

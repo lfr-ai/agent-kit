@@ -243,7 +243,7 @@ variable "secret_references" {
   }
 }
 
-# Always reserved, ignoring case: telemetry names, so enabling telemetry cannot introduce
+# Always reserved, ignoring case: platform-owned names, so enabling telemetry cannot introduce
 # duplicates, and the Azure Identity credential overrides, which would make
 # DefaultAzureCredential pick a client secret, certificate or federated token before the
 # managed identity.
@@ -287,6 +287,13 @@ variable "environment_variables" {
       "APP_POSTGRES_PASSWORD", "APP_REDIS_URL", "APP_AI_API_KEY", "OTEL_EXPORTER_OTLP_HEADERS",
     ]))) == 0
     error_message = "environment_variables must not set reserved telemetry or credential-override names or credential slots in any casing; use Key Vault references for credentials."
+  }
+  validation {
+    # Plain values only: names shaped like a credential, ignoring case, must come from Key Vault.
+    condition = alltrue([for name in keys(var.environment_variables) :
+      !can(regex("(^|_)(KEY|SECRET|PASSWORD|PASSWD|PWD|TOKEN)$|CONNECTION_?STRING", upper(name)))
+    ])
+    error_message = "environment_variables must not set *_KEY, *_SECRET, *_PASSWORD, *_PASSWD, *_PWD, *_TOKEN or *CONNECTION_STRING* names in any casing; use secret_references with Key Vault URLs."
   }
 }
 

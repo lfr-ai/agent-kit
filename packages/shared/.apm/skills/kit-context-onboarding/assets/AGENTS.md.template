@@ -24,3 +24,5 @@ Replace this template's generic language with reviewed repository invariants.
 - Audit owned generated output before regeneration changes its evidence.
 - Distinguish source checks from actual native/cloud/application behavior.
 - Report exact commands, results, unavailable checks and rollback/operator steps.
+- Put the complete answer in the last message; hosts may collapse earlier turn
+  text or show only a completion tool's summary, so never point "above" or "below".

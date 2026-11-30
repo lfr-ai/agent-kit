@@ -32,8 +32,6 @@ from platform_kit_runtime.infrastructure.database import (
     create_session_factory,
 )
 
-pytestmark = pytest.mark.unit
-
 _SENSITIVE_VALUE = "synthetic-database-secret"
 _SENSITIVE_BEARER = "synthetic-entra-token"
 _HOST = "server.postgres.database.example"

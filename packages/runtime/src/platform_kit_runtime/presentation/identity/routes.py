@@ -165,11 +165,11 @@ class IdentityRoutes:
         """
         require_origin(request=request, config=self._config)
         session_id = request.cookies.get(session_cookie(self._config))
+        if session_id is None:
+            raise AuthenticationRequiredError
         try:
             session = await self._service.session(session_id=session_id, refresh=False)
             require_csrf(request=request, session=session, config=self._config)
-            if session_id is None:
-                raise AuthenticationRequiredError
             await self._service.logout(session_id=session_id)
             response = Response(
                 status_code=HTTPStatus.NO_CONTENT, headers=_PRIVATE_HEADERS

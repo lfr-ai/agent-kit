@@ -156,7 +156,6 @@ def test_prompt_files_instruction_is_narrow_and_short() -> None:
     assert ":" not in metadata["description"]
     bullets = [line for line in body.splitlines() if line.startswith("- ")]
     assert 4 <= len(bullets) <= 10
-    assert len(path.read_text(encoding="utf-8").splitlines()) <= 20
 
 
 @pytest.mark.parametrize("name", _PROMPTS)

@@ -22,7 +22,7 @@ which reference applies and what evidence closes the review.
 - `pull_request_target`, `workflow_run`, and comment triggers never execute
   code from the triggering pull request.
 - Publishing and deployment jobs are bound to protected environments and use
-  OIDC rather than stored cloud credentials.
+  OIDC rather than stored Azure credentials.
 - Every job has a timeout; pull request runs cancel superseded runs; deploys do
   not cancel each other.
 

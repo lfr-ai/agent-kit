@@ -5,7 +5,7 @@ publishing or deploying. Detail lives in the [packaging guide](guide.md).
 
 ## Metadata
 
-- [ ] `[build-system]` declares a pinned backend; `[project]` has `name`, a
+- [ ] `[build-system]` declares a version-bounded backend; `[project]` has `name`, a
       version source, `requires-python`, and an SPDX `license` expression.
 - [ ] Runtime dependencies contain no test, lint, or build tools and no local
       direct references; see [project metadata](pyproject-metadata.md).

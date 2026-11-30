@@ -1,0 +1,6 @@
+# Normalize text to LF on every operating system, as .editorconfig and the formatters expect.
+* text=auto eol=lf
+# Tool-written lockfiles are marked generated so GitHub collapses them in review diffs.
+apm.lock.yaml linguist-generated
+uv.lock linguist-generated
+web/bun.lock linguist-generated

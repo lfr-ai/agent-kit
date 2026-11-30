@@ -9,6 +9,8 @@ The cleanup cases cover applicable public docstring contracts, nested package
 instruction/checker discovery, validation-preserving refactors and the difference
 between compatibility ranges and executed tool pins. They intentionally assess
 actual default-gate behavior rather than the mere presence of configuration.
+The authorization and comment cases distinguish unrequested cleanup from a
+necessary correction or an explicit user request, including a native denial.
 
 1. Select the affected skills in a disposable project. Record source and dataset
    hashes, host version, model, tools and effective global customizations.

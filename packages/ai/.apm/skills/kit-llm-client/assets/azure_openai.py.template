@@ -1,0 +1,345 @@
+"""OpenAI-shaped chat adapter with a separate direct Azure v1 client factory.
+
+Copy to ``chat/infrastructure/azure_openai.py``. Requires ``openai>=2``; this is the only
+module that imports it. The factory targets the Azure OpenAI v1 endpoint
+(``https://<resource>.openai.azure.com/openai/v1/`` or
+``https://<resource>.services.ai.azure.com/openai/v1/``), only for deployments
+documented to support that API. Claude uses a different API. The injected
+adapter also accepts an operator-owned gateway's ``/v1`` client; the historical
+``AzureOpenAIChatClient`` name is retained for compatibility, not URL validation.
+It resolves model aliases
+to deployments, disables SDK retries (retries belong to ``ResilientChatClient`` so
+budgets and deadlines stay visible), and maps SDK exceptions to the port's typed
+errors without copying service messages, which can echo prompt content.
+
+Azure reports tokens, not prices: ``cost_usd`` stays ``None`` and the explicit,
+versioned price table of ``SpendBudget`` in ``chat/application/policies.py`` prices each call
+by alias.
+
+Wiring with Microsoft Entra ID, which is preferred over API keys::
+
+    from azure.identity.aio import DefaultAzureCredential, get_bearer_token_provider
+
+    client = create_azure_openai_client(
+        base_url="https://<resource>.openai.azure.com/openai/v1/",
+        api_key=get_bearer_token_provider(DefaultAzureCredential(), AZURE_AI_SCOPE),
+    )
+    chat_client = AzureOpenAIChatClient(
+        deployments={"summarizer": Deployment(name="<deployment>")},
+        create=client.chat.completions.create,
+    )
+"""
+
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass
+import math
+import re
+import time
+from typing import Final, NotRequired, Protocol, TypedDict, assert_never
+from urllib.parse import urlsplit
+
+from chat.core import (
+    ChatMessage,
+    Completion,
+    CompletionRequest,
+    LLMAuthError,
+    LLMContentFilteredError,
+    LLMContextTooLongError,
+    LLMError,
+    LLMInvalidRequestError,
+    LLMRateLimitedError,
+    LLMTimeoutError,
+    LLMUnavailableError,
+    Role,
+    Usage,
+)
+import openai
+from openai.types.chat import ChatCompletion, ChatCompletionMessageParam
+from openai.types.chat.completion_create_params import ResponseFormat
+
+AZURE_AI_SCOPE: Final[str] = "https://ai.azure.com/.default"
+V1_PATH: Final[str] = "/openai/v1"
+
+_DEFAULT_CLIENT_TIMEOUT_SECONDS = 60.0
+_HTTP_SERVER_ERROR_MIN_STATUS_CODE = 500
+_MILLISECONDS_PER_SECOND = 1000
+
+TokenProvider = Callable[[], Awaitable[str]]
+
+
+class _CompletionArguments(TypedDict):
+    model: str
+    messages: list[ChatCompletionMessageParam]
+    timeout: float
+    max_completion_tokens: int
+    temperature: NotRequired[float]
+    response_format: NotRequired[ResponseFormat]
+
+
+class CreateCompletion(Protocol):
+    """Injected SDK operation; endpoint and authentication are already configured."""
+
+    def __call__(
+        self,
+        *,
+        model: str,
+        messages: list[ChatCompletionMessageParam],
+        timeout: float,
+        max_completion_tokens: int,
+        temperature: float = ...,
+        response_format: ResponseFormat = ...,
+    ) -> Awaitable[ChatCompletion]:
+        """Return one completion or raise ``openai.OpenAIError``.
+
+        Args:
+            model: Configured deployment or gateway alias.
+            messages: Complete stateless message sequence.
+            timeout: Per-attempt timeout in seconds.
+            max_completion_tokens: Output cap, including reasoning tokens;
+                Azure deprecates ``max_tokens``.
+            temperature: Sampling parameter only for qualified non-reasoning routes.
+            response_format: Optional provider-supported output schema.
+
+        Returns:
+            ChatCompletion: SDK response for shared parsing.
+        """
+        ...
+
+
+@dataclass(frozen=True, kw_only=True, slots=True)
+class Deployment:
+    """One Azure deployment or gateway route behind an application alias.
+
+    Attributes:
+        name: Direct Azure deployment name or operator-reviewed gateway alias.
+        reasoning: True for reasoning models, which reject ``temperature``.
+    """
+
+    name: str
+    reasoning: bool = False
+
+
+def create_azure_openai_client(
+    *,
+    base_url: str,
+    api_key: str | TokenProvider,
+    timeout_s: float = _DEFAULT_CLIENT_TIMEOUT_SECONDS,
+) -> openai.AsyncOpenAI:
+    """Build an SDK client for Azure v1; propagate ``ValueError`` for invalid URLs.
+
+    Args:
+        base_url (str): ``https://<resource>.openai.azure.com/openai/v1/`` or the
+            ``services.ai.azure.com`` equivalent.
+        api_key (str | TokenProvider): An async Microsoft Entra token provider,
+            or a key from the environment or a secret store where the resource
+            permits key authentication.
+        timeout_s (float): Client-wide ceiling; each request sets its own timeout.
+
+    Returns:
+        openai.AsyncOpenAI: Client whose ``chat.completions.create`` feeds the adapter.
+    """
+    _validate_azure_url(base_url)
+    return openai.AsyncOpenAI(
+        base_url=base_url, api_key=api_key, max_retries=0, timeout=timeout_s
+    )
+
+
+def _validate_azure_url(value: str) -> None:
+    message = f"base_url must be an https Azure endpoint ending in {V1_PATH}/"
+    if re.search(r"[\s\x00-\x20\x7f\\?#]", value):
+        raise ValueError(message)
+    try:
+        parts = urlsplit(value)
+        port = parts.port
+    except ValueError as error:
+        raise ValueError(message) from error
+    azure_host = (parts.hostname or "").endswith(
+        (".openai.azure.com", ".services.ai.azure.com")
+    )
+    valid_path = parts.path.removesuffix("/") == V1_PATH
+    invalid_authority = "@" in parts.netloc or port == 0 or parts.netloc.endswith(":")
+    if parts.scheme != "https" or not azure_host or not valid_path or invalid_authority:
+        raise ValueError(message)
+
+
+def _retry_after(error: openai.APIStatusError) -> float | None:
+    """Return the service-suggested wait in seconds, or ``None`` when absent."""
+    headers = error.response.headers
+    for name, divisor in (
+        ("retry-after-ms", _MILLISECONDS_PER_SECOND),
+        ("retry-after", 1),
+    ):
+        raw = headers.get(name)
+        if raw is None:
+            continue
+        try:
+            seconds = float(raw) / divisor
+        except ValueError:
+            continue
+        if math.isfinite(seconds):
+            return max(seconds, 0.0)
+    return None
+
+
+# Azure returns these error codes with HTTP 400.
+_BAD_REQUEST_CODES = {
+    "content_filter": (LLMContentFilteredError, "content filtered"),
+    "context_length_exceeded": (LLMContextTooLongError, "context window exceeded"),
+}
+
+_STATUS_ERRORS = (
+    (
+        (openai.AuthenticationError, openai.PermissionDeniedError),
+        LLMAuthError,
+        "service rejected credentials",
+    ),
+    ((openai.InternalServerError,), LLMUnavailableError, "service unavailable"),
+    (
+        (
+            openai.BadRequestError,
+            openai.NotFoundError,
+            openai.ConflictError,
+            openai.UnprocessableEntityError,
+        ),
+        LLMInvalidRequestError,
+        "service rejected request",
+    ),
+)
+
+
+def map_service_error(error: openai.OpenAIError) -> LLMError:
+    """Translate an ``openai`` SDK exception into a typed, content-free port error.
+
+    Order matters: the SDK's timeout subclasses its connection error, and Azure
+    signals content filtering and context overflow through 400 error codes.
+    """
+    name = type(error).__name__
+    if isinstance(error, openai.APITimeoutError):
+        return LLMTimeoutError(f"service timeout ({name})")
+    if isinstance(error, openai.APIConnectionError):
+        return LLMUnavailableError(f"service unreachable ({name})")
+    if isinstance(error, openai.RateLimitError):
+        return LLMRateLimitedError(
+            f"service throttled ({name})", retry_after_s=_retry_after(error)
+        )
+    if isinstance(error, openai.BadRequestError) and error.code in _BAD_REQUEST_CODES:
+        port_error, label = _BAD_REQUEST_CODES[error.code]
+        return port_error(f"{label} ({name})")
+    for classes, mapped, label in _STATUS_ERRORS:
+        if isinstance(error, classes):
+            return mapped(f"{label} ({name})")
+    if (
+        isinstance(error, openai.APIStatusError)
+        and error.status_code >= _HTTP_SERVER_ERROR_MIN_STATUS_CODE
+    ):
+        return LLMUnavailableError(f"service error {error.status_code} ({name})")
+    return LLMInvalidRequestError(f"unexpected service error ({name})")
+
+
+class AzureOpenAIChatClient:
+    """Injected OpenAI-shaped chat adapter; the Azure name is compatibility-only.
+
+    Endpoint and authentication belong to the injected SDK client. Gateway
+    responses use the same parsing and typed error contract as direct Azure.
+    """
+
+    def __init__(
+        self, *, deployments: Mapping[str, Deployment], create: CreateCompletion
+    ) -> None:
+        """Configure model routing.
+
+        Args:
+            deployments (Mapping[str, Deployment]): Application alias, such as
+                ``summarizer``, to its Azure deployment or gateway alias. Credentials never appear
+                here.
+            create (CreateCompletion): ``client.chat.completions.create`` from an
+                Azure or gateway SDK client; a fake in tests.
+
+        Raises:
+            ValueError: No deployment aliases were configured.
+        """
+        if not deployments:
+            raise ValueError("at least one model deployment is required")
+        self._deployments = dict(deployments)
+        self._create = create
+
+    async def complete(self, request: CompletionRequest) -> Completion:
+        """Send one attempt; raise a typed ``LLMError`` for any service failure."""
+        deployment = self._deployments.get(request.model)
+        if deployment is None:
+            raise LLMInvalidRequestError(f"unknown model alias {request.model!r}")
+        started = time.perf_counter()
+        try:
+            response = await self._create(**_arguments(request, deployment))
+        except openai.OpenAIError as error:
+            failure = map_service_error(error)
+        else:
+            failure = None
+        if failure is not None:
+            raise failure
+        latency_ms = int((time.perf_counter() - started) * _MILLISECONDS_PER_SECOND)
+        if not response.choices:
+            raise LLMInvalidRequestError("service returned no choices")
+        choice = response.choices[0]
+        if (
+            choice.finish_reason == "content_filter"
+            or choice.message.refusal is not None
+        ):
+            raise LLMContentFilteredError("service refused or filtered content")
+        non_text_finish = choice.finish_reason in {
+            "tool_calls",
+            "function_call",
+        }
+        if (
+            choice.message.content is None
+            or non_text_finish
+            or choice.message.tool_calls
+            or choice.message.function_call
+        ):
+            raise LLMInvalidRequestError("service returned a non-text response")
+        usage = response.usage
+        return Completion(
+            text=choice.message.content,
+            model=response.model or deployment.name,
+            finish_reason=str(choice.finish_reason or "unknown"),
+            usage=Usage(
+                input_tokens=usage.prompt_tokens if usage else 0,
+                output_tokens=usage.completion_tokens if usage else 0,
+            ),
+            latency_ms=latency_ms,
+        )
+
+
+def _arguments(
+    request: CompletionRequest, deployment: Deployment
+) -> _CompletionArguments:
+    """Return ``chat.completions.create`` keyword arguments for one request."""
+    arguments: _CompletionArguments = {
+        "model": deployment.name,
+        "messages": [_message(message) for message in request.messages],
+        "timeout": request.timeout_s,
+        "max_completion_tokens": request.max_output_tokens,
+    }
+    if not deployment.reasoning:
+        arguments["temperature"] = request.temperature
+    if request.json_schema is not None:
+        arguments["response_format"] = {
+            "type": "json_schema",
+            "json_schema": {
+                "name": request.operation.replace("-", "_"),
+                "schema": dict(request.json_schema),
+                "strict": True,
+            },
+        }
+    return arguments
+
+
+def _message(message: ChatMessage) -> ChatCompletionMessageParam:
+    match message.role:
+        case Role.SYSTEM:
+            return {"role": "system", "content": message.content}
+        case Role.USER:
+            return {"role": "user", "content": message.content}
+        case Role.ASSISTANT:
+            return {"role": "assistant", "content": message.content}
+    assert_never(message.role)

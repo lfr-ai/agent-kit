@@ -6,6 +6,7 @@ import ipaddress
 import json
 import re
 from pathlib import Path
+from typing import NoReturn
 
 _STAGES = ("dev", "test", "staging", "prod")
 _EXTENSION = "{{ 'bicepparam' if iac == 'bicep' else 'tfvars' }}"
@@ -13,7 +14,12 @@ _BICEP = {{ 'True' if iac == 'bicep' else 'False' }}
 _DECLARATION = r"{{ 'param\\s+stage' if iac == 'bicep' else 'stage' }}\s*="
 _LITERAL = r"""{{ 'param\\s+stage' if iac == 'bicep' else 'stage' }}\s*=\s*['"]([a-z]+)['"]\s*(?://[^\n]*|#[^\n]*)?"""
 {%- if registry == 'acr' %}
-_REGISTRY = r"""(?m)^[ \t]*{{ 'param\\s+registryName' if iac == 'bicep' else 'registry_name' }}\s*=\s*['"]([a-z0-9]{5,50})['"][ \t]*$"""
+# Azure Container Registry name length limits.
+_MIN_REGISTRY_NAME = 5
+_MAX_REGISTRY_NAME = 50
+_REGISTRY_NAME = {% raw %}f"[a-z0-9]{{{_MIN_REGISTRY_NAME},{_MAX_REGISTRY_NAME}}}"{% endraw %}
+_REGISTRY_KEY = r"{{ 'param\\s+registryName' if iac == 'bicep' else 'registry_name' }}"
+_REGISTRY = rf"""(?m)^[ \t]*{_REGISTRY_KEY}\s*=\s*['"]({_REGISTRY_NAME})['"][ \t]*$"""
 {%- endif %}
 
 # Only literal parameter files are accepted. No expression evaluation, environment
@@ -46,14 +52,27 @@ _OWNED = {
     "APP_AI_API_VERSION",
 {%- endif %}
 }
+{%- if auth == 'entra-bearer' %}
+# The API refuses to start without its Entra bearer trust settings.
+_AUTH_REQUIRED = frozenset(
+    {"APP_AUTH_TENANT_ID", "APP_AUTH_CLIENT_ID", "APP_AUTH_AUDIENCE", "APP_AUTH_ORIGIN"}
+)
+_AUTH_PERMISSIONS = ("APP_AUTH_SCOPES", "APP_AUTH_ROLES")
+{%- endif %}
 _GROUP = r"/subscriptions/[^/\s]+/resourceGroups/[^/\s]+"
+_GUID = r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
 _MIN_NETWORK_PREFIX = 16
 _MAX_NETWORK_PREFIX = 24
 
 
+def _reject(message: str) -> NoReturn:
+    """Raise ``ValueError`` for invalid deployment parameters."""
+    raise ValueError(message)
+
+
 def _require(condition: object, message: str) -> None:
     if not condition:
-        raise ValueError(message)
+        _reject(message)
 
 
 def _snake(name: str) -> str:
@@ -73,9 +92,8 @@ class _Literals:
         position = 0
         while position < len(text):
             match = _TOKEN.match(text, position)
-            _require(
-                match is not None, "Parameters require literal values and valid syntax."
-            )
+            if match is None:
+                _reject("Parameters require literal values and valid syntax.")
             symbol = match[0]
             position = match.end()
             _require(
@@ -181,10 +199,8 @@ class _Literals:
 def _settings(values: dict[str, object]) -> None:
     environment = values.get("environment_variables", {})
     secrets = values.get("secret_references", [])
-    _require(
-        isinstance(environment, dict) and isinstance(secrets, list),
-        "Invalid environment/secret settings.",
-    )
+    if not isinstance(environment, dict) or not isinstance(secrets, list):
+        _reject("Invalid environment/secret settings.")
     names: list[str] = []
     for name, value in environment.items():
         _require(
@@ -192,7 +208,7 @@ def _settings(values: dict[str, object]) -> None:
         )
         _require(
             not re.search(
-                r"(?:^|_)(?:PASSWORD|SECRET|TOKEN|API_KEY|CONNECTION_STRING)$",
+                r"(?:^|_)(?:PASSWORD|SECRET|SECRET_KEY|TOKEN|API_KEY|CONNECTION_STRING)$",
                 name.upper(),
             ),
             "Use Key Vault references for credentials.",
@@ -200,9 +216,8 @@ def _settings(values: dict[str, object]) -> None:
         names.append(name.upper())
     secret_names: list[str] = []
     for reference in secrets:
-        _require(
-            isinstance(reference, dict), "Secrets must be Key Vault reference objects."
-        )
+        if not isinstance(reference, dict):
+            _reject("Secrets must be Key Vault reference objects.")
         ref = {
             _snake(key) if _BICEP else key: value for key, value in reference.items()
         }
@@ -242,6 +257,45 @@ def _settings(values: dict[str, object]) -> None:
         not _OWNED.intersection(names),
         "Settings collide with provisioner-owned settings.",
     )
+{%- if auth == 'entra-bearer' %}
+    _auth(environment, names)
+
+
+def _auth(environment: dict[str, object], names: list[str]) -> None:
+    """Mirror the app's bearer trust checks so a broken stage fails before a build."""
+    missing = sorted(_AUTH_REQUIRED.difference(names))
+    _require(not missing, f"Set Entra bearer settings: {', '.join(missing)}.")
+    upper = {name.upper(): value for name, value in environment.items()}
+    permissions: list[str] = []
+    for name in _AUTH_PERMISSIONS:
+        if name in upper:
+            items = _permissions(upper[name])
+            _require(
+                items is not None, f"{name} must be a JSON array of nonblank names."
+            )
+            permissions.extend(items or [])
+    # Key Vault values are unreadable here; the app checks them at startup.
+    from_secret = any(name in names and name not in upper for name in _AUTH_PERMISSIONS)
+    _require(
+        bool(permissions) or from_secret,
+        "APP_AUTH_SCOPES or APP_AUTH_ROLES must specify permissions.",
+    )
+
+
+def _permissions(value: object) -> list[str] | None:
+    """Parse a permission list as the settings do, or return None when invalid."""
+    if not isinstance(value, str):
+        return None
+    try:
+        items = json.loads(value)
+    except json.JSONDecodeError:
+        return None
+    if isinstance(items, list) and all(
+        isinstance(item, str) and item.strip() for item in items
+    ):
+        return items
+    return None
+{%- endif %}
 
 
 def _validate_values(values: dict[str, object], stage: str) -> None:
@@ -261,6 +315,7 @@ def _validate_values(values: dict[str, object], stage: str) -> None:
 {%- if registry == 'acr' %}
         "registry_name",
         "registry_sku",
+        "image_push_principal_id",
 {%- endif %}
 {%- if data == 'postgresql' %}
         "postgres_administrator",
@@ -300,7 +355,7 @@ def _validate_values(values: dict[str, object], stage: str) -> None:
 {%- if registry == 'acr' %}
     registry = values.get("registry_name")
     _require(
-        isinstance(registry, str) and bool(re.fullmatch(r"[a-z0-9]{5,50}", registry)),
+        isinstance(registry, str) and bool(re.fullmatch(_REGISTRY_NAME, registry)),
         "Parameters must set one literal lowercase registry name.",
     )
     sku = values.get("registry_sku")
@@ -309,22 +364,28 @@ def _validate_values(values: dict[str, object], stage: str) -> None:
         and (stage in ("staging", "prod")) == (sku == "Premium"),
         "Registry SKU must be Premium only in staging/prod; Basic or Standard otherwise.",
     )
+    pusher = values.get("image_push_principal_id", "")
+    _require(
+        isinstance(pusher, str) and (not pusher or bool(re.fullmatch(_GUID, pusher))),
+        "Image push principal must be empty or the image identity's object ID.",
+    )
 {%- endif %}
     network = values.get("network_address_prefix", "")
     needs_network = {{ "True" if data == "postgresql" else 'stage != "dev"' if ai_service == "text" else 'stage in ("staging", "prod")' }}
-    _require(isinstance(network, str), "Network prefix must be an IPv4 CIDR.")
+    if not isinstance(network, str):
+        _reject("Network prefix must be an IPv4 CIDR.")
     if network or needs_network:
         subnet = ipaddress.ip_network(network, strict=True)
         _require(
             isinstance(subnet, ipaddress.IPv4Network)
             and _MIN_NETWORK_PREFIX <= subnet.prefixlen <= _MAX_NETWORK_PREFIX,
-            "Network prefix must be a non-overlapping IPv4 /16 to /24.",
+            "Network prefix must be a non-overlapping IPv4 "
+            f"/{_MIN_NETWORK_PREFIX} to /{_MAX_NETWORK_PREFIX}.",
         )
 {%- if data == 'postgresql' %}
     admin = values.get("postgres_administrator")
-    _require(
-        isinstance(admin, dict), "Set the existing Entra PostgreSQL administrator."
-    )
+    if not isinstance(admin, dict):
+        _reject("Set the existing Entra PostgreSQL administrator.")
     admin = {_snake(key) if _BICEP else key: value for key, value in admin.items()}
     _require(
         set(admin) == {"object_id", "name", "type"},
@@ -355,11 +416,14 @@ def _validate_values(values: dict[str, object], stage: str) -> None:
 {%- endif %}
 {%- if ai_service == 'text' %}
     deployment = values.get("ai_deployment")
-    _require(
-        isinstance(deployment, dict)
-        and set(deployment) == {"name", "model", "version", "sku", "capacity"},
-        "Set the explicit regional AI deployment.",
-    )
+    if not isinstance(deployment, dict) or set(deployment) != {
+        "name",
+        "model",
+        "version",
+        "sku",
+        "capacity",
+    }:
+        _reject("Set the explicit regional AI deployment.")
     _require(
         all(
             isinstance(deployment[key], str) and deployment[key].strip()
@@ -396,7 +460,8 @@ def _validate_values(values: dict[str, object], stage: str) -> None:
         ),
         "Alert destination must be an action group ARM ID.",
     )
-    _require(type(unmonitored) is bool, "alerts_unmonitored must be a literal boolean.")
+    if type(unmonitored) is not bool:
+        _reject("alerts_unmonitored must be a literal boolean.")
     _require(
         sum((bool(emails), bool(group), unmonitored)) == 1,
         "Set exactly one of email, existing action group or explicit unmonitored.",
@@ -439,7 +504,8 @@ def validate(stage: str, root: Path) -> None:
     try:
         _validate_values(_Literals(text).parameters(), stage)
     except (IndexError, SyntaxError, TypeError) as error:
-        raise ValueError("Invalid literal parameter syntax or type.") from error
+        message = "Invalid literal parameter syntax or type."
+        raise ValueError(message) from error
 {%- if registry == 'acr' %}
 
 

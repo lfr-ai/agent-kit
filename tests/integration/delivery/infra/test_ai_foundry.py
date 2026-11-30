@@ -15,7 +15,6 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
     import subprocess
 
-pytestmark = pytest.mark.integration
 SOURCE: Final[Path] = (
     Path(__file__).resolve().parents[4] / "packages/delivery/infra/ai-foundry"
 )
@@ -266,6 +265,8 @@ def _terraform_cases() -> list[tuple[Mapping[str, object], str | None]]:
         ({"name": "a" * 65}, "name"),
         ({"stage": "production"}, "stage"),
         ({"location": " "}, "location"),
+        ({"principal_id": "app"}, "principal_id"),
+        ({"principal_id": "z" * 36}, "principal_id"),
         ({"resource_group_id": "example"}, "resource_group_id"),
     ]
 
@@ -387,6 +388,8 @@ def test_bicep_format_lint_build_and_examples(relocated: Path) -> None:
     parameters = template["parameters"]
     for required in ("location", "name", "stage", "principalId"):
         assert "defaultValue" not in parameters[required]
+    assert parameters["principalId"]["minLength"] == len(PRINCIPAL)
+    assert parameters["principalId"]["maxLength"] == len(PRINCIPAL)
     assert parameters["deployments"]["defaultValue"] == []
     assert parameters["privateEndpoint"]["nullable"] is True
     assert parameters["allowPublicNetworkAccess"]["defaultValue"] is False
@@ -411,11 +414,15 @@ def test_bicep_format_lint_build_and_examples(relocated: Path) -> None:
 @pytest.mark.parametrize(
     ("pattern", "replacement", "error"),
     [
-        (r"\(stage, \{.*?\}\)", "(stage, null)", "prod_network"),
+        (
+            r"param privateEndpoint = \{.*?\n\}",
+            "param privateEndpoint = null",
+            "prod_network",
+        ),
         (r"\s*'[^']*privatelink\.openai\.azure\.com'", "", "network"),
         (
-            r"requireWorkspace\(\s*stage,\s*'[^']*'\s*\)",
-            "requireWorkspace(stage, null)",
+            r"param logAnalyticsWorkspaceId = '[^']*'",
+            "param logAnalyticsWorkspaceId = null",
             "prod_workspace",
         ),
     ],
@@ -457,25 +464,24 @@ def test_bicep_guards_accept_and_reject_shared_cases(relocated: Path) -> None:
         "inferenceName": (ACCOUNT, OPENAI_USER, "inference_access"),
         "projectName": (PROJECT, FOUNDRY_USER, "project_access"),
     }
-    rendered = iac.assert_bicep_guards(
+    values = iac.assert_bicep_guards(
         relocated / "bicep",
         _run,
         imports,
         _bicep_cases(),
         MESSAGES,
         # Terraform's uuidv5() names (asserted in its mocked plan) equal Bicep guid().
-        extra="".join(
-            f"param {param} = guid('{scope}', '{PRINCIPAL}', '{role}')\n"
+        extra={
+            param: f"guid('{scope}', '{PRINCIPAL}', '{role}')"
             for param, (scope, role, _) in grants.items()
-        ),
+        },
     )
-    values = json.loads(json.loads(rendered)["parametersJson"])["parameters"]
     tftest = (SOURCE / "terraform/tests/ai-foundry.tftest.hcl").read_text(
         encoding="utf-8"
     )
     for param, (scope, role, resource) in grants.items():
         expected = uuid.uuid5(ARM_GUID_NAMESPACE, f"{scope}-{PRINCIPAL}-{role}")
-        assert values[param]["value"] == str(expected)
+        assert values[param] == str(expected)
         assert f'azapi_resource.{resource}.name == "{expected}"' in tftest
 
 

@@ -25,9 +25,9 @@ a label after a passing run follows the rollout procedure in the
 
 Use the `kit-config` skill's reproducible-experiments reference and its
 `experiment_config.py.template` and `experiment.json.template` to plan sweeps.
-Hydra is optional and only composes configuration for ChatGPT/OpenAI API
-parameter and evaluation experiments; it is not a training or inference-serving
-platform here. Other providers need the same explicit compatibility review.
+Hydra is optional and only composes configuration for Azure OpenAI or Foundry
+deployment parameter and evaluation experiments; it is not a training or
+inference-serving platform here.
 
 1. Fix the dataset version and fingerprint before planning; a sweep compares
    settings, never datasets.

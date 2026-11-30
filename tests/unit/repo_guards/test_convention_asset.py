@@ -46,6 +46,23 @@ def test_convention_asset_accepts_double_backtick_docstring_code() -> None:
     assert namespace["violations"](source, "synthetic.py") == []
 
 
+@pytest.mark.parametrize(
+    ("prefix", "typed"),
+    [
+        ("dict[str, int | None]", True),
+        ("list[int] | None", True),
+        ("pkg.Model[x] | other[y]", True),
+        ("value text", False),
+        ("a[" + "]|a[" * 40 + "]!", False),
+    ],
+)
+def test_typed_section_prefix_matches_linearly(*, prefix: str, typed: bool) -> None:
+    """Unbalanced union prefixes are rejected without catastrophic backtracking."""
+    pattern = runpy.run_path(str(_PATH))["_TYPED_SECTION_PREFIX"]
+
+    assert bool(pattern.fullmatch(prefix)) is typed
+
+
 def test_convention_asset_can_select_docstring_rule(tmp_path: Path) -> None:
     """The docstring-only gate can scan assets without applying unrelated rules."""
     source = tmp_path / "asset.py"

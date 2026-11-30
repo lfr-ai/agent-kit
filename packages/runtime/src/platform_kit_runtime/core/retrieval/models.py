@@ -11,11 +11,14 @@ from platform_kit_runtime.core.limits import (
     MAX_SDK_RETRIES,
 )
 from platform_kit_runtime.core.validation import (
+    is_azure_model_selector,
+    is_azure_v1_base,
     is_bounded_seconds,
     is_int_in_range,
     is_nonblank,
     is_openai_v1_deployment,
     is_service_endpoint,
+    is_v1_api_version,
 )
 
 _DEFAULT_MAX_CHARACTERS = 1200
@@ -24,7 +27,11 @@ _MAX_CHUNK_CHARACTERS = 100_000
 _DEFAULT_TOP_K = 5
 _MAX_TOP_K = 50
 _KEY_SEPARATOR = "\x1f"
-_INDEX_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,126}[a-z0-9]")
+_MAX_INDEX_NAME_CHARS = 128
+_INDEX_NAME_EDGE_CHARS = 2  # alphanumeric first and last characters
+_INDEX_NAME = re.compile(
+    rf"[a-z0-9][a-z0-9-]{{0,{_MAX_INDEX_NAME_CHARS - _INDEX_NAME_EDGE_CHARS}}}[a-z0-9]"
+)
 
 
 class RetrievalError(Exception):
@@ -296,18 +303,23 @@ class IngestionResult:
 
 @dataclass(frozen=True, kw_only=True, slots=True)
 class EmbeddingConfig:
-    """Explicit LiteLLM embedding settings; no environment discovery by the runtime.
+    """Explicit Azure embedding settings; no environment discovery by the runtime.
 
     Attributes:
-        model (str): LiteLLM model selector: ``openai/<deployment>`` with
-            Microsoft Entra, or for example ``azure/<deployment>`` with a key.
+        model (str): Deployment selector ``<route>/<deployment>`` where the
+            route is ``azure``, ``azure_ai`` or ``openai``: ``openai/<deployment>``
+            with Microsoft Entra, or for example ``azure/<deployment>`` with a
+            key. Every route calls the Azure OpenAI v1 API with the deployment
+            name; other providers are rejected.
         api_key (str | None): Caller-resolved API key, never included in repr or
             errors. Required without ``entra_authentication``; must be absent
             with it.
-        api_base (str | None): Optional HTTPS endpoint; required with Microsoft
-            Entra, where its path must be exactly ``/openai/v1/``.
-        api_version (str | None): Optional provider API version for key
-            authentication, notably Azure; must be absent with Microsoft Entra.
+        api_base (str): Required HTTPS endpoint; no ambient base URL is used.
+            ``azure``/``azure_ai`` take a resource endpoint without a path and
+            append ``/openai/v1/``; ``openai`` uses it unchanged and its path
+            must be exactly ``/openai/v1/`` unless the host is loopback.
+        api_version (str | None): Optional v1 ``api-version``: ``preview`` or
+            ``latest``. Dated versions are rejected; the v1 API needs none.
         dimensions (int | None): Optional positive output size for models that
             support shortening; must match the index vector field.
         timeout_seconds (float): Positive finite deadline per SDK call, at most
@@ -315,13 +327,12 @@ class EmbeddingConfig:
         num_retries (int): SDK retry cap from zero to three; defaults to zero.
         entra_authentication (bool): Require a caller-owned async token provider
             at composition, an ``openai/<deployment>`` model and an HTTPS
-            ``/openai/v1/`` base. No API version or key is accepted. Defaults to
-            ``False``.
+            ``/openai/v1/`` base. No key is accepted. Defaults to ``False``.
     """
 
     model: str = field(repr=False)
     api_key: str | None = field(default=None, repr=False)
-    api_base: str | None = field(default=None, repr=False)
+    api_base: str = field(repr=False)
     api_version: str | None = field(default=None, repr=False)
     dimensions: int | None = None
     timeout_seconds: float = DEFAULT_REQUEST_TIMEOUT_SECONDS
@@ -335,11 +346,11 @@ class EmbeddingConfig:
             RetrievalConfigurationError: A supplied value is invalid, or the
                 authentication settings do not match the selected mode.
         """
-        if not is_nonblank(self.model):
+        if not is_azure_model_selector(self.model):
             raise RetrievalConfigurationError
-        if self.api_base is not None and not is_service_endpoint(self.api_base):
+        if not is_azure_v1_base(model=self.model, api_base=self.api_base):
             raise RetrievalConfigurationError
-        if self.api_version is not None and not is_nonblank(self.api_version):
+        if self.api_version is not None and not is_v1_api_version(self.api_version):
             raise RetrievalConfigurationError
         valid_dimensions = self.dimensions is None or (
             type(self.dimensions) is int and self.dimensions > 0
@@ -359,11 +370,10 @@ class EmbeddingConfig:
             if not is_nonblank(self.api_key):
                 raise RetrievalConfigurationError
             return
-        keyless = self.api_key is None and self.api_version is None
         v1_deployment = is_openai_v1_deployment(
             model=self.model, api_base=self.api_base
         )
-        if not keyless or not v1_deployment:
+        if self.api_key is not None or not v1_deployment:
             raise RetrievalConfigurationError
 
 

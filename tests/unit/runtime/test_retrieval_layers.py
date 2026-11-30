@@ -25,7 +25,8 @@ from platform_kit_runtime.infrastructure.retrieval import (
 )
 from platform_kit_runtime.infrastructure.retrieval import ocr as ocr_adapter
 
-pytestmark = pytest.mark.unit
+# The Azure OpenAI v1 client boundary is shared with the AI text generator.
+SHARED_ADAPTER: Final[str] = "platform_kit_runtime.infrastructure.azure_openai"
 
 CORE: Final[tuple[ModuleType, ...]] = (
     core_package,
@@ -95,6 +96,7 @@ def test_retrieval_adapters_do_not_depend_on_outer_layers(module: ModuleType) ->
                 "platform_kit_runtime.infrastructure.retrieval.",
             )
         )
+        or name == SHARED_ADAPTER
         for name in internal
     )
 
@@ -124,6 +126,7 @@ def test_facades_load_vendor_sdks_only_on_demand(module: ModuleType) -> None:
     assert lazy
     assert all(
         name.startswith("platform_kit_runtime.infrastructure.retrieval.")
+        or name == SHARED_ADAPTER
         for name in lazy
     )
 

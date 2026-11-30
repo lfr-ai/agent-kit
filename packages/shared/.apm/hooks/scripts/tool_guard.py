@@ -4,12 +4,13 @@
 # ///
 """Evaluate one agent pre-tool hook payload against a local deny and ask policy.
 
-The guard is defense in depth for GitHub Copilot (Copilot CLI, cloud agent,
-and the VS Code Local harness) and Claude Code. It is not an authorization boundary
-or a sandbox: it inspects only the literal tool input that a runtime passes to a
-hook, so indirection (variables, aliases, generated scripts, interpreters, encoded
-payloads, symbolic links, and tools the policy does not name) can bypass it. Native
-approval modes, permission rules, and sandboxing remain the enforcement layer.
+The guard is defense in depth for GitHub Copilot (Copilot CLI, cloud agent, and
+the VS Code Copilot or Local harnesses) and Claude Code. It is not an authorization
+boundary or a sandbox: it inspects only the literal tool input that a runtime
+passes to a hook, so indirection (variables, aliases, generated scripts,
+interpreters, encoded payloads, symbolic links, and tools the policy does not
+name) can bypass it. Native approval modes, permission rules, and sandboxing remain
+the enforcement layer.
 
 The guard never approves a call. An unmatched call produces no output, which leaves
 the runtime's normal permission flow in charge. A matched rule produces a ``deny`` or
@@ -31,7 +32,7 @@ Exit codes for ``hook``:
 """
 
 import argparse
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum, unique
@@ -42,9 +43,11 @@ import os
 from pathlib import Path
 import posixpath
 import re
+import shlex
 import sys
 from typing import BinaryIO, TextIO
 import unicodedata
+from urllib.parse import unquote, urlsplit
 
 _SCHEMA_VERSION = 1
 _KIB = 1024
@@ -52,12 +55,24 @@ _MIB = 1024 * _KIB
 _DEFAULT_MAX_INPUT_BYTES = 2 * _MIB  # hook stdin cap; stops runaway payloads
 _MAX_INPUT_CEILING = 64 * _MIB  # policy max_input_bytes ceiling; typos stay bounded
 _MAX_POLICY_BYTES = _MIB  # policies are small hand-written JSON; reject larger
+_MAX_SHELL_COMMAND_CHARS = 64 * _KIB
+_MAX_ENCODED_SHELL_CHARS = 2 * _MAX_SHELL_COMMAND_CHARS
+_MAX_PATH_CHARS = 64 * _KIB
+_MAX_REPOSITORY_ANCESTORS = 32
 _MAX_DEPTH = 32
 _EXIT_BLOCK = 2
 _EXIT_USAGE = 2
 _ALLOW = "allow"
 _DECISIONS = ("deny", "ask")
-_TARGETS = ("tool", "command", "segment", "path")
+_TARGETS = (
+    "tool",
+    "command",
+    "segment",
+    "literal-segment",
+    "path",
+    "write-path",
+    "directory-write-path",
+)
 _RUNTIMES = ("auto", "claude", "vscode", "copilot-cli")
 _FAIL_MODES = ("closed", "open")
 _MODES = ("enforce", "audit")
@@ -95,6 +110,59 @@ _PATH_KEYS = frozenset(
     }
 )
 _PATCH_KEYS = frozenset({"input", "patch", "diff"})
+_FILE_WRITE_TOOLS = frozenset(
+    {
+        "edit",
+        "multiedit",
+        "write",
+        "notebookedit",
+        "create",
+        "create_directory",
+        "apply_patch",
+        "str_replace_editor",
+        "str_replace_based_edit_tool",
+        "create_file",
+        "replace_string_in_file",
+        "multi_replace_string_in_file",
+        "insert_edit_into_file",
+        "edit_notebook_file",
+        "edit_file",
+        "delete_file",
+        "move_file",
+        "rename_file",
+        "copy_file",
+        "mcp__filesystem__write_file",
+        "mcp__filesystem__edit_file",
+        "mcp__filesystem__create_directory",
+        "mcp__filesystem__move_file",
+        "mcp__filesystem__copy_file",
+    }
+)
+_DIRECTORY_WRITE_TOOLS = frozenset(
+    {
+        "create_directory",
+        "move_file",
+        "rename_file",
+        "copy_file",
+        "mcp__filesystem__create_directory",
+        "mcp__filesystem__move_file",
+        "mcp__filesystem__copy_file",
+    }
+)
+_FILE_EDITOR_TOOLS = frozenset({"str_replace_editor", "str_replace_based_edit_tool"})
+_SHELL_TOOLS = frozenset(
+    {
+        "bash",
+        "powershell",
+        "shell",
+        "terminal",
+        "run_in_terminal",
+        "execute_command",
+        "run_shell_command",
+        "run_terminal_cmd",
+        "cmd",
+    }
+)
 _PATCH_FILE = re.compile(
     r"^\*\*\* (?:add file|update file|delete file|move to): (.+)$",
     re.IGNORECASE | re.MULTILINE,
@@ -105,6 +173,177 @@ _TOKEN_SPLIT = re.compile(r"[\s=<>,]+")
 _INLINE_WHITESPACE = re.compile(r"[^\S\r\n]+")
 _REMOVED_QUOTES = str.maketrans("", "", "'\"`^")
 _DRIVE = re.compile(r"[a-z]:\Z")
+_SHELL_FILE_WRITERS = frozenset(
+    {
+        "cp",
+        "copy",
+        "copy-item",
+        "cpi",
+        "xcopy",
+        "robocopy",
+        "mv",
+        "move",
+        "move-item",
+        "mi",
+        "rm",
+        "remove-item",
+        "ri",
+        "del",
+        "erase",
+        "rd",
+        "rmdir",
+        "touch",
+        "install",
+        "mkdir",
+        "md",
+        "new-item",
+        "ni",
+        "tee",
+        "tee-object",
+        "out-file",
+        "set-content",
+        "add-content",
+        "clear-content",
+        "rename-item",
+        "ren",
+        "rni",
+        "truncate",
+        "dd",
+        "ln",
+        "mklink",
+    }
+)
+_SHELL_DIRECTORY_WRITERS = frozenset(
+    {
+        "cp",
+        "copy",
+        "copy-item",
+        "cpi",
+        "xcopy",
+        "robocopy",
+        "mv",
+        "move",
+        "move-item",
+        "mi",
+        "rm",
+        "remove-item",
+        "ri",
+        "rd",
+        "rmdir",
+        "install",
+        "mkdir",
+        "md",
+        "new-item",
+        "ni",
+        "rename-item",
+        "ren",
+        "rni",
+        "ln",
+        "mklink",
+    }
+)
+_NEW_ITEM_VALUE_OPTIONS = frozenset({"-itemtype", "-type", "-path", "-name", "-value"})
+_NEW_ITEM_SWITCH_OPTIONS = frozenset(
+    {"-force", "-whatif", "-confirm", "-verbose", "-debug"}
+)
+_NEW_ITEM_PARAMETERS = (
+    _NEW_ITEM_VALUE_OPTIONS
+    | _NEW_ITEM_SWITCH_OPTIONS
+    | frozenset(
+        {
+            "-credential",
+            "-erroraction",
+            "-errorvariable",
+            "-informationaction",
+            "-informationvariable",
+            "-outbuffer",
+            "-outvariable",
+            "-pipelinevariable",
+            "-progressaction",
+            "-warningaction",
+            "-warningvariable",
+        }
+    )
+)
+_IN_PLACE_OPTION = re.compile(r"^-(?!-)[a-z]*i[^\s]*$|^--in-place(?:=.*)?$")
+_ENV_ASSIGNMENT = re.compile(r"[a-z_][a-z0-9_]*=")
+_ENV_VALUE_OPTIONS = frozenset({"-a", "-c", "-u", "--argv0", "--chdir", "--unset"})
+_ENV_VALUE_OPTION_WIDTH = 2
+_DOWNLOADER_OUTPUT_OPTIONS = frozenset({"--output", "--output-document"})
+_CURL_OUTPUT_OPTIONS = frozenset(
+    {
+        "--alt-svc",
+        "--cookie-jar",
+        "--dump-header",
+        "--etag-save",
+        "--hsts",
+        "--libcurl",
+        "--remote-name",
+        "--remote-name-all",
+        "--stderr",
+        "--trace",
+        "--trace-ascii",
+    }
+)
+_CURL_VALUE_OPTIONS = frozenset("AbcCdDeEFHhKmoPQrtTuUwxXyYz")
+_REMOTE_URL_PREFIXES = ("http://", "https://", "ftp://")
+_WGET_DIRECTORY_OPTIONS = frozenset(
+    {"--force-directories", "--mirror", "--page-requisites", "--recursive"}
+)
+_WGET_NO_DOWNLOAD = frozenset({"--help", "--spider", "--version"})
+_WGET_OUTPUT_OPTIONS = frozenset(
+    {
+        "--append-output",
+        "--hsts-file",
+        "--output-file",
+        "--rejected-log",
+        "--save-cookies",
+        "--warc-file",
+        "--warc-tempdir",
+    }
+)
+_WGET_VALUE_OPTIONS = frozenset("aABDeiIlOoPRtTUwXY")
+_CURL_WRITE_OUT_FILE = re.compile(r"(?<!%)(?:%%)*%output\{([^}]*)\}")
+_TOKEN_PARTS = re.compile(r"(?<!\x00)[=<>,:]+")
+_UNGUARDED_COMMA = re.compile(r"(?<!\x00),")
+_TOKEN_WHITESPACE = re.compile(r"\s")
+_ARGUMENT_GUARD = (
+    "\x00"  # shell commands cannot contain NUL; it is not regex whitespace
+)
+_SHELL_BREAKS = frozenset(";&|(){}")
+_SHELL_REDIRECTS = frozenset({">", ">>", ">|", ">&", "&>", "&>>", "<>"})
+_SHELL_PUNCTUATION = frozenset(";&|(){}<>")
+_SHELL_MARKED_PUNCTUATION = _SHELL_PUNCTUATION | frozenset({","})
+_SHELL_COMPOUND_OPERATORS = (
+    "&>>",
+    "<<<",
+    "&&",
+    "||",
+    ">>",
+    ">|",
+    ">&",
+    "&>",
+    "<>",
+    "<<",
+)
+_POWERSHELL_HERE_STRING = re.compile(
+    r"@(?P<quote>['\"])\r?\n(?P<body>.*?)^(?P=quote)@", re.DOTALL | re.MULTILINE
+)
+_POWERSHELL_HERE_START = re.compile(r"@['\"]\r?\n")
+_POWERSHELL_UNICODE_ESCAPE = re.compile(r"`u\{([0-9a-fA-F]{1,6})\}")
+_POWERSHELL_ESCAPE_LENGTH = 2
+_HEX_RADIX = 16
+_POWERSHELL_ESCAPES = {
+    "0": "\0",
+    "a": "\a",
+    "b": "\b",
+    "e": "\x1b",
+    "f": "\f",
+    "n": "\n",
+    "r": "\r",
+    "t": "\t",
+    "v": "\v",
+}
 
 
 @dataclass(frozen=True, kw_only=True, slots=True)
@@ -143,11 +382,17 @@ class ToolCall:
 
 @dataclass(frozen=True, kw_only=True, slots=True)
 class Decision:
-    """The most restrictive outcome of every matching rule."""
+    """The most restrictive outcome of every matching rule.
+
+    Attributes:
+        decision: ``deny``, ``ask`` or ``allow``.
+        rule_ids: Identifiers of the matched rules in policy order.
+        reason: Matched rule reasons, or ``None`` for an ``allow`` decision.
+    """
 
     decision: str
     rule_ids: tuple[str, ...]
-    reason: str
+    reason: str | None = None
 
 
 class PolicyError(ValueError):
@@ -176,6 +421,20 @@ class HookInputIssue(StrEnum):
     FILE_SIZE = "{path} exceeds {limit} bytes"
     PAYLOAD_SIZE = "hook input exceeds {limit} bytes"
     PAYLOAD_OBJECT = "hook payload must be a JSON object"
+    COMMAND_SIZE = (
+        f"shell commands exceed {_MAX_SHELL_COMMAND_CHARS} characters after "
+        "normalization; split the call"
+    )
+    PATH_SIZE = (
+        f"named paths and cwd exceed {_MAX_PATH_CHARS} characters after "
+        "normalization; split the call"
+    )
+    RELATIVE_PATH_SIZE = (
+        f"cwd-relative write paths or Git-root-relative write paths exceed "
+        f"{_MAX_PATH_CHARS} characters; "
+        "split the call"
+    )
+    COMMAND_SYNTAX = "cannot safely inspect shell syntax; simplify the command"
 
 
 class HookInputError(ValueError):
@@ -229,11 +488,15 @@ def _unique_pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return result
 
 
+def _visible(text: str) -> str:
+    """Apply compatibility normalization and drop invisible format characters."""
+    normalized = unicodedata.normalize("NFKC", text)
+    return "".join(ch for ch in normalized if unicodedata.category(ch) != "Cf")
+
+
 def _fold(text: str) -> str:
     """Apply compatibility normalization, drop format characters, and casefold."""
-    normalized = unicodedata.normalize("NFKC", text)
-    visible = "".join(ch for ch in normalized if unicodedata.category(ch) != "Cf")
-    return visible.casefold()
+    return _visible(text).casefold()
 
 
 def _collapse(text: str) -> str:
@@ -241,10 +504,25 @@ def _collapse(text: str) -> str:
     return " ".join(text.split())
 
 
-def normalize_path(value: str) -> str:
+def _file_uri_path(text: str) -> str:
+    """Return the decoded path of a file URI, retaining nonlocal authorities."""
+    uri = urlsplit(text)
+    path = unquote(uri.path, errors="strict")
+    authority = _fold(unquote(uri.netloc, errors="strict"))
+    if authority and authority != "localhost":
+        path = f"//{authority}{path}"
+    path = re.sub(r"/{2,}", "/", _fold(path).replace("\\", "/"))
+    return path[1:] if re.match(r"^/[a-z]:/", path) else path
+
+
+def normalize_path(value: str, *, strip_shell_quotes: bool = False) -> str:
     """Normalize a path for matching: separators, case, dot segments, and suffixes."""
-    text = _fold(value).strip().strip("'\"").replace("\\", "/")
-    text = text.removeprefix("file://")
+    text = _fold(value).strip()
+    if strip_shell_quotes:
+        text = text.strip("'\"")
+    text = text.replace("\\", "/")
+    if text.startswith("file://"):
+        text = _file_uri_path(text)
     text = re.sub(r"/{2,}", "/", text)
     if not text:
         return ""
@@ -257,11 +535,20 @@ def normalize_path(value: str) -> str:
     return f"{head}/{last}" if head or text.startswith("/") else last
 
 
-def _command_variants(command: str) -> tuple[str, ...]:
+def _command_variants(command: str, *, escape: str | None) -> tuple[str, ...]:
     """Return raw, quote-stripped, and escape-stripped spellings of a command."""
-    folded = _CONTINUATION.sub(" ", _fold(command))
-    stripped = folded.translate(_REMOVED_QUOTES)
-    return (folded, stripped, stripped.replace("\\", ""))
+    spellings = (
+        (_CONTINUATION.sub("", command),)
+        if escape is None
+        else (command, _without_shell_comments(command, escape=escape))
+    )
+    variants: dict[str, None] = {}
+    for spelling in spellings:
+        folded = _fold(spelling)
+        stripped = folded.translate(_REMOVED_QUOTES)
+        for variant in (folded, stripped, stripped.replace("\\", "")):
+            variants[variant] = None
+    return tuple(variants)
 
 
 def _add_segments(
@@ -274,13 +561,13 @@ def _add_segments(
             continue
         segments[segment] = None
         for token in _TOKEN_SPLIT.split(segment):
-            path = normalize_path(token)
+            path = normalize_path(token, strip_shell_quotes=True)
             if path:
                 tokens[path] = None
 
 
 def command_views(
-    commands: tuple[str, ...],
+    commands: tuple[str, ...], *, tool: str = ""
 ) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
     """Return whole-command views, separator-split segments, and path tokens.
 
@@ -289,14 +576,820 @@ def command_views(
     wholes: dict[str, None] = {}
     segments: dict[str, None] = {}
     tokens: dict[str, None] = {}
+    escape = _shell_escape(tool) if tool in _SHELL_TOOLS else None
     for command in commands:
-        for variant in _command_variants(command):
+        for variant in _command_variants(command, escape=escape):
             # Keep newline separators visible to shell-composition rules.
             whole = _INLINE_WHITESPACE.sub(" ", variant).strip()
             if whole:
                 wholes[whole] = None
             _add_segments(variant, segments, tokens)
     return tuple(wholes), tuple(segments), tuple(tokens)
+
+
+def _shell_quote_state(
+    character: str, *, quote: str, escape: str, escaped: bool
+) -> tuple[str, bool]:
+    """Return the quote and escape state after one shell character."""
+    if escaped:
+        return quote, False
+    if character == escape and quote != "'" and not (escape == "^" and quote == '"'):
+        return quote, True
+    if quote and character == quote:
+        return "", False
+    if not quote and (character == '"' or (character == "'" and escape != "^")):
+        return character, False
+    return quote, False
+
+
+def _shell_escape(tool: str) -> str:
+    """Return the shell escape character selected for a recognized tool."""
+    powershell = tool == "powershell" or (
+        os.name == "nt" and tool not in {"bash", "run_shell_command"}
+    )
+    return "^" if tool == "cmd" else "`" if powershell else "\\"
+
+
+def _continuation_end(
+    command: str, position: int, *, quote: str, escape: str, escaped: bool
+) -> int | None:
+    """Return the end of a genuine shell continuation, or None."""
+    if escaped or command[position] != escape:
+        return None
+    if quote and not (escape == "\\" and quote == '"'):
+        return None
+    match = _CONTINUATION.match(command, position)
+    return match.end() if match is not None else None
+
+
+def _shell_boundary(result: list[str]) -> bool:
+    """Return whether the current position begins a shell word."""
+    return not result or result[-1].isspace() or result[-1] in _SHELL_PUNCTUATION
+
+
+def _starts_shell_comment(
+    character: str, *, quote: str, escape: str, escaped: bool, result: list[str]
+) -> bool:
+    """Return whether an unquoted hash starts a shell comment."""
+    return (
+        escape != "^"
+        and character == "#"
+        and not quote
+        and not escaped
+        and _shell_boundary(result)
+    )
+
+
+def _powershell_escape(command: str, position: int) -> tuple[str, int]:
+    """Decode one PowerShell escape or reject an uninspectable escape."""
+    if position + 1 >= len(command):
+        raise HookInputError(HookInputIssue.COMMAND_SYNTAX)
+    character = command[position + 1]
+    if character == "u" and command.startswith("`u{", position):
+        match = _POWERSHELL_UNICODE_ESCAPE.match(command, position)
+        if match is None:
+            raise HookInputError(HookInputIssue.COMMAND_SYNTAX)
+        try:
+            decoded = chr(int(match.group(1), _HEX_RADIX))
+        except ValueError as error:
+            raise HookInputError(HookInputIssue.COMMAND_SYNTAX) from error
+        end = match.end()
+    else:
+        decoded = _POWERSHELL_ESCAPES.get(character, character)
+        end = position + _POWERSHELL_ESCAPE_LENGTH
+    if decoded == _ARGUMENT_GUARD:
+        raise HookInputError(HookInputIssue.COMMAND_SYNTAX)
+    return decoded, end
+
+
+def _powershell_here_body(body: str) -> str:
+    """Decode escapes in an expandable PowerShell here-string."""
+    result: list[str] = []
+    position = 0
+    while position < len(body):
+        if body[position] == "`":
+            character, position = _powershell_escape(body, position)
+        else:
+            character = body[position]
+            position += 1
+        result.append(character)
+    return "".join(result)
+
+
+def _encoded_here_string(command: str, position: int) -> tuple[str, int] | None:
+    """Return one quoted PowerShell here-string, or None outside a here-string.
+
+    Raises:
+        HookInputError: A here-string cannot be safely inspected.
+    """
+    if _POWERSHELL_HERE_START.match(command, position) is None:
+        return None
+    match = _POWERSHELL_HERE_STRING.match(command, position)
+    if match is None:
+        raise HookInputError(HookInputIssue.COMMAND_SYNTAX)
+    body = match.group("body").removesuffix("\n").removesuffix("\r")
+    if match.group("quote") == '"':
+        body = _powershell_here_body(body)
+    protected = "".join(
+        _ARGUMENT_GUARD + char if char in _SHELL_MARKED_PUNCTUATION else char
+        for char in body
+    )
+    return shlex.quote(protected), match.end()
+
+
+def _powershell_block_comment(command: str, position: int) -> tuple[str, int] | None:
+    """Replace a PowerShell block comment with whitespace, or return None.
+
+    Raises:
+        HookInputError: A block comment is not closed.
+    """
+    if not command.startswith("<#", position):
+        return None
+    end = command.find("#>", position + len("<#"))
+    if end == -1:
+        raise HookInputError(HookInputIssue.COMMAND_SYNTAX)
+    return " ", end + len("#>")
+
+
+def _shell_special_piece(
+    command: str,
+    position: int,
+    *,
+    quote: str,
+    escape: str,
+    escaped: bool,
+    result: list[str],
+) -> tuple[str, int] | None:
+    """Encode a here-string or remove a block comment or line continuation."""
+    end = _continuation_end(
+        command, position, quote=quote, escape=escape, escaped=escaped
+    )
+    if end is not None:
+        return "", end
+    if escaped:
+        return None
+    character = command[position]
+    doubled_quote = (
+        escape == "`" and quote != "" and command.startswith(quote + quote, position)
+    )
+    if doubled_quote:
+        return quote + escape + quote + quote, position + len(quote + quote)
+    if escape == "`" and character == "`" and quote != "'":
+        decoded, end = _powershell_escape(command, position)
+        marker = _ARGUMENT_GUARD if decoded in _SHELL_MARKED_PUNCTUATION else ""
+        encoded = "`" + decoded if not quote or decoded in {'"', "`"} else decoded
+        return marker + encoded, end
+    powershell_unquoted = escape == "`" and not quote
+    opens_here_string = powershell_unquoted and character == "@"
+    opens_comment = powershell_unquoted and character == "<" and _shell_boundary(result)
+    if opens_comment:
+        return _powershell_block_comment(command, position)
+    return _encoded_here_string(command, position) if opens_here_string else None
+
+
+def _append_shell_character(
+    result: list[str], character: str, *, quote: str, escape: str, escaped: bool
+) -> None:
+    """Keep quoted operators distinct and mark unquoted newline separators."""
+    literal_comma = character == "," and escape == "\\"
+    literal_operator = character in _SHELL_MARKED_PUNCTUATION and (
+        quote or escaped or literal_comma
+    )
+    if literal_operator:
+        if escaped and not quote:
+            result.insert(len(result) - 1, _ARGUMENT_GUARD)
+        else:
+            result.append(_ARGUMENT_GUARD)
+    newline_separator = character == "\n" and not quote and not escaped
+    result.append(";" if newline_separator else character)
+
+
+def _without_shell_comments(command: str, *, escape: str) -> str:
+    """Keep shell arguments distinct from operators and remove unquoted comments."""
+    if _ARGUMENT_GUARD in command:
+        raise HookInputError(HookInputIssue.COMMAND_SYNTAX)
+    result: list[str] = []
+    quote = ""
+    escaped = False
+    comment = False
+    position = 0
+    while position < len(command):
+        character = command[position]
+        if comment and character not in "\r\n":
+            position += 1
+            continue
+        comment = False
+        if _starts_shell_comment(
+            character, quote=quote, escape=escape, escaped=escaped, result=result
+        ):
+            comment = True
+            position += 1
+            continue
+        special = _shell_special_piece(
+            command,
+            position,
+            quote=quote,
+            escape=escape,
+            escaped=escaped,
+            result=result,
+        )
+        if special is not None:
+            encoded, position = special
+            result.extend(encoded)
+            continue
+        _append_shell_character(
+            result, character, quote=quote, escape=escape, escaped=escaped
+        )
+        quote, escaped = _shell_quote_state(
+            character, quote=quote, escape=escape, escaped=escaped
+        )
+        position += 1
+    return "".join(result)
+
+
+def _shell_operator_parts(token: str) -> Iterator[str]:
+    """Split adjacent unquoted operators without splitting literal arguments."""
+    if not token or any(char not in _SHELL_PUNCTUATION for char in token):
+        yield token
+        return
+    while token:
+        operator = next(
+            (item for item in _SHELL_COMPOUND_OPERATORS if token.startswith(item)),
+            token[0],
+        )
+        yield operator
+        token = token[len(operator) :]
+
+
+def _shell_tokens(lexer: shlex.shlex) -> Iterator[str]:
+    """Yield shell tokens with adjacent operators split into distinct tokens."""
+    for token in lexer:
+        yield from _shell_operator_parts(token)
+
+
+def _shell_lexer(command: str, *, escape: str) -> shlex.shlex:
+    """Configure a lexer for the selected shell's literal quoting."""
+    text = _without_shell_comments(command, escape=escape)
+    lexer = shlex.shlex(text, posix=True, punctuation_chars=";&|(){}<>")
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    lexer.escape = escape
+    if escape == "^":
+        lexer.quotes = '"'
+        lexer.escapedquotes = ""
+    return lexer
+
+
+def _shell_segments(command: str, *, escape: str) -> tuple[tuple[str, ...], ...]:
+    """Split literal shell commands while preserving quoted arguments.
+
+    Raises:
+        HookInputError: Shell quoting cannot be safely inspected.
+    """
+    lexer = _shell_lexer(command, escape=escape)
+    segments: list[tuple[str, ...]] = []
+    tokens: list[str] = []
+    try:
+        for token in _shell_tokens(lexer):
+            if token and all(character in _SHELL_BREAKS for character in token):
+                if tokens:
+                    segments.append(tuple(tokens))
+                    tokens.clear()
+            else:
+                tokens.append(token)
+    except ValueError as error:
+        raise HookInputError(HookInputIssue.COMMAND_SYNTAX) from error
+    if tokens:
+        segments.append(tuple(tokens))
+    return tuple(segments)
+
+
+def _literal_shell_segments(
+    tool: str, commands: tuple[str, ...]
+) -> tuple[tuple[str, ...], ...]:
+    """Return bounded literal segments for recognized shell tools."""
+    if tool not in _SHELL_TOOLS:
+        return ()
+    normalized = tuple(map(_visible, commands))
+    if (
+        sum(len(command.casefold()) for command in normalized)
+        > _MAX_SHELL_COMMAND_CHARS
+    ):
+        raise HookInputError(HookInputIssue.COMMAND_SIZE)
+    escape = _shell_escape(tool)
+    segments = tuple(
+        segment
+        for command in normalized
+        for segment in _shell_segments(command, escape=escape)
+    )
+    encoded_size = sum(len(_fold(token)) for segment in segments for token in segment)
+    marker_count = sum(
+        token.count(_ARGUMENT_GUARD) for segment in segments for token in segment
+    )
+    if encoded_size > _MAX_ENCODED_SHELL_CHARS or (
+        encoded_size - marker_count > _MAX_SHELL_COMMAND_CHARS
+    ):
+        raise HookInputError(HookInputIssue.COMMAND_SIZE)
+    if (
+        sum(
+            len(normalize_path(token.replace(_ARGUMENT_GUARD, "")))
+            for segment in segments
+            for token in segment
+        )
+        > _MAX_SHELL_COMMAND_CHARS
+    ):
+        raise HookInputError(HookInputIssue.COMMAND_SIZE)
+    return segments
+
+
+def _literal_segment(segment: tuple[str, ...]) -> str:
+    """Preserve token boundaries and stop recognizing options after ``--``."""
+    tokens: list[str] = []
+    after_terminator = False
+    for token in segment:
+        word = _fold(token)
+        encoded = _ARGUMENT_GUARD + word if after_terminator else word
+        if word == "--":
+            after_terminator = True
+        tokens.append(_TOKEN_WHITESPACE.sub(_ARGUMENT_GUARD, encoded))
+    return " ".join(tokens)
+
+
+def _after_env_options(segment: tuple[str, ...], index: int) -> int:
+    """Return the command index after literal ``env`` options and assignments."""
+    while index < len(segment):
+        argument = _fold(segment[index])
+        if argument == "--":
+            return index + 1
+        if argument in _ENV_VALUE_OPTIONS:
+            index += _ENV_VALUE_OPTION_WIDTH
+        elif argument.startswith("-") or _ENV_ASSIGNMENT.match(argument):
+            index += 1
+        else:
+            break
+    return index
+
+
+def _shell_program(segment: tuple[str, ...]) -> tuple[str, int]:
+    """Return the program and its index after recognized literal prefixes."""
+    index = 0
+    while index < len(segment):
+        word = _fold(segment[index])
+        if _ENV_ASSIGNMENT.match(word):
+            index += 1
+            continue
+        program = word.replace("\\", "/").rsplit("/", 1)[-1]
+        program = program.removesuffix(".exe")
+        if program == "env":
+            index = _after_env_options(segment, index + 1)
+        elif program == "command" and (
+            index + 1 == len(segment) or _fold(segment[index + 1]) != "-v"
+        ):
+            index += 1
+            if index < len(segment) and _fold(segment[index]) in {"-p", "--"}:
+                index += 1
+        else:
+            return program, index
+    return "", len(segment)
+
+
+def _short_option_suffix(
+    argument: str, option: str, *, value_options: frozenset[str]
+) -> str | None:
+    """Return the value attached to an option in a short-option cluster."""
+    if not argument.startswith("-") or argument.startswith("--"):
+        return None
+    for index, flag in enumerate(argument[1:], start=1):
+        if flag == option:
+            return argument[index + 1 :]
+        if flag in value_options or not (
+            flag.isascii() and (flag.isalnum() or flag in "#:")
+        ):
+            break
+    return None
+
+
+def _downloader_writes(program: str, arguments: tuple[str, ...]) -> bool:
+    """Recognize downloader output, including wget's default file download."""
+    if program == "wget":
+        options = _DOWNLOADER_OUTPUT_OPTIONS | _WGET_OUTPUT_OPTIONS
+        short_options = ("o", "O", "a")
+        value_options = _WGET_VALUE_OPTIONS
+    else:
+        options = _DOWNLOADER_OUTPUT_OPTIONS | _CURL_OUTPUT_OPTIONS
+        short_options = ("o", "O", "c", "D")
+        value_options = _CURL_VALUE_OPTIONS
+    explicit_output = any(
+        _fold(argument.partition("=")[0]) in options
+        or any(
+            _short_option_suffix(argument, option, value_options=value_options)
+            is not None
+            for option in short_options
+        )
+        for argument in arguments
+    )
+    return (
+        explicit_output
+        or (program == "curl" and any(_curl_write_out_paths(arguments)))
+        or (
+            program == "wget"
+            and not any(_fold(argument) in _WGET_NO_DOWNLOAD for argument in arguments)
+        )
+    )
+
+
+def _shell_writer(segment: tuple[str, ...]) -> bool:
+    """Identify a common literal writer at the start of a shell segment."""
+    program, index = _shell_program(segment)
+    arguments = segment[index + 1 :]
+    if program in _SHELL_FILE_WRITERS:
+        return True
+    if program in {"sed", "perl"}:
+        return any(_IN_PLACE_OPTION.fullmatch(_fold(arg)) for arg in arguments)
+    return program in {"curl", "wget"} and _downloader_writes(program, arguments)
+
+
+def _new_item_option(option: str) -> str:
+    """Resolve unambiguous PowerShell parameter abbreviations."""
+    if option in _NEW_ITEM_PARAMETERS:
+        return option
+    matches = [name for name in _NEW_ITEM_PARAMETERS if name.startswith(option)]
+    return matches[0] if len(matches) == 1 else option
+
+
+def _new_item_options(
+    arguments: tuple[str, ...],
+) -> tuple[tuple[str, str], ...] | None:
+    """Return recognized PowerShell argument pairs, or None for a missing value."""
+    pairs: list[tuple[str, str]] = []
+    index = 0
+    while index < len(arguments):
+        argument = _fold(arguments[index])
+        option, separator, value = argument.partition(":")
+        if not argument.startswith("-"):
+            option, separator, value = "", "", argument
+        else:
+            option = _new_item_option(option)
+        if option in _NEW_ITEM_VALUE_OPTIONS and not separator:
+            index += 1
+            if index == len(arguments):
+                return None
+            value = _fold(arguments[index])
+        pairs.append((option, value))
+        index += 1
+    return tuple(pairs)
+
+
+def _new_item_combined_paths(arguments: tuple[str, ...]) -> Iterator[str]:
+    """Yield bounded destinations formed from PowerShell path and name arguments."""
+    pairs = _new_item_options(arguments)
+    if pairs is None:
+        return
+    names = [value for option, value in pairs if option == "-name" and value]
+    if len(names) != 1:
+        return
+    name = names[0].replace(_ARGUMENT_GUARD, "")
+    size = 0
+    parents = (
+        parent
+        for option, value in pairs
+        if option in {"", "-path"} and value
+        for parent in dict.fromkeys((value, *_UNGUARDED_COMMA.split(value)))
+        if parent
+    )
+    for parent in parents:
+        size += len(parent) + len(name) + 1
+        if size > _MAX_SHELL_COMMAND_CHARS:
+            raise HookInputError(HookInputIssue.COMMAND_SIZE)
+        yield normalize_path(f"{parent.replace(_ARGUMENT_GUARD, '')}/{name}")
+
+
+def _new_item_creates_file(arguments: tuple[str, ...]) -> bool:
+    """Recognize unambiguous literal PowerShell file creation."""
+    pairs = _new_item_options(arguments)
+    if pairs is None:
+        return False
+    if any(option == "-force" for option, _ in pairs):
+        return False
+    types = tuple(value for option, value in pairs if option in {"-itemtype", "-type"})
+    return types == ("file",) and all(
+        not option.startswith("-")
+        or option in _NEW_ITEM_VALUE_OPTIONS
+        or option in _NEW_ITEM_SWITCH_OPTIONS
+        for option, _ in pairs
+    )
+
+
+def _directory_shell_writer(segment: tuple[str, ...]) -> bool:
+    """Recognize shell operations that can create or mutate directories."""
+    program, index = _shell_program(segment)
+    if program in {"new-item", "ni"} and _new_item_creates_file(segment[index + 1 :]):
+        return False
+    if program in _SHELL_DIRECTORY_WRITERS:
+        return True
+    if program not in {"curl", "wget"} or not _shell_writer(segment):
+        return False
+    arguments = segment[index + 1 :]
+    if "--" in arguments:
+        arguments = arguments[: arguments.index("--")]
+    if program == "curl":
+        return any(_fold(argument) == "--create-dirs" for argument in arguments)
+    return _wget_directory_layout(arguments) or any(
+        _fold(argument.partition("=")[0]) == "--directory-prefix"
+        or _short_option_suffix(argument, "P", value_options=_WGET_VALUE_OPTIONS)
+        is not None
+        for argument in arguments
+    )
+
+
+def _downloader_outputs(token: str, program: str) -> Iterator[str]:
+    """Yield paths attached to clustered downloader output options."""
+    if program == "wget":
+        options = ("o", "O", "a", "P")
+        value_options = _WGET_VALUE_OPTIONS
+    else:
+        options = ("o", "c", "D")
+        value_options = _CURL_VALUE_OPTIONS
+    for option in options:
+        if suffix := _short_option_suffix(token, option, value_options=value_options):
+            yield normalize_path(suffix)
+
+
+def _curl_write_out_value(option: str, following: str) -> str:
+    """Return a literal curl write-out value, or an empty string."""
+    if option == "--write-out":
+        return following
+    if option.startswith("--write-out="):
+        return option.removeprefix("--write-out=")
+    suffix = _short_option_suffix(option, "w", value_options=_CURL_VALUE_OPTIONS)
+    return "" if suffix is None else suffix or following
+
+
+def _curl_write_out_paths(arguments: tuple[str, ...]) -> Iterator[str]:
+    """Yield literal filenames from curl's write-out format arguments."""
+    for index, token in enumerate(arguments):
+        option = token.replace(_ARGUMENT_GUARD, "")
+        if option == "--":
+            break
+        following = arguments[index + 1] if index + 1 < len(arguments) else ""
+        value = _curl_write_out_value(option, following).replace(_ARGUMENT_GUARD, "")
+        if not value.startswith("@"):
+            for match in _CURL_WRITE_OUT_FILE.finditer(value):
+                yield match.group(1).removeprefix(">>")
+
+
+def _download_filename(url: str, *, program: str) -> str:
+    """Derive the local name used by a literal remote-name download."""
+    try:
+        filename = posixpath.basename(urlsplit(url).path)
+    except ValueError as error:
+        raise HookInputError(HookInputIssue.COMMAND_SYNTAX) from error
+    return filename or ("index.html" if program == "wget" else "")
+
+
+def _remote_downloads(program: str, arguments: tuple[str, ...]) -> bool:
+    """Return whether a downloader derives local filenames from URLs."""
+    if program == "curl":
+        return any(
+            _fold(argument) in {"--remote-name", "--remote-name-all"}
+            or _short_option_suffix(argument, "O", value_options=_CURL_VALUE_OPTIONS)
+            is not None
+            for argument in arguments
+        )
+    return program == "wget" and not any(
+        _fold(argument) in _WGET_NO_DOWNLOAD
+        or _fold(argument.partition("=")[0]) == "--output-document"
+        or _short_option_suffix(argument, "O", value_options=_WGET_VALUE_OPTIONS)
+        is not None
+        for argument in arguments
+    )
+
+
+def _wget_directory_layout(arguments: tuple[str, ...]) -> bool:
+    """Recognize wget options that can create a remote directory hierarchy."""
+    return any(
+        _fold(argument) in _WGET_DIRECTORY_OPTIONS
+        or any(
+            _short_option_suffix(argument, flag, value_options=_WGET_VALUE_OPTIONS)
+            is not None
+            for flag in ("m", "p", "r", "x")
+        )
+        for argument in arguments
+    )
+
+
+def _wget_hierarchical_paths(arguments: tuple[str, ...]) -> Iterator[str]:
+    """Conservatively check URL paths when wget can retain directories."""
+    if not _wget_directory_layout(arguments):
+        return
+    for token in arguments:
+        literal = token.replace(_ARGUMENT_GUARD, "")
+        if literal.casefold().startswith(_REMOTE_URL_PREFIXES):
+            yield normalize_path(literal)
+
+
+def _writer_argument_paths(
+    token: str, *, program: str, download: bool, after_terminator: bool
+) -> Iterator[str]:
+    """Yield paths associated with one decoded writer argument."""
+    literal = token.replace(_ARGUMENT_GUARD, "")
+    downloader = program in {"curl", "wget"}
+    if downloader and literal.casefold().startswith(_REMOTE_URL_PREFIXES):
+        if download:
+            yield normalize_path(_download_filename(literal, program=program))
+        return
+    if literal.startswith("-") and not after_terminator:
+        if downloader:
+            yield from _downloader_outputs(literal, program)
+        _, separator, value = literal.partition("=")
+        if not separator:
+            _, _, value = literal.partition(":")
+        yield normalize_path(value)
+        return
+    yield normalize_path(literal)
+    yield from (
+        normalize_path(part.replace(_ARGUMENT_GUARD, ""))
+        for part in _TOKEN_PARTS.split(token)
+    )
+
+
+def _writer_paths(segment: tuple[str, ...]) -> Iterator[str]:
+    """Yield literal paths named in a recognized writer invocation."""
+    program, index = _shell_program(segment)
+    arguments = segment[index + 1 :]
+    download = _remote_downloads(program, arguments)
+    if program in {"new-item", "ni"}:
+        yield from _new_item_combined_paths(arguments)
+    if program == "curl":
+        yield from (normalize_path(path) for path in _curl_write_out_paths(arguments))
+    if program == "wget" and download:
+        yield from _wget_hierarchical_paths(arguments)
+    after_terminator = False
+    for token in arguments:
+        literal = token.replace(_ARGUMENT_GUARD, "")
+        if literal == "--" and not after_terminator:
+            after_terminator = True
+            continue
+        yield from _writer_argument_paths(
+            token,
+            program=program,
+            download=download,
+            after_terminator=after_terminator,
+        )
+
+
+def _shell_operands(segment: tuple[str, ...]) -> tuple[str, ...]:
+    """Return shell operands without input or output redirections."""
+    operands: list[str] = []
+    skip_target = False
+    for token in segment:
+        if skip_target:
+            skip_target = False
+        elif token in _SHELL_REDIRECTS or token in {"<", "<<", "<<<"}:
+            skip_target = True
+        else:
+            operands.append(token)
+    return tuple(operands)
+
+
+def _write_segment_paths(segment: tuple[str, ...]) -> Iterator[str]:
+    """Yield paths named by a literal shell writer or output redirection."""
+    invocation = _shell_operands(segment)
+    if _shell_writer(invocation):
+        yield from _writer_paths(invocation)
+    for index, token in enumerate(segment[:-1]):
+        if token in _SHELL_REDIRECTS:
+            yield normalize_path(segment[index + 1].replace(_ARGUMENT_GUARD, ""))
+
+
+def _directory_segment_paths(segment: tuple[str, ...]) -> Iterator[str]:
+    """Yield directory-capable writer operands, excluding redirections."""
+    invocation = _shell_operands(segment)
+    if _directory_shell_writer(invocation):
+        yield from _writer_paths(invocation)
+
+
+def _write_paths(
+    *,
+    tool: str,
+    commands: tuple[str, ...],
+    paths: tuple[str, ...],
+    segments: tuple[tuple[str, ...], ...],
+) -> tuple[str, ...]:
+    """Return paths named by known file writes or literal shell mutations."""
+    if tool in _FILE_EDITOR_TOOLS and tuple(map(_fold, commands)) == ("view",):
+        return ()
+    if tool in _FILE_WRITE_TOOLS:
+        return paths
+    if tool not in _SHELL_TOOLS:
+        return ()
+    return tuple(
+        dict.fromkeys(
+            path
+            for segment in segments
+            for path in _write_segment_paths(segment)
+            if path
+        )
+    )
+
+
+def _directory_write_paths(
+    *,
+    tool: str,
+    paths: tuple[str, ...],
+    segments: tuple[tuple[str, ...], ...],
+) -> tuple[str, ...]:
+    """Return paths in operations that can create or move directories."""
+    if tool in _DIRECTORY_WRITE_TOOLS:
+        return paths
+    if tool not in _SHELL_TOOLS:
+        return ()
+    return tuple(
+        dict.fromkeys(
+            path
+            for segment in segments
+            for path in _directory_segment_paths(segment)
+            if path
+        )
+    )
+
+
+def _cwd_variant(path: str, *, directory: str, prefix: str) -> tuple[str, int] | None:
+    """Return one lexical cwd variant and its budget cost, when applicable."""
+    if not path:
+        return None
+    absolute = posixpath.isabs(path) or re.match(r"^[a-z]:/", path) is not None
+    if absolute:
+        if not path.startswith(prefix):
+            return None
+        relative = path[len(prefix) :]
+        return relative, len(relative)
+    return normalize_path(f"{directory}/{path}"), len(directory) + 1 + len(path)
+
+
+def _cwd_write_paths(paths: tuple[str, ...], cwd: str | None) -> tuple[str, ...]:
+    """Add lexical cwd and relative variants without resolving filesystem links."""
+    if cwd is None:
+        return paths
+    directory = normalize_path(cwd)
+    if not directory:
+        return paths
+    candidates = dict.fromkeys(paths)
+    length = 0
+    prefix = f"{directory.rstrip('/')}/"
+    for path in paths:
+        variant = _cwd_variant(path, directory=directory, prefix=prefix)
+        if variant is None:
+            continue
+        candidate, cost = variant
+        length += cost
+        if length > _MAX_PATH_CHARS:
+            raise HookInputError(HookInputIssue.RELATIVE_PATH_SIZE)
+        candidates[candidate] = None
+    return tuple(candidates)
+
+
+def _has_git_marker(directory: Path) -> bool:
+    """Return whether ``directory`` contains a Git checkout marker."""
+    try:
+        (directory / ".git").stat()
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return True
+
+
+def _checkout_root(cwd: str | None) -> str | None:
+    """Return the nearby lexical Git checkout root, when a marker is found."""
+    if cwd is None or not Path(cwd).is_absolute():
+        return None
+    directory = Path(cwd)
+    for _ in range(_MAX_REPOSITORY_ANCESTORS):
+        if _has_git_marker(directory):
+            return normalize_path(str(directory))
+        parent = directory.parent
+        if parent == directory:
+            return None
+        directory = parent
+    return None
+
+
+def _repository_write_paths(
+    paths: tuple[str, ...], root: str | None
+) -> tuple[str, ...]:
+    """Add Git-root-relative write paths when a nearby checkout root is identifiable."""
+    if not paths or root is None:
+        return paths
+    prefix = f"{root.rstrip('/')}/"
+    candidates = dict.fromkeys(paths)
+    length = 0
+    for path in paths:
+        if path.startswith(prefix):
+            relative = path[len(prefix) :]
+            length += len(relative)
+            if length > _MAX_PATH_CHARS:
+                raise HookInputError(HookInputIssue.RELATIVE_PATH_SIZE)
+            candidates[relative] = None
+    return tuple(candidates)
 
 
 def _children(
@@ -415,10 +1508,14 @@ def extract_call(payload: dict[str, object]) -> ToolCall | None:
 
 
 def _rule_matches(
+    *,
     rule: Rule,
     tool: str,
     views: tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]],
+    literal_segments: tuple[str, ...],
     paths: tuple[str, ...],
+    write_paths: tuple[str, ...],
+    directory_paths: tuple[str, ...],
 ) -> bool:
     """Test one rule against the view that its target names."""
     if rule.tools is not None and not rule.tools.fullmatch(tool):
@@ -428,14 +1525,17 @@ def _rule_matches(
         "tool": (tool,),
         "command": wholes,
         "segment": segments,
+        "literal-segment": literal_segments,
         "path": paths,
+        "write-path": write_paths,
+        "directory-write-path": directory_paths,
     }[rule.target]
     return any(rule.pattern.search(candidate) for candidate in candidates)
 
 
-def _inside(cwd: str | None, root: str) -> bool:
+def _inside(cwd: str | None, root: str | None) -> bool:
     """Match existing absolute directories, resolving symlinks before scoping."""
-    if cwd is None:
+    if cwd is None or not root:
         return False
     base = Path(root)
     here = Path(cwd)
@@ -459,10 +1559,22 @@ def _in_scope(rule: Rule, cwd: str | None, environ: Mapping[str, str]) -> bool:
     and ``except_in`` rules stay active.
     """
     if rule.only_in is not None:
-        return _inside(cwd, environ.get(rule.only_in, ""))
+        return _inside(cwd, environ.get(rule.only_in))
     if rule.except_in is not None:
-        return not _inside(cwd, environ.get(rule.except_in, ""))
+        return not _inside(cwd, environ.get(rule.except_in))
     return True
+
+
+def _bounded_named_paths(call: ToolCall) -> tuple[str, ...]:
+    """Return normalized named paths or reject an oversized input."""
+    path_size = sum(len(_fold(path)) for path in call.paths)
+    cwd_size = len(_fold(call.cwd)) if call.cwd is not None else 0
+    if path_size + cwd_size > _MAX_PATH_CHARS:
+        raise HookInputError(HookInputIssue.PATH_SIZE)
+    named = tuple(filter(None, (normalize_path(path) for path in call.paths)))
+    if sum(map(len, named)) + cwd_size > _MAX_PATH_CHARS:
+        raise HookInputError(HookInputIssue.PATH_SIZE)
+    return named
 
 
 def evaluate(
@@ -482,14 +1594,46 @@ def evaluate(
     """
     scope = os.environ if environ is None else environ
     tool = _fold(call.tool_name).strip()
-    views = command_views(call.commands)
+    named = _bounded_named_paths(call)
+    shell_segments = _literal_shell_segments(tool, call.commands)
+    views = command_views(call.commands, tool=tool)
     _, _, tokens = views
-    named = (normalize_path(path) for path in call.paths)
-    paths = tuple(dict.fromkeys([*filter(None, named), *tokens]))
+    paths = tuple(dict.fromkeys([*named, *tokens]))
+    original_writes = _write_paths(
+        tool=tool, commands=call.commands, paths=paths, segments=shell_segments
+    )
+    if (
+        tool in _SHELL_TOOLS
+        and sum(map(len, original_writes)) > _MAX_SHELL_COMMAND_CHARS
+    ):
+        raise HookInputError(HookInputIssue.COMMAND_SIZE)
+    directory_writes = _directory_write_paths(
+        tool=tool, paths=paths, segments=shell_segments
+    )
+    write_paths = _cwd_write_paths(original_writes, call.cwd)
+    directory_paths = _cwd_write_paths(directory_writes, call.cwd)
+    root = _checkout_root(call.cwd) if write_paths else None
+    write_paths = _repository_write_paths(write_paths, root)
+    directory_paths = _repository_write_paths(directory_paths, root)
+    original_set = set(original_writes) | set(directory_writes)
+    generated = set(write_paths) | set(directory_paths)
+    generated_size = sum(len(path) for path in generated if path not in original_set)
+    if generated_size > _MAX_PATH_CHARS:
+        raise HookInputError(HookInputIssue.RELATIVE_PATH_SIZE)
+    literal_segments = tuple(_literal_segment(segment) for segment in shell_segments)
     matched = [
         rule
         for rule in policy.rules
-        if _in_scope(rule, call.cwd, scope) and _rule_matches(rule, tool, views, paths)
+        if _in_scope(rule, call.cwd, scope)
+        and _rule_matches(
+            rule=rule,
+            tool=tool,
+            views=views,
+            literal_segments=literal_segments,
+            paths=paths,
+            write_paths=write_paths,
+            directory_paths=directory_paths,
+        )
     ]
     for outcome in _DECISIONS:
         chosen = [rule for rule in matched if rule.decision == outcome]
@@ -501,7 +1645,7 @@ def evaluate(
                     f"{rule.identifier}: {rule.reason}" for rule in chosen
                 ),
             )
-    return Decision(decision=_ALLOW, rule_ids=(), reason="")
+    return Decision(decision=_ALLOW, rule_ids=())
 
 
 def render(decision: Decision, runtime: str) -> str | None:
@@ -890,6 +2034,9 @@ def run_hook(
         payload = parse_payload(raw)
         selected = detect_runtime(payload, runtime)
         call = extract_call(payload)
+        if call is None:
+            return 0
+        decision = evaluate(policy, call)
     except (
         OSError,
         UnicodeError,
@@ -898,9 +2045,6 @@ def run_hook(
         RecursionError,
     ) as error:
         return _fail(mode, str(error), stderr)
-    if call is None:
-        return 0
-    decision = evaluate(policy, call)
     if audit_log is not None:
         _write_audit(
             audit_log,
@@ -951,10 +2095,10 @@ def run_explain(
     """
     try:
         policy = load_policy(policy_path)
+        decision = evaluate(policy, call)
     except (OSError, UnicodeError, ValueError, HookInputTypeError) as error:
         stderr.write(f"{policy_path}: {error}\n")
         return _EXIT_USAGE
-    decision = evaluate(policy, call)
     if decision.decision == _ALLOW:
         stdout.write("allow\n")
         return 0

@@ -94,7 +94,9 @@ def _principal_key(scope: Scope) -> str | None:
     if not isinstance(user, BaseUser):
         return None
     try:
-        identity = user.identity if user.is_authenticated else ""
+        if not user.is_authenticated:
+            return None
+        identity = user.identity
     except NotImplementedError:
         return None
     return f"principal:{identity}" if identity else None

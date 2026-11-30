@@ -117,7 +117,8 @@ ALTER ROLE "<app-identity>" SET statement_timeout = '30s';
 # compose.yaml
 services:
   postgres:
-    image: postgres:17
+    # Pin the reviewed patch release and its index digest; update both together.
+    image: postgres:18.7@sha256:c699303802144847d238196173655dbbecf7a96aeca1565f2b02eb671a1f0b6b
     environment:
       POSTGRES_DB: app
       POSTGRES_USER: app
@@ -167,10 +168,20 @@ async def create_item(session: Session) -> None:
 the response is sent (FastAPI's default dependency scope); use
 `Depends(database.session, scope="function")` to release the connection before
 the response. Sessions never commit implicitly. `transaction` commits when its
-block completes and otherwise rolls back once and re-raises the original error,
-including commit failures and cancellation. Sessions use
-`expire_on_commit=False`, so loaded attributes stay readable after commit. Use
-`database.sessions()` for work outside requests.
+block completes and otherwise attempts rollback once and re-raises the same
+original exception object, including commit failures and cancellation. If rollback
+also fails, the primary exception still propagates. The helper emits one stdlib
+`logging` warning on `platform_kit_runtime.application.database` with
+`event: runtime.database_rollback_failed` and the secondary failure's class name
+in `error_type` on both the log record and the configured JSON console output.
+The console accepts this field only from runtime loggers and applies its existing
+bounded-identifier validation (`unknown` for invalid values). The helper never
+logs exception messages, tracebacks or session/connection values, which can contain
+credentials. A failed rollback does not certify cleanup; the caller still owns and
+closes the session.
+
+Sessions use `expire_on_commit=False`, so loaded attributes stay readable after
+commit. Use `database.sessions()` for work outside requests.
 
 ## Readiness and shutdown
 

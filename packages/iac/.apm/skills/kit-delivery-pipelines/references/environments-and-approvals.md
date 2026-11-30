@@ -32,7 +32,7 @@ Pro, Team, or Enterprise.
 | Kind | Put here | Never put here |
 | --- | --- | --- |
 | Environment variables (`vars`) | client ID, tenant ID, subscription ID, resource group, app name, canary weights, URLs | anything that grants access by itself |
-| Environment secrets | the rare credential that has no federated alternative (third-party API keys used during deploy) | cloud credentials when OIDC is possible |
+| Environment secrets | the rare credential that has no federated alternative (third-party API keys used during deploy) | Azure credentials when OIDC is possible |
 | Repository or organization secrets | values that every environment may read | production-only credentials |
 
 Identifiers such as the Entra client ID are not secrets: they cannot be used
@@ -108,10 +108,11 @@ environments template.
 - [ ] One environment per target, with branch rules limited to the trunk.
 - [ ] Production has required reviewers, self-review prevention, and no
       administrator bypass.
-- [ ] Every cloud login uses OIDC with an environment subject; no cloud
-      secrets or publish profiles exist in the repository or environment.
+- [ ] Every Azure login uses OIDC with an environment subject; no client
+      secrets, `AZURE_CREDENTIALS` JSON, or publish profiles exist in the
+      repository or environment.
 - [ ] Each environment has its own identity with an app-scoped role.
-- [ ] `id-token: write` appears only on jobs that log in to the cloud or
+- [ ] `id-token: write` appears only on jobs that log in to Azure or
       attest.
 - [ ] Environment settings match the environments template, and changes to
       them are reviewed.

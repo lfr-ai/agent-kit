@@ -19,8 +19,8 @@
 
 - Add a `concurrency:` group keyed by workflow and ref for pull request
   validation with `cancel-in-progress: true` so superseded pushes stop.
-- For deployments, use a group per environment with `cancel-in-progress: false`
-  so a running deployment is never interrupted halfway.
+- For deployments, use a group per environment and leave `cancel-in-progress`
+  unset (default `false`) so a running deployment is never interrupted halfway.
 
 ```yaml
 concurrency:

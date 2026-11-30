@@ -11,6 +11,7 @@ _FILES = (
     ".github/CODEOWNERS",
     ".github/maintainers.json",
     ".github/workflows/toolkit-ci.yml",
+    ".github/workflows/toolkit-pr-title.yml",
     ".github/workflows/toolkit-release.yml",
     ".github/workflows/security-codeql.yml",
     ".github/workflows/security-dependency-audit.yml",
@@ -21,6 +22,7 @@ _FILES = (
     ".github/workflows/delivery-bicep-check.yml",
     ".github/workflows/delivery-terraform-check.yml",
     ".github/workflows/delivery-azure-deploy.yml",
+    ".github/workflows/delivery-existing-container-app.yml",
     "packages/delivery/actions/python-check/action.yml",
     ".github/rulesets/main.json",
     ".github/rulesets/release-tags.json",
@@ -63,7 +65,9 @@ def governed_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (tmp_path / ".github/CODEOWNERS").write_text("* @example-owner\n", encoding="utf-8")
     intake = tmp_path / ".github/ISSUE_TEMPLATE/config.yml"
     intake.write_text(
-        intake.read_text().replace("lfr-ai/agent-kit", "example-owner/agent-kit"),
+        intake.read_text(encoding="utf-8").replace(
+            "lfr-ai/agent-kit", "example-owner/agent-kit"
+        ),
         encoding="utf-8",
     )
     return tmp_path
@@ -98,7 +102,7 @@ def test_approved_governance_contract_passes(governed_root: Path) -> None:
             "uses: $/packages/delivery/actions/python-check",
             "continue-on-error: true\n        uses: $/packages/delivery/actions/python-check",
         ),
-        ('uv-version: "0.13.3"', 'uv-version: "0.13.3"\n          task: help'),
+        ('uv-version: "0.13.8"', 'uv-version: "0.13.8"\n          task: help'),
     ],
 )
 def test_toolkit_delivery_check_cannot_be_retargeted_or_skipped(
@@ -115,7 +119,7 @@ def test_source_bound_action_is_itself_inspected(governed_root: Path) -> None:
     path = governed_root / "packages/delivery/actions/python-check/action.yml"
     text = path.read_text(encoding="utf-8")
     path.write_text(
-        text.replace("1c37ad07a6a961277cf70c0d37d6f313000f5884", "main"),
+        text.replace("68559e99cc807c1eb7e9238fd43a15bba460eec2", "main"),
         encoding="utf-8",
     )
     assert any("immutable full commit SHA" in item for item in check(governed_root))
@@ -134,6 +138,7 @@ def test_missing_source_bound_action_fails(governed_root: Path) -> None:
         "delivery-bicep-check.yml",
         "delivery-terraform-check.yml",
         "delivery-azure-deploy.yml",
+        "delivery-existing-container-app.yml",
     ],
 )
 @pytest.mark.parametrize(
@@ -283,7 +288,7 @@ def test_local_prepublication_setup_is_explicit_not_a_fake_owner(
 ) -> None:
     """No profile is inferred when publication identity is unconfigured."""
     config = governed_root / ".github/maintainers.json"
-    value = json.loads(config.read_text())
+    value = json.loads(config.read_text(encoding="utf-8"))
     value.update(
         repository=None, owners=[], security_contact=None, conduct_contact=None
     )
@@ -307,7 +312,7 @@ def test_local_prepublication_setup_is_explicit_not_a_fake_owner(
 def test_unreviewed_ci_surface_is_rejected(governed_root: Path, change: str) -> None:
     """Mutable action pins and direct expression interpolation cannot silently enter CI."""
     path = governed_root / ".github/workflows/toolkit-ci.yml"
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
     insertion = f"      - {change}\n"
     marker = "      - name: Same check-only gate as task verify"
     assert marker in text
@@ -320,7 +325,9 @@ def test_untrusted_trigger_is_rejected(governed_root: Path) -> None:
     """Privileged PR execution is not an accepted verification trigger."""
     path = governed_root / ".github/workflows/toolkit-ci.yml"
     path.write_text(
-        path.read_text().replace("  pull_request:", "  pull_request_target:"),
+        path.read_text(encoding="utf-8").replace(
+            "  pull_request:", "  pull_request_target:"
+        ),
         encoding="utf-8",
     )
 
@@ -331,7 +338,7 @@ def test_release_needs_manual_environment_gate(governed_root: Path) -> None:
     """A tag alone cannot silently become an unprotected release write."""
     path = governed_root / ".github/workflows/toolkit-release.yml"
     path.write_text(
-        path.read_text().replace("    environment: release\n", ""),
+        path.read_text(encoding="utf-8").replace("    environment: release\n", ""),
         encoding="utf-8",
     )
 
@@ -342,7 +349,7 @@ def test_expanded_release_permission_is_rejected(governed_root: Path) -> None:
     """A publishing job cannot acquire arbitrary additional token permissions."""
     path = governed_root / ".github/workflows/toolkit-release.yml"
     path.write_text(
-        path.read_text().replace(
+        path.read_text(encoding="utf-8").replace(
             "      contents: write", "      issues: write\n      contents: write"
         ),
         encoding="utf-8",
@@ -355,7 +362,9 @@ def test_release_cannot_omit_the_tag_validation(governed_root: Path) -> None:
     """Reusing verification without passing the tag would skip version readiness."""
     path = governed_root / ".github/workflows/toolkit-release.yml"
     path.write_text(
-        path.read_text().replace("      release-tag: ${{ github.ref_name }}\n", ""),
+        path.read_text(encoding="utf-8").replace(
+            "      release-tag: ${{ github.ref_name }}\n", ""
+        ),
         encoding="utf-8",
     )
 
@@ -368,7 +377,7 @@ def test_release_cannot_automatically_publish_stable_artifacts(
     """The early-adoption release contract requires an operator-reviewed draft."""
     path = governed_root / ".github/workflows/toolkit-release.yml"
     path.write_text(
-        path.read_text().replace("--draft ", ""),
+        path.read_text(encoding="utf-8").replace("--draft ", ""),
         encoding="utf-8",
     )
 
@@ -380,7 +389,7 @@ def test_release_attestation_must_cover_checksums_and_stay_pinned(
 ) -> None:
     """Provenance cannot silently drop SHA256SUMS or float to a mutable ref."""
     path = governed_root / ".github/workflows/toolkit-release.yml"
-    original = path.read_text()
+    original = path.read_text(encoding="utf-8")
     assert not any("attest" in item for item in check(governed_root))
     assert "            artifacts/SHA256SUMS\n" in original
 
@@ -411,7 +420,7 @@ def test_release_attestation_cannot_be_skipped_or_allowed_to_fail(
     """A present but non-enforcing attest step would publish unattested assets."""
     path = governed_root / ".github/workflows/toolkit-release.yml"
     anchor = "      - name: Attest the verified workflow artifacts\n"
-    original = path.read_text()
+    original = path.read_text(encoding="utf-8")
     assert anchor in original
 
     path.write_text(original.replace(anchor, anchor + bypass), encoding="utf-8")
@@ -422,14 +431,14 @@ def test_release_attestation_cannot_be_skipped_or_allowed_to_fail(
 def test_release_cannot_upload_an_unattested_asset(governed_root: Path) -> None:
     """Every file handed to the draft release must also be an attested subject."""
     path = governed_root / ".github/workflows/toolkit-release.yml"
-    anchor = "artifacts/SHA256SUMS --verify-tag"
-    original = path.read_text()
-    assert anchor in original
+    # Mutate one layout-independent span so line wrapping keeps the test meaningful.
+    anchor = "artifacts/*.zip artifacts/SHA256SUMS"
+    original = path.read_text(encoding="utf-8")
+    assert original.count(anchor) == 1
+    assert not any("attest" in item for item in check(governed_root))
 
     path.write_text(
-        original.replace(
-            anchor, "artifacts/SHA256SUMS artifacts/extra.json --verify-tag"
-        ),
+        original.replace(anchor, f"{anchor} artifacts/extra.json"),
         encoding="utf-8",
     )
 
@@ -439,7 +448,7 @@ def test_release_cannot_upload_an_unattested_asset(governed_root: Path) -> None:
 def test_unknown_maintainer_field_is_not_ignored(governed_root: Path) -> None:
     """Misspelled governance fields must fail rather than appear enforced."""
     path = governed_root / ".github/maintainers.json"
-    value = json.loads(path.read_text())
+    value = json.loads(path.read_text(encoding="utf-8"))
     value["maintainer_profile"] = "unapproved"
     path.write_text(json.dumps(value), encoding="utf-8")
 
@@ -449,7 +458,10 @@ def test_unknown_maintainer_field_is_not_ignored(governed_root: Path) -> None:
 def test_duplicate_workflow_keys_fail(governed_root: Path) -> None:
     """A later duplicate cannot override an earlier workflow permission declaration."""
     path = governed_root / ".github/workflows/toolkit-ci.yml"
-    path.write_text(path.read_text() + "\npermissions: write-all\n", encoding="utf-8")
+    path.write_text(
+        path.read_text(encoding="utf-8") + "\npermissions: write-all\n",
+        encoding="utf-8",
+    )
 
     assert any("duplicate" in item for item in check(governed_root))
 
@@ -458,7 +470,7 @@ def test_release_upload_uses_the_verified_flat_stage(governed_root: Path) -> Non
     """Switching back to multiple source paths would break checksum verification."""
     path = governed_root / ".github/workflows/toolkit-ci.yml"
     path.write_text(
-        path.read_text().replace(
+        path.read_text(encoding="utf-8").replace(
             "path: build/release/*", "path: build/distributions/*"
         ),
         encoding="utf-8",
@@ -484,7 +496,29 @@ def test_release_upload_uses_the_verified_flat_stage(governed_root: Path) -> Non
             '"bypass_actors": [{"actor_id": 5}]',
         ),
         ("main.json", '"Required toolkit checks"', '"verify"'),
+        (
+            "main.json",
+            '"allowed_merge_methods": ["squash"]',
+            '"allowed_merge_methods": ["merge", "squash"]',
+        ),
+        ("main.json", '"alerts_threshold": "errors"', '"alerts_threshold": "none"'),
+        (
+            "main.json",
+            '"security_alerts_threshold": "high_or_higher"',
+            '"security_alerts_threshold": "critical"',
+        ),
+        ("main.json", '{ "type": "required_linear_history" },', ""),
+        ("main.json", '"Conventional pull request title"', '"title"'),
+        ("main.json", '"review_on_push": true', '"review_on_push": false'),
+        (
+            "main.json",
+            '"review_draft_pull_requests": false',
+            '"review_draft_pull_requests": true',
+        ),
+        ("main.json", '"type": "copilot_code_review"', '"type": "removed_review"'),
+        ("main.json", '"type": "code_scanning"', '"type": "removed_scanning"'),
         ("release-tags.json", '{ "type": "update" }', '{ "type": "creation" }'),
+        ("release-tags.json", ', "refs/tags/delivery-v*"', ""),
     ],
 )
 def test_weakened_ruleset_is_rejected(
@@ -492,7 +526,7 @@ def test_weakened_ruleset_is_rejected(
 ) -> None:
     """Importable repository rules cannot silently drop review or tag protection."""
     path = governed_root / ".github/rulesets" / name
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
     assert old in text
     path.write_text(text.replace(old, new), encoding="utf-8")
 
@@ -508,10 +542,62 @@ def test_unreviewed_workflow_file_is_rejected(governed_root: Path) -> None:
     assert any("inventory" in item for item in check(governed_root))
 
 
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("types: [opened, edited, synchronize, reopened]", "types: [opened]"),
+        ("types: [opened, edited, synchronize, reopened]", "types: [edited]"),
+        ("  merge_group:\n", ""),
+        (
+            "  audit:\n    if: github.event_name == 'pull_request'\n",
+            '  audit:\n    if: "false"\n',
+        ),
+        ("    needs: audit\n", ""),
+        ("    needs: audit\n", '    needs: audit\n    if: "false"\n'),
+        ("    needs: audit\n", "    needs: audit\n    if: always()\n"),
+        (
+            "    needs: audit\n",
+            "    needs: audit\n    if: github.event_name == 'merge_group'\n",
+        ),
+        ("    needs: audit\n", "    needs: audit\n    continue-on-error: true\n"),
+        ("  title:\n", "  title:\n    name: Conventional pull request title\n"),
+        ("name: Conventional pull request title", "name: Title"),
+        (
+            "if: always() && github.event_name == 'pull_request'",
+            "if: github.event_name == 'pull_request'",
+        ),
+        ("needs: [audit, title]", "needs: [title]"),
+        ('test "$result" = success', "true"),
+        (" --allowed-prefixes\n", "\n"),
+        (
+            'run: uv run --locked cz check --message "$PR_TITLE"',
+            (
+                "run: uv run --locked cz check --message "
+                '"${{ github.event.pull_request.title }}"'
+            ),
+        ),
+        (
+            "        env:\n          # The untrusted",
+            "        continue-on-error: true\n        env:\n          # The untrusted",
+        ),
+    ],
+)
+def test_weakened_pull_request_title_check_is_rejected(
+    governed_root: Path, old: str, new: str
+) -> None:
+    """Retitled pull requests stay checked, audited, and safe from title injection."""
+    path = governed_root / ".github/workflows/toolkit-pr-title.yml"
+    text = path.read_text(encoding="utf-8")
+    assert old in text
+    path.write_text(text.replace(old, new), encoding="utf-8")
+
+    assert any("toolkit-pr-title.yml" in item for item in check(governed_root))
+
+
 def test_scorecard_cannot_gain_write_permissions(governed_root: Path) -> None:
     """The supply-chain posture job keeps only its reviewed token permissions."""
     path = governed_root / ".github/workflows/security-scorecard.yml"
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
     path.write_text(
         text.replace("      actions: read", "      actions: write"), encoding="utf-8"
     )
@@ -524,7 +610,7 @@ def test_dependency_review_runs_only_on_pull_requests(
 ) -> None:
     """Dependency Review API checks require PR base/head commits."""
     path = governed_root / ".github/workflows/security-dependency-review.yml"
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
     path.write_text(
         text.replace("  pull_request:\n", "  merge_group:\n  pull_request:\n")
     )
@@ -532,26 +618,26 @@ def test_dependency_review_runs_only_on_pull_requests(
     assert any("dependency review" in item for item in check(governed_root))
 
 
+_REVIEW_SCOPES = "fail-on-scopes: runtime, development, unknown"
+
+
 @pytest.mark.parametrize(
-    ("old", "new"),
+    "weakened",
     [
-        ("fail-on-severity: low", "fail-on-severity: high"),
-        ("license-check: true", "license-check: false"),
-        ("vulnerability-check: true", "vulnerability-check: false"),
-        (
-            "fail-on-scopes: runtime, development, unknown",
-            "fail-on-scopes: runtime",
-        ),
+        f"fail-on-severity: high\n          {_REVIEW_SCOPES}",
+        f"license-check: false\n          {_REVIEW_SCOPES}",
+        f"vulnerability-check: false\n          {_REVIEW_SCOPES}",
+        "fail-on-scopes: runtime",
     ],
 )
 def test_dependency_review_cannot_be_weakened(
-    governed_root: Path, old: str, new: str
+    governed_root: Path, weakened: str
 ) -> None:
-    """New PR dependencies are checked for vulnerabilities and licenses in every scope."""
+    """Omitted inputs keep the action's strict defaults; weaker explicit ones fail."""
     path = governed_root / ".github/workflows/security-dependency-review.yml"
-    text = path.read_text()
-    assert old in text
-    path.write_text(text.replace(old, new), encoding="utf-8")
+    text = path.read_text(encoding="utf-8")
+    assert _REVIEW_SCOPES in text
+    path.write_text(text.replace(_REVIEW_SCOPES, weakened, 1), encoding="utf-8")
 
     assert any("every dependency scope" in item for item in check(governed_root))
 
@@ -559,7 +645,7 @@ def test_dependency_review_cannot_be_weakened(
 def test_dependency_audit_precedes_installing_the_lock(governed_root: Path) -> None:
     """Swapping the audit after sync would install unaudited packages first."""
     path = governed_root / ".github/workflows/security-dependency-audit.yml"
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
     audit = "uv run --no-project python scripts/audit_dependencies.py"
     sync = "uv sync --locked\n"
     assert audit in text
@@ -585,7 +671,7 @@ def test_ci_consumers_require_a_successful_audit(
 ) -> None:
     """Every full install must wait for success, not just completion, of the audit."""
     path = governed_root / ".github/workflows/toolkit-ci.yml"
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
     header = f"  {job}:\n"
     text = text.replace(header + "    needs: audit\n", header, 1)
     path.write_text(text.replace(header, header + dependency, 1), encoding="utf-8")
@@ -597,7 +683,9 @@ def test_ci_audit_dependencies_accept_list_syntax(governed_root: Path) -> None:
     """GitHub's string and list forms express the same reviewed dependency."""
     path = governed_root / ".github/workflows/toolkit-ci.yml"
     path.write_text(
-        path.read_text().replace("    needs: audit\n", "    needs: [audit]\n"),
+        path.read_text(encoding="utf-8").replace(
+            "    needs: audit\n", "    needs: [audit]\n"
+        ),
         encoding="utf-8",
     )
 
@@ -611,7 +699,7 @@ def test_ruleset_exclusions_require_review(
 ) -> None:
     """An include pattern is no protection if an exclusion can remove its refs."""
     path = governed_root / ".github/rulesets" / name
-    value = json.loads(path.read_text())
+    value = json.loads(path.read_text(encoding="utf-8"))
     refs = value["conditions"]["ref_name"]
     if exclude is None:
         del refs["exclude"]
@@ -628,7 +716,7 @@ def test_ruleset_review_count_is_the_reviewed_positive_integer(
 ) -> None:
     """Zero, booleans, coercions and unreviewed counts cannot change approval policy."""
     path = governed_root / ".github/rulesets/main.json"
-    value = json.loads(path.read_text())
+    value = json.loads(path.read_text(encoding="utf-8"))
     review = next(rule for rule in value["rules"] if rule["type"] == "pull_request")
     if count is None:
         del review["parameters"]["required_approving_review_count"]
@@ -645,7 +733,7 @@ def test_ruleset_status_checks_require_strictness(
 ) -> None:
     """The required summary must be checked against the current protected branch."""
     path = governed_root / ".github/rulesets/main.json"
-    value = json.loads(path.read_text())
+    value = json.loads(path.read_text(encoding="utf-8"))
     status = next(
         rule for rule in value["rules"] if rule["type"] == "required_status_checks"
     )
@@ -665,7 +753,7 @@ def test_ruleset_rule_inventory_is_closed_and_unique(
 ) -> None:
     """A dictionary projection must not hide duplicate or unreviewed rule entries."""
     path = governed_root / ".github/rulesets" / name
-    value = json.loads(path.read_text())
+    value = json.loads(path.read_text(encoding="utf-8"))
     added = {
         "duplicate": value["rules"][0],
         "unknown": {"type": "unreviewed"},
@@ -683,7 +771,7 @@ def test_dependabot_covers_every_configured_ecosystem(
 ) -> None:
     """JavaScript tooling and the container image are not optional update surfaces."""
     path = governed_root / ".github/dependabot.yml"
-    value = yaml.safe_load(path.read_text())
+    value = yaml.safe_load(path.read_text(encoding="utf-8"))
     value["updates"] = [
         item for item in value["updates"] if item["package-ecosystem"] != ecosystem
     ]
@@ -700,7 +788,7 @@ def test_dependabot_surface_labels_are_declared(
 ) -> None:
     """Each newly covered ecosystem uses the same reviewed label inventory."""
     path = governed_root / ".github/dependabot.yml"
-    value = yaml.safe_load(path.read_text())
+    value = yaml.safe_load(path.read_text(encoding="utf-8"))
     entry = next(
         item for item in value["updates"] if item["package-ecosystem"] == ecosystem
     )
@@ -716,7 +804,7 @@ def test_capability_change_form_requires_declared_labels(
 ) -> None:
     """The capability intake form cannot escape the other forms' label contract."""
     path = governed_root / ".github/ISSUE_TEMPLATE/capability-change.yml"
-    value = yaml.safe_load(path.read_text())
+    value = yaml.safe_load(path.read_text(encoding="utf-8"))
     if labels is None:
         del value["labels"]
     else:
@@ -760,7 +848,7 @@ def test_dependency_audit_wiring_cannot_drift(
 ) -> None:
     """Self-repository calls, scheduled audits, and update coverage stay required."""
     path = governed_root / relative
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
     assert old in text
     path.write_text(text.replace(old, new), encoding="utf-8")
 
@@ -825,7 +913,7 @@ def test_issue_intake_and_release_labels_stay_consistent(
 ) -> None:
     """Public intake cannot reopen blank issues or reference undefined labels."""
     path = governed_root / relative
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
     assert old in text
     path.write_text(text.replace(old, new), encoding="utf-8")
 
@@ -854,7 +942,7 @@ def test_security_contact_link_must_match_the_approved_repository(
 ) -> None:
     """The private reporting link cannot point at a different repository."""
     config = governed_root / ".github/maintainers.json"
-    value = json.loads(config.read_text())
+    value = json.loads(config.read_text(encoding="utf-8"))
     value["repository"] = "example-owner/other-repo"
     config.write_text(json.dumps(value), encoding="utf-8")
 
@@ -866,13 +954,13 @@ def test_security_contact_link_must_match_the_approved_repository(
     [
         ("          version: v11.3.1\n", "", "Codecov"),
         (
-            "fail_ci_if_error: false",
-            "fail_ci_if_error: false\n          skip_validation: true",
+            "flags: python",
+            "flags: python\n          skip_validation: true",
             "Codecov",
         ),
         (
-            "fail_ci_if_error: false",
-            "fail_ci_if_error: false\n          token: ${{ secrets.CODECOV_TOKEN }}",
+            "flags: python",
+            "flags: python\n          token: ${{ secrets.CODECOV_TOKEN }}",
             "Codecov",
         ),
         (
@@ -887,7 +975,7 @@ def test_codecov_upload_stays_pinned_validated_and_tokenless(
 ) -> None:
     """The coverage upload cannot download a floating CLI or store a token."""
     path = governed_root / ".github/workflows/toolkit-ci.yml"
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
     assert old in text
     path.write_text(text.replace(old, new, 1), encoding="utf-8")
 
@@ -897,7 +985,7 @@ def test_codecov_upload_stays_pinned_validated_and_tokenless(
 def test_oidc_permission_is_limited_to_the_upload_job(governed_root: Path) -> None:
     """Project code in the verification matrix never receives an OIDC token."""
     path = governed_root / ".github/workflows/toolkit-ci.yml"
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
     marker = "    runs-on: ${{ matrix.os }}\n    timeout-minutes: 45\n"
     assert marker in text
     path.write_text(
@@ -928,7 +1016,7 @@ def test_required_summary_must_aggregate_every_ci_job(
 ) -> None:
     """A job left out of the required summary could fail without blocking merges."""
     path = governed_root / ".github/workflows/toolkit-ci.yml"
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
     assert old in text
     path.write_text(text.replace(old, new, 1), encoding="utf-8")
 
@@ -938,7 +1026,7 @@ def test_required_summary_must_aggregate_every_ci_job(
 def test_every_step_job_declares_a_timeout(governed_root: Path) -> None:
     """A hung job must not consume the six-hour default runner budget."""
     path = governed_root / ".github/workflows/toolkit-ci.yml"
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
     marker = "    timeout-minutes: 30\n"
     assert marker in text
     path.write_text(text.replace(marker, "", 1), encoding="utf-8")

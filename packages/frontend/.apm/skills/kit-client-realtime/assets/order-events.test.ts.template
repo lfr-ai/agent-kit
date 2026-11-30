@@ -17,7 +17,10 @@ const order: Order = {
 function seeded(): QueryClient {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(ordersQueries.detail(order.id).queryKey, order);
-  client.setQueryData(ordersQueries.list({}).queryKey, { items: [order], nextCursor: null });
+  client.setQueryData(ordersQueries.list({}).queryKey, {
+    items: [order],
+    nextCursor: null,
+  });
   return client;
 }
 
@@ -37,7 +40,9 @@ describe("createSequenceGate", () => {
 describe("handleOrderPayload", () => {
   it("rejects payloads that do not match the event contract", () => {
     const client = seeded();
-    expect(handleOrderPayload(client, createSequenceGate(), { type: "order.updated" })).toBe("invalid");
+    expect(
+      handleOrderPayload(client, createSequenceGate(), { type: "order.updated" }),
+    ).toBe("invalid");
     expect(handleOrderPayload(client, createSequenceGate(), "garbage")).toBe("invalid");
     expect(client.getQueryData(ordersQueries.detail(order.id).queryKey)).toEqual(order);
   });
@@ -53,7 +58,9 @@ describe("handleOrderPayload", () => {
     });
 
     expect(result).toBe("applied");
-    expect(client.getQueryData(ordersQueries.detail(order.id).queryKey)?.status).toBe("paid");
+    expect(client.getQueryData(ordersQueries.detail(order.id).queryKey)?.status).toBe(
+      "paid",
+    );
     expect(client.getQueryState(orderKeys.list({}))?.isInvalidated).toBe(true);
   });
 
@@ -61,9 +68,15 @@ describe("handleOrderPayload", () => {
     const client = seeded();
     const older = { ...order, status: "draft", updatedAt: "2026-03-01T11:00:00Z" };
 
-    handleOrderPayload(client, createSequenceGate(), { type: "order.updated", sequence: 1, order: older });
+    handleOrderPayload(client, createSequenceGate(), {
+      type: "order.updated",
+      sequence: 1,
+      order: older,
+    });
 
-    expect(client.getQueryData(ordersQueries.detail(order.id).queryKey)?.status).toBe("submitted");
+    expect(client.getQueryData(ordersQueries.detail(order.id).queryKey)?.status).toBe(
+      "submitted",
+    );
   });
 
   it("removes deleted orders and requests a resync after a gap", () => {
@@ -71,10 +84,16 @@ describe("handleOrderPayload", () => {
     const gate = createSequenceGate();
     gate.check(1);
 
-    const result = handleOrderPayload(client, gate, { type: "order.deleted", sequence: 4, orderId: order.id });
+    const result = handleOrderPayload(client, gate, {
+      type: "order.deleted",
+      sequence: 4,
+      orderId: order.id,
+    });
 
     expect(result).toBe("resync");
-    expect(client.getQueryData(ordersQueries.detail(order.id).queryKey)).toBeUndefined();
+    expect(
+      client.getQueryData(ordersQueries.detail(order.id).queryKey),
+    ).toBeUndefined();
   });
 
   it("ignores heartbeats and duplicate sequences", () => {
@@ -82,6 +101,8 @@ describe("handleOrderPayload", () => {
     const gate = createSequenceGate();
     expect(handleOrderPayload(client, gate, { type: "heartbeat" })).toBe("ignored");
     handleOrderPayload(client, gate, { type: "order.updated", sequence: 2, order });
-    expect(handleOrderPayload(client, gate, { type: "order.updated", sequence: 2, order })).toBe("ignored");
+    expect(
+      handleOrderPayload(client, gate, { type: "order.updated", sequence: 2, order }),
+    ).toBe("ignored");
   });
 });

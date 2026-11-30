@@ -14,10 +14,13 @@ these stages needs cloud credentials.
 
 ## TFLint
 
-- Enable the bundled `terraform` ruleset with the `recommended` preset and a
-  cloud ruleset (`azurerm`, `aws`, `google`) pinned to a version.
-- `call_module_type = "local"` inspects local child modules; `"all"` also
-  inspects downloaded registry modules.
+- The bundled `terraform` ruleset runs its `recommended` preset without a
+  plugin block; pin the `azurerm` ruleset to a reviewed release. It flags
+  invalid AzureRM names, SKUs, and sizes before a plan reaches Azure. AzAPI
+  resources have no TFLint ruleset; rely on AzAPI schema validation and the
+  plan.
+- `call_module_type` defaults to `"local"`, which inspects local child
+  modules; `"all"` also inspects downloaded registry modules.
 - Silence a rule inline only with a reason:
   `# tflint-ignore: terraform_unused_declarations # kept for module consumers`.
 
@@ -27,8 +30,20 @@ these stages needs cloud credentials.
   selects only Terraform misconfiguration scanning; keep repository credential
   checks in the existing secret scanner. Hadolint and zizmor cover other targets
   and do not replace Terraform security analysis.
+- Use `trivy config --config infra/trivy.yaml infra` from the repository
+  root: Trivy resolves `misconfiguration.terraform.vars` paths from its
+  working directory, not the scan target, and the plan workflow's Trivy step
+  runs at the root. The `config` subcommand forces
+  misconfiguration scanning, so repeating `scan.scanners` is unnecessary.
+  `misconfiguration.scanners: [terraform]`, the HIGH/CRITICAL filter and
+  `exit-code: 1` remain deliberate overrides. Skipping `.terraform` and
+  excluding downloaded-module findings are different scopes; retain both.
+  This configuration is not a general-purpose `trivy image` configuration.
 - Both scan HCL for misconfigurations; both can also scan a plan JSON, which
   resolves variables and module outputs that static HCL scanning cannot see.
+  Their Azure checks target AzureRM resources such as storage, Key Vault, and
+  networking; confirm a scanner understands any AzAPI resource before relying
+  on it, and review AzAPI `body` settings by hand.
 - Fail on HIGH and CRITICAL; record accepted findings in an ignore file
   (`.trivyignore`, or `#checkov:skip=CKV_...:reason` comments) with an owner
   and expiry. Never lower the severity threshold to pass a build.
@@ -62,6 +77,10 @@ Templates: [.tflint.hcl](../assets/blueprint/.tflint.hcl.template),
 - <https://developer.hashicorp.com/terraform/cli/commands/fmt>
 - <https://developer.hashicorp.com/terraform/cli/commands/validate>
 - <https://github.com/terraform-linters/tflint/blob/master/docs/user-guide/config.md>
+- <https://github.com/terraform-linters/tflint-ruleset-azurerm/blob/master/docs/README.md>
 - <https://trivy.dev/docs/latest/guide/coverage/iac/terraform/>
+- <https://github.com/aquasecurity/trivy-checks/tree/main/checks/cloud/azure>
+- [Trivy v0.69.1 config subcommand](https://github.com/aquasecurity/trivy/blob/v0.69.1/pkg/commands/app.go)
+- [Trivy v0.69.1 misconfiguration options](https://github.com/aquasecurity/trivy/blob/v0.69.1/pkg/flag/misconf_flags.go)
 - <https://www.checkov.io/7.Scan%20Examples/Terraform%20Plan%20Scanning.html>
 - <https://terraform-docs.io/user-guide/configuration/>

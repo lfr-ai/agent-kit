@@ -1,17 +1,24 @@
 """Shared offline harness for the delivery IaC composition tests.
 
 Each test module binds its own timeout in a local ``_run`` and passes it here.
+A timed-out tool is stopped with its whole process tree, because Terraform
+starts provider plugins as child processes that would otherwise keep running.
 """
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+import contextlib
+import functools
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
+import sys
 from typing import TYPE_CHECKING, Final
 
 import pytest
@@ -35,30 +42,100 @@ CACHED_MIRROR_SKIP_REASON: Final[str] = (
 RESOURCE_TYPES: Final[re.Pattern[str]] = re.compile(
     r"""(?:resource \w+ '|type\s*=\s*")([\w./]+@[\w-]+)"""
 )
+_TASKKILL = Path(os.environ.get("SYSTEMROOT", r"C:\Windows")) / "System32/taskkill.exe"
+_STOP_TIMEOUT_SECONDS = 60
+_FAILED_CASE = re.compile(r"^case(\d+)\.tftest\.hcl\.\.\. fail$", re.MULTILINE)
+# Rejected Bicep cases each run their own snapshot; a few run at once.
+SNAPSHOT_WORKERS: Final[int] = 4
+# A snapshot reports a fail() guard as an invalid template variable.
+_GUARD_FAILURE = "The template variable '"
+# The pinned compiler: older ones lack BCP452-free snapshots and newer types.
+BICEP_FLOOR: Final[tuple[int, int, int]] = (0, 49, 2)
+_BICEP_VERSION = re.compile(r"version (\d+)\.(\d+)\.(\d+)")
 
 
-def _executable(name: str) -> str:
+def _version(text: str) -> tuple[int, ...] | None:
+    found = _BICEP_VERSION.search(text)
+    return tuple(int(part) for part in found.groups()) if found else None
+
+
+@functools.cache
+def _bicep_version(path: str) -> str:
+    """Return the installed compiler's ``bicep --version`` output, run once."""
+    return subprocess.run(  # noqa: S603 - the resolved installed compiler
+        [path, "--version"],
+        capture_output=True,
+        text=True,
+        timeout=_STOP_TIMEOUT_SECONDS,
+        check=False,
+    ).stdout.strip()
+
+
+def executable(name: str) -> str:
+    """Return an installed tool; skip when missing, fail below the Bicep floor.
+
+    Args:
+        name (str): Tool name; ``bicep`` falls back to the Azure CLI's copy.
+
+    Returns:
+        str: The executable path.
+    """
     fallback = Path.home() / ".azure/bin/bicep.exe"
     found = shutil.which(name) or (
         str(fallback) if name == "bicep" and fallback.is_file() else None
     )
     if found is None:
         pytest.skip(f"{name} is not installed; nothing is downloaded or installed")
+    if name == "bicep":
+        reported = _bicep_version(found)
+        version = _version(reported)
+        if version is None or version < BICEP_FLOOR:
+            # Older compilers lack the snapshot outputs and type index these use;
+            # failing keeps an outdated workstation from passing verification.
+            pytest.fail(
+                f"requires pinned Bicep >= {'.'.join(map(str, BICEP_FLOOR))}; "
+                f"found {reported or 'no version'} at {found}"
+            )
     return found
+
+
+def _stop_tree(process: subprocess.Popen[str]) -> None:
+    """Stop a timed-out tool together with every process it started."""
+    if sys.platform == "win32":
+        # A hung taskkill must not skip the direct kill below.
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            subprocess.run(  # noqa: S603 - fixed system executable, integer PID only
+                [str(_TASKKILL), "/T", "/F", "/PID", str(process.pid)],
+                capture_output=True,
+                timeout=_STOP_TIMEOUT_SECONDS,
+                check=False,
+            )
+    else:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)
+    process.kill()
 
 
 def _complete(
     command: list[str], workdir: Path, environment: Mapping[str, str], timeout: int
 ) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(  # noqa: S603 - installed tools on synthetic offline inputs
+    with subprocess.Popen(  # noqa: S603 - installed tools on synthetic offline inputs
         command,
         cwd=workdir,
         env=environment,
-        capture_output=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
-        timeout=timeout,
-        check=False,
-    )
+        # A new POSIX session lets killpg reach provider plugins as well.
+        start_new_session=sys.platform != "win32",
+    ) as process:
+        try:
+            stdout, stderr = process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            _stop_tree(process)
+            process.communicate(timeout=_STOP_TIMEOUT_SECONDS)
+            raise
+    return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
 
 
 def run(
@@ -82,7 +159,7 @@ def run(
         "TF_DATA_DIR": str(workdir / ".terraform"),
         "TF_IN_AUTOMATION": "1",
     }
-    command = [_executable(name), *arguments]
+    command = [executable(name), *arguments]
     return _complete(command, workdir, os.environ | offline, timeout)
 
 
@@ -120,7 +197,7 @@ def run_isolated(
         TF_DATA_DIR=str(folder / ".terraform"),
         TF_IN_AUTOMATION="1",
     )
-    return _complete([_executable(name), *arguments], folder, environment, timeout)
+    return _complete([executable(name), *arguments], folder, environment, timeout)
 
 
 def ok(result: subprocess.CompletedProcess[str]) -> str:
@@ -172,7 +249,7 @@ def self_contained_sources(
     assert not list(relocated.rglob("*.tfstate*"))
     assert "module " not in bicep
     assert 'module "' not in terraform
-    assert 'version = "= 2.13.0"' in terraform
+    assert 'version = ">= 2.13.0, < 3.0.0"' in terraform
     for forbidden in ("azapi_resource_action", 'response_export_values = ["*"]'):
         assert forbidden not in terraform
     variables = (relocated / "terraform/variables.tf").read_text(encoding="utf-8")
@@ -218,10 +295,119 @@ def build_bicep(folder: Path, run: Run) -> str:
     return ok(run("bicep", folder, "build", "main.bicep", "--no-restore", "--stdout"))
 
 
+def snapshot(
+    folder: Path, run: Run, parameters: str
+) -> tuple[subprocess.CompletedProcess[str], dict[str, dict[str, object]]]:
+    """Evaluate a parameters file and its template offline with bicep snapshot.
+
+    Bicep 0.49 rejects guard functions that call fail() inside .bicepparam files
+    (BCP452), so guards are evaluated as template variables instead. The
+    generated snapshot file is read and removed.
+
+    Args:
+        folder (Path): Working directory that holds the parameters file.
+        run (Run): The test module's tool runner.
+        parameters (str): The .bicepparam path, relative to folder.
+
+    Returns:
+        tuple[subprocess.CompletedProcess[str], dict[str, dict[str, object]]]: The
+            finished tool and the evaluated template outputs; empty when it failed.
+    """
+    result = run("bicep", folder, "snapshot", parameters, "--mode", "overwrite")
+    source = folder / parameters
+    generated = source.with_name(f"{source.stem}.snapshot.json")
+    outputs: dict[str, dict[str, object]] = {}
+    if generated.is_file():
+        outputs = json.loads(generated.read_text(encoding="utf-8")).get("outputs", {})
+        generated.unlink()
+    else:
+        assert result.returncode != 0, f"bicep snapshot wrote no {generated.name}"
+    return result, outputs
+
+
+def evaluate(
+    folder: Path, run: Run, imports: str, expressions: Mapping[str, str], name: str
+) -> tuple[subprocess.CompletedProcess[str], dict[str, object]]:
+    """Evaluate named Bicep expressions offline as template variables.
+
+    Args:
+        folder (Path): Folder that holds the templates the imports refer to.
+        run (Run): The test module's tool runner.
+        imports (str): Bicep import lines for the guard functions.
+        expressions (Mapping[str, str]): Bicep expressions by variable name.
+        name (str): File stem for the generated template and parameters file.
+
+    Returns:
+        tuple[subprocess.CompletedProcess[str], dict[str, object]]: The finished
+            tool and each evaluated value by name; empty when evaluation failed.
+    """
+    # Every variable is an output, so the snapshot evaluates and returns it.
+    body = "".join(
+        f"var {key} = {expression}\noutput {key} object = {{ value: {key} }}\n"
+        for key, expression in expressions.items()
+    )
+    (folder / f"{name}.bicep").write_text(imports + body, encoding="utf-8")
+    (folder / f"{name}.bicepparam").write_text(
+        f"using './{name}.bicep'\n", encoding="utf-8"
+    )
+    result, outputs = snapshot(folder, run, f"{name}.bicepparam")
+    missing = sorted(set(expressions) - set(outputs))
+    # A compiler that exits 0 without outputs must not read as an empty pass.
+    assert result.returncode != 0 or not missing, (
+        f"bicep snapshot succeeded without outputs for {missing}; "
+        f"requires Bicep >= {'.'.join(map(str, BICEP_FLOOR))}"
+    )
+    values = {key: output["value"] for key, output in outputs.items()}
+    return result, values
+
+
+def rejection(name: str) -> str:
+    """Return the snapshot error prefix for a guard that failed in variable name."""
+    return f"The template variable '{name}' is not valid: "
+
+
+def rejections(
+    folder: Path, run: Run, imports: str, expressions: Mapping[str, str]
+) -> dict[str, str]:
+    """Assert every expression fails alone as its own guard and return each stderr.
+
+    The snapshot stops at the first failing variable, so each case gets its own
+    template; a case that evaluates, or fails for another reason, is reported.
+
+    Args:
+        folder (Path): Folder that holds the templates the imports refer to.
+        run (Run): The test module's tool runner.
+        imports (str): Bicep import lines for the guard functions.
+        expressions (Mapping[str, str]): Bicep expressions by variable name.
+
+    Returns:
+        dict[str, str]: The standard error of each rejected case by name.
+    """
+
+    def one(key: str) -> tuple[str, subprocess.CompletedProcess[str]]:
+        result, _ = evaluate(
+            folder, run, imports, {key: expressions[key]}, f"rejected-{key}"
+        )
+        return key, result
+
+    with ThreadPoolExecutor(max_workers=SNAPSHOT_WORKERS) as pool:
+        results = dict(pool.map(one, expressions))
+    wrong = "".join(
+        f"{expressions[key]} was accepted; expected a guard failure\n"
+        if result.returncode == 0
+        else f"{expressions[key]} did not fail its own guard: {result.stderr}\n"
+        for key, result in results.items()
+        if result.returncode == 0 or rejection(key) not in result.stderr
+    )
+    assert not wrong, wrong
+    return {key: result.stderr for key, result in results.items()}
+
+
 def build_examples(folder: Path, run: Run) -> None:
-    """Assert the development and production examples both compile."""
+    """Assert both examples compile and pass the template's guards offline."""
     for example in ("tests/dev.bicepparam", "tests/prod.bicepparam"):
         ok(run("bicep", folder, "build-params", example, "--no-restore", "--stdout"))
+        ok(snapshot(folder, run, example)[0])
 
 
 def guarded(variables: Mapping[str, object]) -> set[str]:
@@ -234,7 +420,10 @@ def guarded(variables: Mapping[str, object]) -> set[str]:
 def rejected_example(
     example: Path, run: Run, pattern: str, replacement: str, *, flags: int = 0
 ) -> str:
-    """Rewrite one match in an example, assert it fails to compile, return stderr.
+    """Rewrite one match in an example, assert Bicep rejects it, return stderr.
+
+    A type or constraint error fails build-params; a value that compiles must
+    then fail one of the template's own guards when the snapshot evaluates it.
 
     Args:
         example (Path): The example parameter file to copy.
@@ -244,17 +433,21 @@ def rejected_example(
         flags (int): Regular-expression flags.
 
     Returns:
-        str: The compiler's standard error.
+        str: The standard error of the failing compile or snapshot.
     """
     text = example.read_text(encoding="utf-8")
     unsafe_text, replaced = re.subn(pattern, replacement, text, count=1, flags=flags)
     assert replaced == 1
     unsafe = example.with_name("unsafe.bicepparam")
     unsafe.write_text(unsafe_text, encoding="utf-8")
-    result = run(
+    compiled = run(
         "bicep", unsafe.parent, "build-params", unsafe.name, "--no-restore", "--stdout"
     )
+    if compiled.returncode != 0:
+        return compiled.stderr
+    result, _ = snapshot(unsafe.parent, run, unsafe.name)
     assert result.returncode != 0
+    assert _GUARD_FAILURE in result.stderr, result.stderr
     return result.stderr
 
 
@@ -265,9 +458,9 @@ def assert_bicep_guards(
     cases: Sequence[Case],
     messages: Mapping[str, str],
     *,
-    extra: str = "",
-) -> str:
-    """Assert accepted guard cases compile and each rejected case fails by name.
+    extra: Mapping[str, str] | None = None,
+) -> dict[str, object]:
+    """Assert accepted guard cases evaluate and each rejected case fails by name.
 
     Args:
         folder (Path): The relocated Bicep folder that holds main.bicep.
@@ -275,46 +468,33 @@ def assert_bicep_guards(
         imports (Sequence[str]): Guard functions imported from main.bicep.
         cases (Sequence[Case]): Bicep expressions and their message key or None.
         messages (Mapping[str, str]): Guard messages by key.
-        extra (str): Further parameter lines appended to the accepted cases.
+        extra (Mapping[str, str] | None): Further named expressions evaluated with
+            the accepted cases.
 
     Returns:
-        str: The compiled parameters of the accepted cases.
+        dict[str, object]: The evaluated accepted cases and extras by name.
     """
-    header = f"using none\nimport {{ {', '.join(imports)} }} from './main.bicep'\n"
-    accepted = folder / "accepted.bicepparam"
-    accepted.write_text(
-        header
-        + "".join(
-            f"param case{index} = {expression}\n"
-            for index, (expression, error) in enumerate(cases)
-            if error is None
-        )
-        + extra,
-        encoding="utf-8",
+    header = f"import {{ {', '.join(imports)} }} from './main.bicep'\n"
+    accepted = {
+        f"case{index}": expression
+        for index, (expression, error) in enumerate(cases)
+        if error is None
+    }
+    result, values = evaluate(
+        folder, run, header, accepted | dict(extra or {}), "accepted"
     )
-    rendered = ok(
-        run("bicep", folder, "build-params", accepted.name, "--no-restore", "--stdout")
-    )
-    rejected = [
-        (index, expression, messages[error])
+    ok(result)
+    rejected = {
+        f"case{index}": expression
         for index, (expression, error) in enumerate(cases)
         if error is not None
-    ]
-    fixture = folder / "rejected.bicepparam"
-    fixture.write_text(
-        header
-        + "".join(f"param case{i} = {expression}\n" for i, expression, _ in rejected),
-        encoding="utf-8",
-    )
-    result = run(
-        "bicep", folder, "build-params", fixture.name, "--no-restore", "--stdout"
-    )
-    assert result.returncode != 0
-    assert result.stderr.count("Error BCP") == len(rejected), result.stderr
-    for index, _, message in rejected:
-        expected = f'Failed to evaluate parameter "case{index}": {message}'
-        assert expected in result.stderr, expected
-    return rendered
+    }
+    stderr = rejections(folder, run, header, rejected)
+    for index, (_, error) in enumerate(cases):
+        if error is not None:
+            expected = rejection(f"case{index}") + messages[error]
+            assert expected in stderr[f"case{index}"], expected
+    return values
 
 
 def assert_variable_contract(
@@ -323,37 +503,64 @@ def assert_variable_contract(
     run: Run,
     baseline: Mapping[str, object],
     cases: Sequence[VariableCase],
+    *,
+    conditions: Sequence[Sequence[str]] = (),
 ) -> None:
     """Assert an unchanged variables.tf alone accepts and rejects every case.
 
     Args:
-        folder (Path): An empty folder for the provider-free Terraform test.
+        folder (Path): A fresh folder for the provider-free Terraform test.
         variables (Path): The composition's variables.tf.
         run (Run): The test module's tool runner.
         baseline (Mapping[str, object]): Valid inputs that each case overrides.
         cases (Sequence[VariableCase]): Overrides and the variable that must fail.
+        conditions (Sequence[Sequence[str]]): Assert conditions for each case, in
+            case order; empty when no case asserts anything.
     """
     # The unchanged variables.tf alone proves input validation, not AzAPI schemas.
     shutil.copyfile(variables, folder / "variables.tf")
     (folder / "inputs.auto.tfvars.json").write_text(
         json.dumps(baseline), encoding="utf-8"
     )
-    blocks = []
-    for index, (overrides, failure) in enumerate(cases):
-        # JSON scalars, lists, objects and null are valid HCL expressions.
-        assignments = "".join(
-            f"    {key} = {json.dumps(value)}\n" for key, value in overrides.items()
+    checks = conditions or [()] * len(cases)
+    for index, (case, asserted) in enumerate(zip(cases, checks, strict=True)):
+        # One file per case: a failed run skips the later runs of its own file.
+        (folder / f"case{index}.tftest.hcl").write_text(
+            _contract_run(index, case, asserted), encoding="utf-8"
         )
-        expected = f"  expect_failures = [var.{failure}]\n" if failure else ""
-        blocks.append(
-            f'run "case{index}" {{\n  command = plan\n'
-            f"  variables {{\n{assignments}  }}\n{expected}}}\n"
-        )
-    (folder / "contract.tftest.hcl").write_text("".join(blocks), encoding="utf-8")
     ok(run("terraform", folder, "validate", "-json"))
-    output = ok(run("terraform", folder, "test", "-no-color"))
-    assert f"Success! {len(cases)} passed, 0 failed." in output, output
+    result = run("terraform", folder, "test", "-no-color")
+    failed = "".join(
+        _failed_case(int(index), cases[int(index)])
+        for index in _FAILED_CASE.findall(result.stdout)
+    )
+    assert result.returncode == 0, f"{failed}{result.stdout}\n{result.stderr}"
+    assert f"Success! {len(cases)} passed, 0 failed." in result.stdout, result.stdout
     assert not list(folder.glob("*.tfstate*"))
+
+
+def _contract_run(index: int, case: VariableCase, conditions: Sequence[str]) -> str:
+    overrides, failure = case
+    # JSON scalars, lists, objects and null are valid HCL expressions.
+    assignments = "".join(
+        f"    {key} = {json.dumps(value)}\n" for key, value in overrides.items()
+    )
+    expected = f"  expect_failures = [var.{failure}]\n" if failure else ""
+    assertions = "".join(
+        f"  assert {{\n    condition = {condition}\n"
+        f'    error_message = "case{index} must satisfy this condition."\n  }}\n'
+        for condition in conditions
+    )
+    return (
+        f'run "case{index}" {{\n  command = plan\n'
+        f"  variables {{\n{assignments}  }}\n{expected}{assertions}}}\n"
+    )
+
+
+def _failed_case(index: int, case: VariableCase) -> str:
+    overrides, failure = case
+    outcome = f"var.{failure} to fail" if failure else "success"
+    return f"case{index} expected {outcome} for {json.dumps(overrides)}\n"
 
 
 def init_from_mirror(

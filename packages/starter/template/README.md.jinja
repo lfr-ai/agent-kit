@@ -1,8 +1,10 @@
 # {{ project_name }}
 
-This is the APM onboarding foundation for a {{ kind }} project. The `ai` and
-`identity` answers select guidance, not executable services. Nothing is installed
-or provisioned by Copier. Prerequisites: Python 3.13+, uv 0.12/0.13, Git and Task.
+This is the APM onboarding foundation for a {{ kind }} project. The `ai` answer
+selects development guidance, not a model service. `identity` selects identity
+guidance and, with React, the optional MSAL browser integration. Browser sign-in
+does not implement backend authorization. Nothing is installed or provisioned
+by Copier. Prerequisites: Python 3.13+, uv 0.12/0.13, Git and Task.
 
 1. Review `apm.yml` and `apm-policy.yml`. The selected profile must exist in the
    reviewed toolkit release; unpublished coordinates cannot be installed.
@@ -12,24 +14,172 @@ or provisioned by Copier. Prerequisites: Python 3.13+, uv 0.12/0.13, Git and Tas
    answers. Never edit generated capabilities or lockfile hashes by hand.
 4. Run `task verify` locally. CI runs `task ci` from committed locks.
 
+Keep the checkout outside OneDrive, Dropbox, iCloud Drive and other sync roots.
+Setup and development tasks run the read-only `scripts/check_workspace.py`
+preflight: it warns about OneDrive roots advertised by environment variables,
+but cannot detect every sync client or guarantee performance. It uses an
+existing Python 3.13+ interpreter discovered by uv, without downloading Python
+or resolving/installing project dependencies. Move deliberately,
+preserve uncommitted work, and recreate `.venv` after moving; do not copy its
+absolute-path launchers. No task disables syncing or antivirus protection.
+
+The committed `.vscode/settings.json` excludes dependency, build, Terraform,
+coverage and cache output from watching/search. These settings affect VS Code,
+not OneDrive, Defender or every extension's own watcher. Run one heavy
+verification workflow at a time across editors and agents; separate worktrees
+isolate files but still share CPU. Do not run competing coverage writers.
+{%- if service == 'api' %}
+Tests stay serial without pytest-xdist; successful tests' temporary directories
+are removed, while failures retain evidence. If parallelism is deliberately
+introduced later, cap it (for example `-n auto --maxprocesses=2`), coordinate
+concurrent runs, and do not add plugin-only options before installing the plugin.
+The development server watches only `src`, not the whole checkout. Changes to
+configuration outside `src` require an explicit restart.
+{%- endif %}
+
 APM owns skill, instruction, agent and hook delivery. Both the orchestrator and
 debugger and their workers arrive through the profile's native agent packages.
 To update capabilities, select a reviewed profile release, run setup, and review
 the lock and installed-file differences. To roll back, restore the previous
 reviewed manifests and locks and reinstall frozen. Dependency bots are not
 assumed to update APM coordinates automatically.
+The policy permits the selected profile and its exact pinned dependency/server
+closure. Review policy changes together with profile or version changes; a new
+optional package is not automatically authorized by its presence in the toolkit.
 
 The APM manifest starts with a restrictive `LicenseRef-Proprietary` placeholder,
 not an open-source license grant. Choose your application's license explicitly,
 independently of whether it is hosted on GitHub or Azure DevOps.
+{%- if web == 'react' %}
+
+## Single-page app
+
+`web/` holds a Vite, React and TypeScript app shell managed with Bun. See
+`web/README.md` to install, develop, test and build it, or run the `web:*` tasks.
+`task verify` includes its checks; `task ci` uses its committed `web/bun.lock`
+without updating it. Run `task web:build` separately for a release artifact.
+The development proxy does not provision production SPA hosting or `/api`
+routing. Keep runtime browser configuration public and configure the production
+origin explicitly; never deploy the Vite development or preview server.
+{%- if framework == 'django' %}
+The optional MSAL browser integration does not add Django bearer-token
+validation. Native Django session/CSRF or a reviewed API token adapter must be
+implemented explicitly before protecting business routes.
+{%- endif %}
+{%- endif %}
 {%- if service == 'api' %}
 
 ## Application service
+{%- if framework == 'django' %}
+
+Django 5.2 LTS serves `/health/live` and `/health/ready` from
+`app.health.HealthMiddleware`. It runs right after the request-context
+middleware and before host validation, so platform probes work with any `Host`
+header.
+{%- if data == 'postgresql' %} Readiness runs `SELECT 1` and returns 503 when the
+database is unavailable.
+{%- endif %}
+Add routes to `src/app/urls.py`. Outside `local`, unknown routes and errors
+return RFC 9457 problem documents. In `local`, `DEBUG` shows Django's technical
+pages instead, including the welcome page while `urlpatterns` is empty. No
+admin, auth, sessions, templates or static files are installed; add the
+`django.contrib` apps you need. There is no business logic, model, migration or
+seed data. {% if web == 'react' %}The single-page app is in `web/`.{% else %}`kind=fullstack` still generates only the API.{% endif %}
+
+### Configuration
+
+`src/app/environment.py` alone reads environment values, from the process
+environment and then `.env`. It validates them once and reports invalid variable
+names, never values. `src/app/settings.py` maps them to Django settings. Copy
+`.env.example` to the git-ignored `.env`. The stage examples
+(`.env.dev.example`, `.env.test.example`, `.env.staging.example` and
+`.env.prod.example`) each set `APP_ENVIRONMENT` explicitly. Select one file and
+fill its required fields; files are not merged or selected by stage.
+
+- `APP_SECRET_KEY`, when set, needs at least 50 characters. Without it, each
+  process generates a throwaway key. An installed signing app (auth, messages
+  or sessions) without a configured key fails Django startup; the `app.E001`
+  system check reports the same requirement.
+- `APP_ALLOWED_HOSTS` is a JSON list, required outside `local`; `*` is rejected.
+  Azure deployments default to `[".azurecontainerapps.io"]`; set your custom
+  domain instead when you add one.
+- Outside `local`, Django redirects HTTP to HTTPS using the ingress
+  `X-Forwarded-Proto` header. It sends one-year HSTS and marks the CSRF cookie
+  secure.
+
+`tests/test_checks.py` runs `check --deploy --fail-level WARNING` and
+`makemigrations --check`, so a settings regression or a missing migration fails
+the suite. Dependencies live in `pyproject.toml`; tool configuration stays in
+`ruff.toml` and `pytest.ini`.
+Before loading production settings, `tests.settings` removes inherited
+application, Azure and telemetry variables and disables `.env`. Its synthetic
+configuration must not connect to a developer's database or export telemetry.
+
+Logs are JSON lines on stdout. `app.middleware.RequestContextMiddleware` keeps a
+safe inbound `X-Request-ID` or issues a UUID4, returns it on every response, and
+writes one `app.access` record per request with the method, route template,
+status and duration, never the path or query string. Records include available
+`request_id`{% if telemetry == 'application-insights' %} and active
+`trace_id`{% endif %} context. Diagnostics retain bounded logger/module/function,
+line-number and exception-class/frame identifiers, not messages, exception text,
+file paths, source lines or locals. Early probe and host-error responses retain
+security headers; native method rejections preserve `Allow` in problem JSON.
+Gunicorn writes no access lines of its own. Limit request
+rates at the edge, such as Front Door WAF or API Management, not in workers.
+{%- if telemetry == 'application-insights' %}
+
+This project selected Application Insights. The Azure deployment supplies
+`APPLICATIONINSIGHTS_CONNECTION_STRING` and `AZURE_CLIENT_ID`. Before Django
+loads, `app.wsgi` configures trace export through `ManagedIdentityCredential`
+and instruments Django. Health probes are not traced, and the raw URL
+attributes are dropped. Leave the connection string unset locally.
+{%- endif %}
+
+### Run locally
+
+```sh
+cp .env.example .env
+task local:setup
+task start
+```
+
+PowerShell: `Copy-Item .env.example .env`. `task start` runs
+`manage.py runserver` on loopback port 8080. The VS Code **API** launch
+configuration runs the same command with Django debugging. The image instead
+serves `app.wsgi` with gunicorn: 2 worker processes with 4 threads each, sized
+for Django's synchronous ORM.
+{%- if data == 'postgresql' %}
+
+PostgreSQL requires the `APP_POSTGRES_*` settings. Start the local server with
+`docker compose --profile postgres up -d postgres`, then run `task migrate` and
+`task start`. Connections persist for 60 seconds, with Django's health checks
+enabled. The app never migrates at startup. Run
+`django-admin migrate` from the same image as a release step, for example as a
+Container Apps job, before traffic shifts to the new revision. Set
+`APP_POSTGRES_STATEMENT_TIMEOUT_MS=0` (no limit) or a larger bound for that
+job: the 5-second request default would cancel long index builds.
+
+For a deployed user-assigned managed identity, set
+`APP_POSTGRES_ENTRA_AUTHENTICATION=true`,
+`APP_POSTGRES_MANAGED_IDENTITY_CLIENT_ID` and `APP_POSTGRES_REQUIRE_TLS=true`,
+and remove `APP_POSTGRES_PASSWORD`. The `app.postgresql` database backend then
+requests a fresh Entra token from `ManagedIdentityCredential` for each new
+connection and closes that acquisition's credential on success or failure;
+it never uses `DefaultAzureCredential`. The database-role mapping
+remains an operator prerequisite. Local Compose PostgreSQL is password-only.
+
+Readiness has no qualified end-to-end 2-second deadline. Its 5-second database
+connection and default statement limits can exceed Container Apps' probe
+budget, before identity/DNS/socket delays. Keep migration timeout overrides
+out of serving replicas and qualify cancellation and the deployment probe
+budget with real PostgreSQL and identity transport before production use.
+{%- endif %}
+{%- else %}
 
 The FastAPI application serves `/health/live` and `/health/ready` through the
 runtime's public `create_app` factory. Interactive docs are off. There is no
-business logic, frontend, database schema, migration or seed data.
-`kind=fullstack` still generates only the API.
+business logic, {% if web != 'react' %}frontend, {% endif %}database schema, migration or seed data.
+{% if web == 'react' %}The single-page app is in `web/`.{% else %}`kind=fullstack` still generates only the API.{% endif %}
 
 The runtime Git dependency is pinned by `rev` to the explicitly reviewed
 `kit_commit`: `{{ kit_commit }}`. That commit must be published and contain the
@@ -54,8 +204,8 @@ Compose 2.24+ loads this optional file; the Docker image never contains it.
 Keep secrets in local environment/secret stores, never Copier answers.
 Use `.env.example` for local Compose. The other examples keep remote database TLS
 enabled and leave endpoints/identities blank until configured. Compose remains
-local-only; staging/prod use deployment-injected settings, not the Compose
-overrides. Choosing `APP_ENVIRONMENT` labels the application; it does not provision
+local-only; staging/prod use deployment-injected settings, not Compose. Choosing
+`APP_ENVIRONMENT` labels the application; it does not provision
 infrastructure, configure identities, or select a cloud deployment.
 
 Dependencies and build metadata live in `pyproject.toml`; tool configuration
@@ -129,12 +279,17 @@ Selected executable options:
 - Azure tracing: `{{ telemetry }}`.
 {% if data == 'postgresql' %}
 
-PostgreSQL requires the `APP_POSTGRES_*` settings. Start its local container with
+PostgreSQL requires the `APP_POSTGRES_*` settings. Compose interpolates them from
+the shell or `.env` for every command, even without the `postgres` profile, so
+set them first. Start its local container with
 `docker compose --profile postgres up -d postgres`, then `task start`.
 For a containerized app include that same profile in `docker compose up --build`.
 Compose gives the app container `postgres:5432` and publishes the server on
 loopback port `APP_POSTGRES_PORT`; change it if a native PostgreSQL holds 5432.
 Host-process settings use loopback.
+The image is PostgreSQL 18; a `postgres-data` volume created by an older major
+version is not upgraded in place, so dump it first or recreate it with
+`docker compose down -v`.
 Keep TLS enabled remotely; `.env.example` disables it only for local development.
 The app owns the database lifespan, exposes `app.state.database`, and registers
 its actual database probe on `/health/ready`. Consumers can use
@@ -181,10 +336,33 @@ offline tests substitute the validator and do not certify an Entra tenant.
 {% endif %}
 {% if ai_service == 'text' %}
 
-Local text generation requires explicit `APP_AI_MODEL` and `APP_AI_API_KEY`
-settings, plus provider-specific endpoint/version where applicable. Cloud
+Direct text generation requires an Azure model selector in `APP_AI_MODEL`
+(`azure/`, `azure_ai/` or `openai/` plus a deployment), its required
+`APP_AI_API_BASE` endpoint, and either
+`APP_AI_API_KEY` or keyless Entra settings; see `.env.example`. Cloud
 provisioning instead supplies the OpenAI v1 endpoint, deployment model and
 user-assigned Entra identity; no API key is accepted for the provisioned service.
+
+To opt into a separately operated LiteLLM gateway, instead select
+`APP_AI_MODEL=gateway/<job-alias>`, an explicit HTTPS `APP_AI_API_BASE` ending
+in `/v1` or `/v1/` (path prefixes are preserved), and a virtual `APP_AI_API_KEY`.
+Set `APP_AI_ENTRA_AUTHENTICATION=false` and remove
+`APP_AI_MANAGED_IDENTITY_CLIENT_ID` and `APP_AI_API_VERSION` entirely.
+Invalid combinations fail before credential/SDK creation. HTTP is allowed only
+on loopback development hosts, still with the v1 path.
+This reuses the same OpenAI SDK and runtime; no proxy container, cloud resource,
+new provider SDK or state/framework layer is generated. Cloud provisioning
+remains direct Entra; a gateway is an explicit operator configuration, not an
+automatic provisioning choice.
+
+Job aliases are vendor-neutral. Model/vendor examples are non-exhaustive, not
+an allowlist: additional models need reviewed gateway configuration and
+evaluation, not application-code changes. The proxy, not the client, translates
+to upstream provider protocols and owns credentials and Azure residency controls.
+Azure OpenAI v1 does not serve Claude; that model needs its separately reviewed
+Azure-hosted upstream protocol/route. Offline client wire tests do not run a
+LiteLLM proxy or certify upstream translation, residency or live deployments.
+
 The lifespan creates
 the runtime's `TextGenerator` on `app.state.text_generator` and removes that
 reference on shutdown. Its public API has no close method or owned client
@@ -196,27 +374,47 @@ result = await generator.generate(request=text_request)
 ```
 
 Import `TextGenerator` and `TextRequest` from `platform_kit_runtime.ai`; bound
-the request's output tokens. No inference route is exposed, and startup makes
+the request's output tokens. This is a stateless **ChatClient**-style interface
+over an **LLM**, not a chatbot or another framework: callers supply all messages
+on each call. Gateway calls send `max_tokens`; direct Azure keeps
+`max_completion_tokens`. System messages, strict text/usage parsing, deadlines
+and sanitized errors are shared. No inference route is exposed, and startup makes
 no paid model call. Before adding a route, supply authentication, authorization,
 budget limits and content handling. Real inference requires separately approved
 provider credentials and may incur costs.
 {% endif %}
+{%- endif %}
 
 Only opted-in PostgreSQL/Redis services appear in Compose, behind their named
-profiles; ports bind to `127.0.0.1`. With both selected, enable both profiles.
-No optional service is started automatically by `task start`. For a host port
-that is busy on one machine, put a `ports: !override` entry (Compose 2.24.4+) in
-the git-ignored `compose.override.yaml`; Compose merges it automatically.
+profiles; with both selected, enable both. `compose.yaml` holds the hardened
+service definitions. `compose.override.yaml` is the development layer: loopback
+(`127.0.0.1`) host ports, the optional `.env` as container settings, and Compose
+Watch, so `docker compose up --build --watch` rebuilds the image when `src`,
+`pyproject.toml` or `uv.lock` change. `docker compose up` merges it
+automatically; passing `-f` skips it, so `docker compose -f compose.yaml config`
+checks the bare base. That base gives the container no `.env` settings, so use
+it for checks, not to run the app. No optional service is started automatically
+by `task start`. If a host port is busy, a `.env` knob moves only the port Compose
+publishes: `LOCAL_APP_PORT` for the app container (`task start` keeps 8080).
+{%- if cache == 'redis' %}
+`LOCAL_REDIS_PORT` moves Redis; change a host-process `APP_REDIS_URL` to match.
+{%- endif %}
+{%- if data == 'postgresql' %}
+`APP_POSTGRES_PORT` moves PostgreSQL; host-process settings read it too.
+{%- endif %}
 
 ### Test
 
-Start with `task test -- tests/test_health.py -k live` or the test for the
-behavior being changed. `task test -- --lf` reruns the last failures;
+Start with
+`task test -- tests/test_health.py -k {{ 'probes' if framework == 'django' else 'live' }}`
+or the test for the behavior being changed. `task test -- --lf` reruns the last failures;
 `task test` runs all application tests. Default discovery is limited to `tests`,
-not installed agent capabilities. `task check` fixes formatting/lint and runs
-the application suite before integration. `task verify` additionally audits APM
-and checks application formatting/lint without changing files; it is not the
-per-edit loop.
+not installed agent capabilities. `task typecheck` runs the pinned `ty` checker
+over its default project scope, including sources, tests and scripts, without
+installing dependencies. `task check` fixes formatting/lint, checks types and
+runs the application suite before integration. `task verify` additionally
+audits APM and checks application formatting/lint without changing files; CI
+reaches the same type gate through `verify`. Full verification is not the per-edit loop.
 Tests mock dependency probes; they do not prove live database, Redis, Entra or
 model connectivity. Validate real dependencies explicitly in your environment.
 
@@ -236,8 +434,13 @@ See the [pinned toolkit deployment guide](https://github.com/lfr-ai/agent-kit/bl
 for the reviewed deployment contracts and operator prerequisites.
 
 {% if iac == 'none' %}
-`iac=none` emits no infrastructure or deployment scaffold. Dockerfile, Compose
-and image-publication tooling are still available; none provisions Azure.
+`iac=none` emits no infrastructure. By default it also emits no deployment
+workflow; Dockerfile, Compose and image-publication tooling do not provision
+Azure. For an API with an already-provisioned platform-owned Container App and
+ACR, `deployment_target=existing-container-app` opts into digest-pinned image
+publication and image-only deployment. The platform remains responsible for
+the app, registry, managed identities, network, DNS and permissions. See the
+[deployment guide](https://github.com/lfr-ai/agent-kit/blob/{{ kit_commit }}/packages/starter/DEPLOYMENT.md#existing-platform-owned-container-app).
 {% else %}
 `iac={{ iac }}` selects infrastructure and deployment templates. Review their
 parameters, secret references, permissions and operator prerequisites before use.
@@ -247,8 +450,8 @@ Cloud parameters are separate for `dev`, `test`, `staging` and `prod`, each with
 its exact stage and distinct names/state. Local is Compose only. Run
 `task infra:check-environment ENVIRONMENT=dev` after completing caller-owned
 configuration; dispatch rejects mismatching stages before building or logging in.
-Protect each {{ 'Azure DevOps' if ci == 'azure-devops' else 'GitHub' }} environment and select a reviewed runner with private-network
-access when needed.
+Protect each {{ 'Azure DevOps' if ci == 'azure-devops' else 'GitHub' }} environment and select a reviewed
+runner with private-network access when needed.
 {%- if registry == 'acr' %}
 Images go to each environment's own Azure Container Registry (`registryName` /
 `registry_name`, globally unique); the first deployment of an environment is a
@@ -276,7 +479,7 @@ Azure Redis provisioning is currently blocked pending a supported Entra token
 renewal/shutdown lifecycle. Existing local Redis with `iac=none` is unaffected;
 no cloud key/secret fallback is supplied.
 {% endif %}
-CI, image publication and any cloud deployment require separate repository
+CI, image publication and Azure deployment require separate repository
 setup, reviewed immutable pins and operator approval. Alert destinations are
 environment/IaC parameters, never secrets in Copier answers. Cloud setup,
 federation, migrations, production secrets and rollback rehearsal have no

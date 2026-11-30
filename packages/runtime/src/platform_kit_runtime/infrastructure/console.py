@@ -6,12 +6,14 @@ import math
 import re
 from typing import Protocol, runtime_checkable
 
+from platform_kit_runtime.core.correlation import is_request_id
+
 _MAX_IDENTIFIER_LENGTH = 160
 _MAX_TRACEBACK_FRAMES = 16
 _IDENTIFIER = re.compile(rf"[A-Za-z0-9_.<>-]{{1,{_MAX_IDENTIFIER_LENGTH}}}")
 _PROBLEM_INSTANCE = re.compile(r"urn:uuid:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 _HTTP_FIELDS = ("http_method", "http_route", "http_status", "duration_ms")
-_PROBLEM_FIELDS = ("problem_code", "failure_reason")
+_DIAGNOSTIC_FIELDS = ("problem_code", "failure_reason", "error_type")
 
 
 @runtime_checkable
@@ -34,7 +36,8 @@ class ConsoleFormatter(logging.Formatter):
 
     Messages, exception text, source paths, source lines and locals are omitted.
     Configuration exceptions may expose ``fields`` and ``cause_type`` identifiers.
-    HTTP metadata is accepted only from the runtime's structured event producers.
+    HTTP metadata and diagnostic identifiers such as ``error_type`` are accepted
+    only from the runtime's structured event producers.
     """
 
     def format(self, record: logging.LogRecord) -> str:
@@ -47,10 +50,15 @@ class ConsoleFormatter(logging.Formatter):
             "function": _identifier(record.funcName),
             "line": record.lineno,
         }
-        for field in ("request_id", "trace_id"):
-            value = vars(record).get(field)
-            if value is not None:
-                payload[field] = _identifier(value)
+        request_id = vars(record).get("request_id")
+        if request_id is not None:
+            # Log exactly what the response echoed, so problems join their records.
+            payload["request_id"] = (
+                request_id if is_request_id(request_id) else "unknown"
+            )
+        trace_id = vars(record).get("trace_id")
+        if trace_id is not None:
+            payload["trace_id"] = _identifier(trace_id)
         if record.name.startswith("platform_kit_runtime."):
             payload.update(_runtime_fields(record))
         payload.update(_exception_fields(record))
@@ -69,7 +77,7 @@ def _runtime_fields(record: logging.LogRecord) -> dict[str, object]:
         value = vars(record).get(field)
         if _finite_scalar(value):
             fields[field] = value
-    for field in _PROBLEM_FIELDS:
+    for field in _DIAGNOSTIC_FIELDS:
         if field in vars(record):
             fields[field] = _identifier(vars(record)[field])
     instance = vars(record).get("instance")
@@ -89,7 +97,7 @@ def _finite_scalar(value: object) -> bool:
 
 
 def _exception_fields(record: logging.LogRecord) -> dict[str, object]:
-    if record.exc_info is None:
+    if not record.exc_info:
         return {}
     _, error, traceback = record.exc_info
     if error is None:

@@ -129,6 +129,23 @@ variable "orders_backend_key_secret_id" {
   default     = ""
 }
 
+variable "breaker_failure_count" {
+  description = "Circuit breaker: failures within the interval that trip the breaker."
+  type        = number
+  default     = 10
+
+  validation {
+    condition     = var.breaker_failure_count >= 1
+    error_message = "breaker_failure_count must be at least 1."
+  }
+}
+
+variable "breaker_interval" {
+  description = "Circuit breaker: ISO 8601 interval and trip duration."
+  type        = string
+  default     = "PT1M"
+}
+
 locals {
   tags = {
     environment = var.environment
@@ -301,12 +318,12 @@ resource "azurerm_api_management_backend" "orders" {
 
   circuit_breaker_rule {
     name                       = "orders-server-errors"
-    trip_duration              = "PT1M"
+    trip_duration              = var.breaker_interval
     accept_retry_after_enabled = true
 
     failure_condition {
-      count             = 10
-      interval_duration = "PT1M"
+      count             = var.breaker_failure_count
+      interval_duration = var.breaker_interval
       error_reasons     = ["Server errors"]
 
       status_code_range {

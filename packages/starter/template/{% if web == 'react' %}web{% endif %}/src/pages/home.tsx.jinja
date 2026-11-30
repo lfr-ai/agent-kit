@@ -1,0 +1,47 @@
+// Home page. Replace this content with the application's first feature.
+{%- if service == 'api' %}
+import { type ReactElement, useEffect, useState } from "react";
+import { checkReadiness, type Readiness } from "@/api";
+import { APP_NAME } from "@/app-shell";
+
+type Status = Readiness | "checking";
+
+const MESSAGES: Readonly<Record<Status, string>> = {
+  checking: "Checking the API…",
+  ready: "The API is ready.",
+  unavailable: "The API is not ready.",
+};
+
+export function HomePage(): ReactElement {
+  const [status, setStatus] = useState<Status>("checking");
+
+  useEffect(() => {
+    const controller = new AbortController();
+    checkReadiness(controller.signal).then(setStatus, () => {
+      // Aborted because the page unmounted; there is nothing left to update.
+    });
+    return () => controller.abort();
+  }, []);
+
+  return (
+    <>
+      <h1>{APP_NAME}</h1>
+      <p role="status" className="status" data-status={status}>
+        {MESSAGES[status]}
+      </p>
+    </>
+  );
+}
+{%- else %}
+import type { ReactElement } from "react";
+import { APP_NAME } from "@/app-shell";
+
+export function HomePage(): ReactElement {
+  return (
+    <>
+      <h1>{APP_NAME}</h1>
+      <p>Add pages in src/pages and routes in src/router.tsx.</p>
+    </>
+  );
+}
+{%- endif %}

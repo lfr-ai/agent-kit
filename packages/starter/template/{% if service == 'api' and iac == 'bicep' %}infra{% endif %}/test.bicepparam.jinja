@@ -7,6 +7,9 @@ param namePrefix = '{{ project_name[:20].rstrip('-') }}-test'
 // Globally unique: change it if taken. Explicit cost toggle.
 param registryName = '{{ (project_name | replace('-', ''))[:40] }}testacr'
 param registrySku = 'Basic'
+// Object (principal) ID of the azure-image-test identity, granted AcrPush;
+// empty grants no push. Never the deploy identity.
+param imagePushPrincipalId = ''
 {%- endif %}
 {%- if data == 'postgresql' or ai_service == 'text' %}
 param networkAddressPrefix = 'REPLACE_WITH_NONOVERLAPPING_CIDR'

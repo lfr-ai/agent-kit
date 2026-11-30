@@ -1,11 +1,14 @@
 version: "3"
 
 vars:
+  # Callers pass an absolute path to a Python 3.13+ interpreter that has PyYAML.
   PYTHON: '{{.PYTHON | default "python"}}'
 
+# Python runs with -B so no bytecode caches land in the package tree.
 tasks:
   verify:
     desc: Check package contracts and catalog offline (Python 3.13+ and PyYAML required)
+    # No fallback: callers pass the absolute folder of the five canonical workflows.
     requires:
       vars: [WORKFLOW_ROOT]
     cmds:
@@ -18,6 +21,7 @@ tasks:
       - '"{{.PYTHON}}" -B "{{.TASKFILE_DIR}}/check.py" --workflow-root "{{.WORKFLOW_ROOT}}" --write-catalog'
   shellcheck:
     desc: Lint Azure template scripts using an already installed shellcheck
+    # Runs from this folder so python -m can import delivery_tools.
     dir: "{{.TASKFILE_DIR}}"
     cmds:
       - '"{{.PYTHON}}" -B -m delivery_tools.check_ado_scripts'

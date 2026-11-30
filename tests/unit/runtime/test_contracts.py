@@ -50,6 +50,7 @@ from platform_kit_runtime.presentation.problems import ProblemCode
                 "http_error",
                 "internal_error",
                 "rate_limited",
+                "content_too_large",
             ),
         ),
     ],

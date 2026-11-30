@@ -59,9 +59,11 @@ the failure that still knows whether the call is idempotent.
 A per-call attempt limit does not stop a fleet from multiplying load during an
 outage. Share a budget per dependency: `RetryBudget` follows the gRPC retry
 throttling design, where each failure costs one token, each success earns
-`token_ratio`, and retries stop while half or fewer of the tokens remain. AWS
-SDKs apply a similar retry quota. Budgets make retries cheap when failures are
-rare and nearly free of extra load when failures are common.
+`token_ratio`, and retries stop while half or fewer of the tokens remain.
+Budgets make retries cheap when failures are rare and nearly free of extra
+load when failures are common. Azure SDK clients already retry transient
+failures in their HTTP pipeline; disable that policy (`retry_total=0`) or skip
+your own retry for those calls so the layers do not multiply.
 
 ## Circuit breaker
 
@@ -164,9 +166,9 @@ library's maintenance status before adopting it.
 - [HTTPX: Timeouts](https://www.python-httpx.org/advanced/timeouts/)
 - [RFC 9110 section 9.2.2: Idempotent methods](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2)
 - [RFC 9110 section 10.2.3: Retry-After](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3)
-- [AWS Architecture Blog: Exponential backoff and jitter](https://aws.amazon.com/blogs/architecture/exponential-backoff-and-jitter/)
-- [Amazon Builders' Library: Timeouts, retries, and backoff with jitter](https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/)
-- [AWS SDKs: Retry behavior](https://docs.aws.amazon.com/sdkref/latest/guide/feature-retry-behavior.html)
+- [Azure Architecture Center: Transient fault handling (randomized backoff)](https://learn.microsoft.com/azure/architecture/best-practices/transient-faults)
+- [Azure Well-Architected Framework: Handle transient faults](https://learn.microsoft.com/azure/well-architected/design-guides/handle-transient-faults)
+- [Azure SDK for Python: HTTP pipeline and retries](https://learn.microsoft.com/azure/developer/python/sdk/fundamentals/http-pipeline-retries)
 - [gRPC proposal A6: Client retries and retry throttling](https://github.com/grpc/proposal/blob/master/A6-client-retries.md)
 - [gRPC: Deadlines](https://grpc.io/docs/guides/deadlines/)
 - [Azure Architecture Center: Retry pattern](https://learn.microsoft.com/en-us/azure/architecture/patterns/retry)

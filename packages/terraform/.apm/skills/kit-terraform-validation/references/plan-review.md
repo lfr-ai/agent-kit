@@ -6,7 +6,7 @@ The operator, not the reviewer, runs these commands in an approved
 environment with the declared Terraform and provider versions:
 
 ```shell
-terraform init -backend-config=environments/dev/backend.hcl
+terraform init -lockfile=readonly -backend-config=environments/dev/backend.hcl
 terraform plan -lock-timeout=5m -detailed-exitcode \
   -var-file=environments/dev/terraform.tfvars -out=tfplan
 terraform show -json tfplan > plan.json

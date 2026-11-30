@@ -7,16 +7,12 @@ import re
 import sys
 from typing import TYPE_CHECKING
 
-import pytest
-
 from delivery_tools.catalog import ROOT
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
     from types import ModuleType
-
-pytestmark = pytest.mark.unit
 
 
 def _load_bootstrap() -> ModuleType:
@@ -113,9 +109,16 @@ def test_guide_condition_matches_bootstrap_roles() -> None:
     section = _guide_section("Deployment roles")
     condition = re.search(r"```text\n(.+?)\n```", section, re.DOTALL)
     assert condition is not None
-    roles = ", ".join(sorted(bootstrap_azure.DELEGABLE_ROLES))
+    role_sets = [
+        [role.strip() for role in members.split(",")]
+        for members in re.findall(r"GuidEquals\s*\{([^}]*)\}", condition.group(1))
+    ]
 
-    assert condition.group(1).count(f"GuidEquals {{{roles}}}") == 2
+    assert role_sets == [sorted(bootstrap_azure.DELEGABLE_ROLES)] * 2
+    # The guide adds line breaks for reading; the expression must match bootstrap.
+    assert re.sub(r"\s+", "", condition.group(1)) == re.sub(
+        r"\s+", "", bootstrap_azure._DELEGATION_CONDITION
+    )
     assert set(_GUID.findall(section)) == {
         *bootstrap_azure.DELEGABLE_ROLES,
         _CONTRIBUTOR,

@@ -35,7 +35,7 @@ See [the Dependabot template](../assets/templates/dependabot.yml.template).
   privileged job when the cache key could have been written by an untrusted run.
 - Include lockfile hashes in cache keys so a dependency change cannot reuse a
   stale or tampered cache.
-- Do not cache credentials, `.npmrc` files with tokens, or cloud login state.
+- Do not cache credentials, `.npmrc` files with tokens, or Azure login state.
 - Set short `retention-days` on artifacts and never upload workspace roots that
   may contain `.git/config` credentials written by checkout. Use
   `persist-credentials: false` on checkout when later steps do not push.
@@ -61,7 +61,7 @@ and runner that produced it, signed with a short-lived Sigstore certificate.
 
 - Run dependency review on pull requests to block newly introduced packages
   with known vulnerabilities or disallowed licenses. Set `fail-on-scopes` to
-  `runtime, development, unknown`, keep `fail-on-severity` at `low`, and list
+  `runtime, development, unknown`, leave `fail-on-severity` at its default `low`, and list
   allowed SPDX licenses in `allow-licenses` (`deny-licenses` is deprecated).
 - Dependency review only inspects a pull request's diff. Also audit the whole
   lockfile on a schedule, because advisories are published after merge. Use the

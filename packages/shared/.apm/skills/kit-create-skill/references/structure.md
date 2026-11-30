@@ -16,6 +16,7 @@ kit-example/
   assets/
     output.md.template     copyable starting points
     config.json.template
+  scripts/
     check_example.py       runnable, stdlib-only checker
 ```
 
@@ -25,7 +26,7 @@ kit-example/
 | `SKILL.md` body | numbered procedure, decision points, acceptance gates, links | when chosen | short; this kit caps it at 300 lines, the open spec suggests under 500 |
 | `references/*.md` | explanations, catalogs, failure modes, examples, sources | when a step links to it | one topic per file |
 | `assets/*.template` | files the user copies and fills | when copied | complete and correct, placeholders obvious |
-| `assets/*.py` (or `scripts/`) | deterministic checks or generators | when run | stdlib only unless documented |
+| `scripts/*.py` | deterministic checks or generators | when run | stdlib only unless documented |
 
 ## Writing the body
 

@@ -122,6 +122,28 @@ def test_invalid_timeout_is_a_usage_error(
     assert "timeout" in capsys.readouterr().err
 
 
+def test_summary_and_step_list_keep_their_column_layout(
+    gate: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    result = gate.Result(
+        name="lint",
+        command="check",
+        status="passed",
+        exit_code=0,
+        seconds=1.5,
+        proves="",
+    )
+    assert gate._summarize([result]) == 0
+    row = "\n  passed      lint                 check    1.50s\n"
+    assert row in capsys.readouterr().out
+    step = gate.Step(name="lint", check=("check",), fix=("fix",), proves="clean")
+    monkeypatch.setitem(gate._list_steps.__globals__, "STEPS", (step,))
+    gate._list_steps()
+    assert capsys.readouterr().out == "lint                 fast  clean (fixable)\n"
+
+
 def test_commands_never_use_ephemeral_package_runners(gate: SimpleNamespace) -> None:
     for step in gate.STEPS:
         for command in (step.check, step.fix):

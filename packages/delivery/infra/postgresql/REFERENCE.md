@@ -7,9 +7,8 @@ Start with the [consumer contract](README.md).
 The sources declare only what differs from the platform default or what the
 API needs. They deliberately **do not restate** these 2025-08-01 defaults:
 `Default` create mode, Premium SSD storage, 7-day backup retention, no
-preferred availability zone, a system-managed maintenance window, encrypted
-(TLS) connections, the `UTF8` / `en_US.utf8` database charset and
-collation. In
+preferred availability zone, a system-managed maintenance window and the
+`UTF8` / `en_US.utf8` database charset and collation. In
 dev/test, high availability and geo-redundant backup also stay at their
 disabled defaults.
 
@@ -29,10 +28,19 @@ Declared on purpose:
 - `network.publicNetworkAccess`: always declared, `Disabled` unless a dev or
   test caller without a private endpoint sets `allowPublicNetworkAccess`; that
   opt-in also creates one firewall rule per `allowedIpRanges` entry.
+- Transport security, in every stage: the `require_secure_transport` server
+  parameter is `on` and `ssl_min_protocol_version` is `TLSv1.2`. The server
+  already encrypts connections by default, but these are server parameters
+  that anyone with write access can change without touching the server
+  resource. Declaring them lets a redeployment revert that drift. Both are
+  dynamic, so applying them needs no restart. Raise the minimum to `TLSv1.3` in
+  a reviewed change once every client supports it.
 
 Because the defaults are not declared, a source deployment does not revert
-drift if someone enables password authentication later. Enforce it with Azure
-Policy or a post-deployment check on `authConfig.passwordAuth`.
+drift in them; the declared settings above are reset only by a redeployment.
+Enforce password-free authentication and TLS between deployments with Azure
+Policy or a post-deployment check on `authConfig.passwordAuth`,
+`require_secure_transport` and `ssl_min_protocol_version`.
 
 ## Operator gates and ownership
 
@@ -64,9 +72,10 @@ Policy or a post-deployment check on `authConfig.passwordAuth`.
   firewall rules, and an empty list refuses every connection. Rules are
   created one at a time after the database. Don't add the `0.0.0.0` "allow
   Azure services" rule.
-- The administrator, database and private endpoint are created one after
-  another, because parallel operations on one server can be rejected. Confirm
-  in a first non-production deployment that this ordering works.
+- The TLS parameters, administrator, database and private endpoint are applied
+  one after another, because parallel operations on one server can be
+  rejected. Confirm in a first non-production deployment that this ordering
+  works.
 - The production lock covers the server and is inherited by its children.
   Changing the administrator or database in production therefore needs a
   reviewed lock removal. The lock does **not** block updates or an actor who
@@ -107,22 +116,23 @@ server run one at a time.
 - An empty list declares nothing, and server parameters can't be deleted. Removing
   the input or emptying the list therefore leaves the last allowlist in place in
   both Bicep and Terraform. To revoke an extension, set a shorter list, or reset
-  the parameter to its default outside this module.
+  the parameter to its default outside this module. The same applies to the
+  TLS parameters: removing this composition leaves their last values.
 
 ## Offline checks and pins
 
-Checked tool baseline: **Bicep 0.39.26** and **Terraform 1.11.3**. Terraform
-pins **Azure/azapi 2.13.0**. API versions: `Microsoft.DBforPostgreSQL`
+Checked tool pins: **Bicep 0.49.2** and **Terraform 1.17.2** (declared minimum **1.11.3**). Terraform
+allows **Azure/azapi 2.x from 2.13.0**. API versions: `Microsoft.DBforPostgreSQL`
 2025-08-01, `Microsoft.Network` 2025-01-01, locks 2020-05-01 and
 `Microsoft.Insights/diagnosticSettings` 2021-05-01-preview (the version AVM and
-the sibling compositions use). These are the newest GA versions in the local
-Bicep type index. A newer GA PostgreSQL API exists but is not yet in that index.
+the sibling compositions use). These are the newest GA versions in the Bicep
+0.39.26 type index. A newer GA PostgreSQL API exists but is not yet in that index.
 Adopt it as a separate reviewed change with a matching Bicep upgrade. No
 external modules, restore or provider download.
 
 The integration test relocates the exact source closure, then runs Bicep
 format, lint, `build`, and `build-params` for the dev and prod examples. It
-evaluates every exported guard with Bicep's native parameter evaluator,
+evaluates every exported guard with `bicep snapshot`,
 including the production rejections. Terraform runs `fmt -check` and runs
 `validate -json` / `test -no-color` against the **unchanged variables.tf
 alone** with the same positive and negative cases as Bicep.

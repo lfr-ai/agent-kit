@@ -91,9 +91,9 @@ toolkit release-ready or production-certified.
 | --- | --- |
 | Agents | 43 portable profiles, including 31 combined starters; generated native packages with 18 roles per selected host |
 | Delivery | Reusable Python/Bun/IaC checks and Azure deployment for GitHub and Azure Pipelines, Renovate presets, and the [delivery infrastructure inventory](../packages/delivery/README.md) in Bicep and Terraform |
-| Runtime | Independent Python package with health/readiness, optional Entra BFF/bearer identity, Redis sessions, Graph profile access, LiteLLM text inference, and installed-distribution tests |
-| Starter | APM onboarding manifests, an optional FastAPI application with selected PostgreSQL/Redis/Entra/text-generation wiring, Docker, Compose and CI, plus optional Bicep/Terraform for `dev`, `test`, `staging` and `prod` that provisions the selected PostgreSQL and AI services (cloud Redis is rejected until its keyless client lifecycle is supported); no installation hooks |
-| Workstation | Separate source with native Windows manifests, read-only plans, explicit Windows apply with isolated tests and a read-only Windows CI workflow that has not run hosted; no machine configuration performed |
+| Runtime | Independent Python package with health/readiness, optional Entra BFF/bearer identity, Redis sessions, Graph profile access, Azure OpenAI v1 text inference, and installed-distribution tests |
+| Starter | APM onboarding; optional FastAPI or native Django with PostgreSQL/telemetry selections, optional React, Docker, Compose and CI. Redis, Entra bearer and text-generation runtime wiring is FastAPI-only. Optional Bicep/Terraform targets `dev`, `test`, `staging` and `prod`; cloud Redis is rejected until its keyless lifecycle is supported. No installation hooks |
+| Workstation | Separate source with native Windows manifests, read-only plans, explicit Windows apply with isolated tests and a read-only Windows CI workflow that passed on GitHub-hosted `windows-2025` (2026-11-20, `main`); no machine configuration performed |
 
 The [compatibility contract](compatibility.md) records actual APM smoke evidence.
 The starter's development-tool license exception is documented below; it is not
@@ -101,6 +101,39 @@ a license for generated applications. Runtime adapters and copyable guidance
 are not complete business applications. Hosted Azure
 qualification, remote-release consumer qualification and end-to-end machine
 installation require separate evidence.
+
+### Windows workstation setup is not application deployment
+
+For one developer workstation, keep native prerequisite installation in the
+separate workstation owner. A small reviewed WinGet package list is enough for
+software installation. Use WinGet Configuration only when repeatable machine
+settings justify a declarative document; it executes DSC resources and is not
+a sandbox. Review the file and resource sources before operator-approved
+application, request elevation only where required, and inspect every failure.
+Do not add installation or machine-setting changes to repository hooks.
+The workstation repository's read-only offline Windows tests passed on a
+GitHub-hosted `windows-2025` runner on 2026-11-20
+(private repository, Actions run 44748338325);
+that run applied nothing to a machine.
+
+Ansible can configure Azure VMs and Windows/Linux hosts, but that capability
+does not justify it for Compose, Container Apps or a single Windows workstation.
+Windows is not a native Ansible control node; Ansible documents WSL/container
+workarounds and does not support WSL for production control nodes. Managing
+Windows targets also introduces a configured WinRM/PSRP or SSH transport.
+Do not enable listeners, firewall rules or remote administration merely to
+bootstrap local development.
+
+The existing dev container supplies a project environment, not Docker, WSL or
+VS Code installation on the host. Those prerequisites, corporate device policy,
+Docker Desktop licensing and any required reboot remain operator concerns.
+Do not recommend the retired Dev Home application as a bootstrap dependency.
+
+See [WinGet Configuration](https://learn.microsoft.com/windows/package-manager/configuration/),
+its [trust guidance](https://learn.microsoft.com/windows/package-manager/configuration/check),
+[Ansible Windows support](https://docs.ansible.com/projects/ansible/latest/os_guide/intro_windows.html)
+and [Dev Container requirements](https://code.visualstudio.com/docs/devcontainers/containers#_system-requirements).
+No workstation changes were applied during this review.
 
 ### Operational defaults
 
@@ -134,11 +167,17 @@ deployment evidence.
   personal settings. A private Git repository is not a secret store: prefer
   password-manager references, or reviewed encryption when secrets must be
   versioned.
+- Reviewed VS Code user/profile settings, keybindings and extension inventories
+  belong in private dotfiles; project and container configuration stays with its
+  project. Confirm the active profile and [Settings Sync categories](https://code.visualstudio.com/docs/configure/settings-sync)
+  before choosing who writes each target. Back up selected files and review a
+  target-scoped [chezmoi diff](https://www.chezmoi.io/reference/commands/diff/)
+  before applying; do not capture credential stores or the whole user-data tree.
 
 Sources: [Container Apps ingress](https://learn.microsoft.com/en-us/azure/container-apps/ingress-overview),
 [internal environments](https://learn.microsoft.com/en-us/azure/container-apps/vnet-custom),
 [private endpoints](https://learn.microsoft.com/en-us/azure/container-apps/how-to-use-private-endpoint),
-[GitHub environment protection](https://docs.github.com/en/actions/deployment/targeting-different-environments/using-environments-for-deployment),
+[GitHub environment protection](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments),
 and [chezmoi secret management](https://www.chezmoi.io/user-guide/password-managers/).
 Hosting-plan protection availability and successful real-machine/cloud execution
 must be checked separately from local configuration tests.
@@ -149,10 +188,11 @@ must be checked separately from local configuration tests.
 | --- | --- |
 | FastAPI, lifespan, health/readiness | Executable [runtime composition](../packages/runtime/src/platform_kit_runtime/composition.py); consumers own business routes and resource lifetimes |
 | Settings, configuration loading, dependency registry/container | Explicit runtime configuration records and injected ports; generated applications have one typed `APP_*` settings adapter. Further loaders and application containers remain [configuration](../packages/backend/.apm/skills/kit-config/) and [FastAPI](../packages/backend/.apm/skills/kit-fastapi-service/) templates |
-| Middleware, request/correlation context, access/HTTP logging | Runtime installs correlation and content-free access logging; the starter configures a console handler and disables raw Uvicorn access URLs. Exporters and other middleware remain opt-in |
+| Middleware, request/correlation context, access/HTTP logging | Runtime installs correlation, security headers, content-free access logging and a 2.5 MiB request-body limit; the starter configures a console handler and disables raw Uvicorn access URLs. Exporters and other middleware remain opt-in |
+| Django | The starter's `framework=django` variant ships request-ID correlation, JSON access logging, probe-first health, problem-details errors and the Entra PostgreSQL backend as generated code; [Django guidance](../packages/backend/.apm/skills/kit-django-service/) covers DRF, Django Ninja, CORS and sessions. Redis, Entra bearer and text generation stay FastAPI-runtime features |
 | Structured logging, exceptions, problem responses | Runtime supplies opt-in sanitized JSON console logging and correlation; the starter selects application logging and configuration-error fields without request content |
 | DTOs, value objects, enums, response models | Capability-specific runtime records and models; no universal domain/base-model framework |
-| HTTP/chat client, retries | Optional LiteLLM text-only client and identity-specific HTTP transports; bounded retries/deadlines, not a general streaming/tool-calling client |
+| HTTP/chat client, retries | Optional Azure OpenAI v1 (`openai` SDK) text-only client and identity-specific HTTP transports; bounded retries/deadlines, not a general streaming/tool-calling client |
 | Incoming rate limiting, general cache, circuit breaking | Runtime provides opt-in fixed-window limiting; cache and circuit-breaker adoption remains separate |
 | Redis | Executable identity/session and shared rate-limit stores; general-purpose caching remains a template |
 | SQL, ORM, database manager, base models, migrations | Runtime SQLAlchemy/asyncpg lifecycle and readiness; application schemas/migrations remain consumer-owned [persistence](../packages/backend/.apm/skills/kit-sql-persistence/) |
@@ -177,7 +217,7 @@ accepts any supplied role. Do not substitute one for the other silently.
 
 These are distinct capabilities, not refactor acceptance criteria:
 
-- Retrieval should use the maintained LlamaIndex/LiteLLM integration behind a
+- Retrieval should use the maintained LlamaIndex Azure OpenAI integration behind a
   typed retrieval boundary. Ingestion, deletion, access filtering, citation
   provenance and evaluation must be tested before offering a RAG starter.
   FAISS, fusion and corrective retrieval are options to evaluate against a
@@ -187,16 +227,30 @@ These are distinct capabilities, not refactor acceptance criteria:
   document limits, cancellation and sanitized SDK failure handling are separate
   acceptance obligations.
 - Langfuse's current line is v4 (v4.76.0 when checked on 2026-11-06), not v3.
-  Its official Azure Terraform deployment targets AKS. Container Apps for the
-  stateless web/worker containers is therefore a toolkit-owned integration,
-  not an upstream-supported Azure deployment template. Keep durable databases,
-  queues and object storage outside those app containers, and qualify the
-  chosen ClickHouse hosting, persistence and recovery explicitly.
+  Its official Azure Terraform deployment requires Kubernetes and is deliberately
+  excluded from the current toolkit. Prefer an approved hosted telemetry
+  endpoint; a custom Container Apps stack is not an upstream-supported
+  substitute. Future self-hosting needs a separate persistence, backup and
+  recovery design rather than adding cluster tools to the current defaults.
 
-Sources: [LlamaIndex LiteLLM integration](https://github.com/run-llama/llama_index/tree/main/llama-index-integrations/llms/llama-index-llms-litellm),
+Sources: [LlamaIndex Azure OpenAI integration](https://github.com/run-llama/llama_index/tree/main/llama-index-integrations/llms/llama-index-llms-azure-openai),
 [Document Intelligence versions](https://learn.microsoft.com/en-us/azure/ai-services/document-intelligence/overview?view=doc-intel-4.0.0),
 [Langfuse release](https://github.com/langfuse/langfuse/releases/tag/v4.76.0),
-and [Langfuse Azure infrastructure](https://github.com/langfuse/langfuse-terraform-azure).
+and [Langfuse self-hosting](https://langfuse.com/self-hosting).
+
+### No current Kubernetes target
+
+The current setup does not ship Kubernetes manifests, Helm charts, cluster
+bootstrap procedures or an AKS deployment selection. Docker/Compose and Azure
+Container Apps remain the existing application targets. Security warnings and
+command-approval safeguards may still mention unsupported tools; that is not
+permission to provision or operate a cluster.
+
+A future Kubernetes capability must be a separately reviewed, explicitly
+selected package with its own pinned tools, identity/networking model,
+deployment contracts and runtime tests. Keep OCI images, health contracts,
+configuration and application code independent of deployment orchestration so
+that extension remains possible without shipping dormant cluster scaffolding.
 
 ## Implementation sequence
 
@@ -210,7 +264,7 @@ is implemented.
 3. Integrate reusable delivery sources without changing the source checkout;
    preserve root GitHub workflow entry points and Azure Pipelines contracts.
 4. Establish the installable runtime foundation, then qualify identity/Graph and
-   provider-neutral inference as separately installable capabilities. Retrieval
+   Azure OpenAI and Foundry inference as separately installable capabilities. Retrieval
    remains a later, independently scoped adapter.
 5. Add a Copier starter whose answers select a combined profile and runtime
    extras. Generate manifests; let APM install, compile, audit and lock

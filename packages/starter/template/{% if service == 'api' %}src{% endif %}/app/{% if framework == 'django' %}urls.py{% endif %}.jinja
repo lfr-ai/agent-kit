@@ -1,0 +1,13 @@
+"""URL routes. Health probes are served by ``app.health``, not listed here.
+
+Add versioned API routes, such as ``path("v1/", include("app.api.urls"))``.
+"""
+
+from django.urls import URLPattern, URLResolver
+
+urlpatterns: list[URLPattern | URLResolver] = []
+
+handler400 = "app.views.bad_request"
+handler403 = "app.views.permission_denied"
+handler404 = "app.views.not_found"
+handler500 = "app.views.server_error"

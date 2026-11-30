@@ -1,9 +1,10 @@
 # Azure deployment
 
 The delivery package provides one deployment path for each platform. It deploys a caller-owned
-Bicep template or Terraform root to one environment at a time. Each run previews the change
-(Bicep what-if or a saved Terraform plan), waits for the environment's approvals, and then
-applies exactly that preview. Azure access uses OpenID Connect (OIDC) workload identity
+Bicep template or Terraform root to one environment at a time. Each run waits for the
+environment's configured approvals before previewing the change (Bicep what-if or a saved
+Terraform plan), then waits for approval again before applying that preview.
+Azure access uses OpenID Connect (OIDC) workload identity
 federation only: there are no client secrets, and no secret values appear in inputs, logs or
 catalog entries. Strictness increases from dev to test to prod through each environment's
 protection rules, not through extra inputs.
@@ -100,8 +101,8 @@ For Terraform, use `iac: terraform` and omit `resource-group`. To promote a buil
 | `image` | string | none | Optional digest-pinned image |
 | `health-url` | string | none | Optional HTTPS URL that must answer `2xx` after deployment |
 | `protected` | boolean | `false` | Require reviewers; `prod` and `production` are always protected |
-| `bicep-version` | string | `0.48.1` | Exact Bicep CLI version |
-| `terraform-version` | string | `1.16.7` | Exact Terraform version |
+| `bicep-version` | string | `0.49.2` | Exact Bicep CLI version |
+| `terraform-version` | string | `1.17.2` | Exact Terraform version |
 | `runs-on` | string | `ubuntu-24.04` | Linux runner with Bash, Python 3 and Azure CLI |
 | `timeout-minutes` | number | `60` | Plan and deploy job timeout |
 
@@ -112,7 +113,7 @@ credentials.
 
 | Variable | Required | Value |
 | --- | --- | --- |
-| `AZURE_CLIENT_ID` | yes | Client ID of this environment's app registration or user-assigned managed identity |
+| `AZURE_DEPLOY_CLIENT_ID` | yes | Client ID of this environment's **deploy** identity (app registration or user-assigned managed identity); never the image identity |
 | `AZURE_TENANT_ID` | yes | Microsoft Entra tenant ID |
 | `AZURE_SUBSCRIPTION_ID` | yes | Target subscription ID |
 | `TFSTATE_STORAGE_ACCOUNT` | Terraform | State storage account name |
@@ -165,7 +166,10 @@ OIDC identity.
    - Terraform: it runs `terraform apply` on the saved plan. Terraform rejects a stale plan.
    - With `health-url`, it retries an HTTPS request for about three minutes and fails the
      deployment unless the URL answers `2xx`; a redirect fails it. Production ingress is private,
-     so pass the public host fronting the app (operator-owned edge) or the private FQDN from a runner with network reach, for example `https://<host>/health/ready`. Behind Container Apps authentication, add that path to `excludedPaths`.
+     so pass the public host fronting the app (operator-owned edge) or the
+     private FQDN from a runner with network reach, for example
+     `https://<host>/health/ready`. Behind Container Apps authentication, add
+     that path to `excludedPaths`.
 
 Concurrency is grouped per environment and never cancels a running deployment. As GitHub does
 by default, a newer queued run replaces an older one that is still pending in the same group.
@@ -226,16 +230,26 @@ extends:
   template: packages/delivery/azure-devops/extends/azure-deploy.yml@delivery
   parameters:
     environments:
-      - { name: dev, serviceConnection: azure-dev, resourceGroup: rg-app-dev }
-      - { name: test, serviceConnection: azure-test, resourceGroup: rg-app-test }
-      - { name: prod, serviceConnection: azure-prod, resourceGroup: rg-app-prod }
+    serviceConnection: azure-deploy-{environment} # the default; adapt to your naming standard
+    environments:
+      - { name: dev, resourceGroup: rg-app-dev }
+      - { name: test, resourceGroup: rg-app-test }
+      - { name: prod, resourceGroup: rg-app-prod }
 ```
+
+`serviceConnection` (default `azure-deploy-{environment}`) names each environment's
+**deploy** service connection; `{environment}` becomes the item's `name`. Organizations adapt
+it once, for example `sc-billing-{environment}-deploy`, and pass the same pattern to
+[bootstrap](bootstrap.md#split-ci-identities-and-naming) `--ado-service-connection`. The
+separate image connection (`azure-image-<environment>` by default) pushes images in the
+caller's image pipeline and is never used here.
 
 Each environment item takes:
 
 - `name`;
-- `serviceConnection`;
 - `resourceGroup` for Bicep, or `tfstateStorageAccount` for Terraform;
+- optionally, `serviceConnection`, an explicit connection name that overrides the pattern
+  for that item;
 - optionally, `parametersFile` and `healthUrl` (the same post-deploy check as GitHub's
   `health-url`).
 
@@ -249,9 +263,20 @@ agent pool, which private staging and prod networks need.
 Azure Pipelines evaluates approvals and checks [before each stage starts](https://learn.microsoft.com/en-us/azure/devops/pipelines/process/approvals).
 The template therefore emits two stages per environment:
 
-- `preview_<name>`: an ordinary job that publishes the what-if inputs or the saved plan.
+- `preview_<name>`: a `deployment` job bound to the same environment as deploy, with
+  checkout and the trusted preview steps inside `strategy.runOnce.deploy.steps`.
+  It publishes the what-if inputs or the saved plan.
 - `deploy_<name>`: a `deployment` job that targets the Azure DevOps environment, downloads that
   artifact and applies it.
+
+Checks on **all resources consumed by each stage**, including the environment and service
+connection, run before that stage starts. Preview therefore receives the same configured
+environment approval before checkout or Azure credential use as the GitHub preview.
+The second approval before deploy is intentional: the first authorizes consumer code to run
+with the deploy identity; the second reviews its saved result before application. YAML does
+not create reviewers, prevent self-approval or protect branches. Environment and service
+connection owners must configure and maintain those settings and restrict bypass/check
+administration; an unprotected environment name alone provides no approval.
 
 Stages run in list order. Both stages use [AzureCLI@2](https://learn.microsoft.com/en-us/azure/devops/pipelines/tasks/reference/azure-cli-v2)
 with a [workload identity federation](https://learn.microsoft.com/en-us/azure/devops/pipelines/library/connect-to-azure)
@@ -270,7 +295,7 @@ well because a what-if or plan runs the caller's template code with the deploy i
 Validate pull requests with the backend-less [bicep-check.yml](../azure-devops/extends/bicep-check.yml)
 or [terraform-check.yml](../azure-devops/extends/terraform-check.yml) pipelines instead; they
 use no service connection. The deploy step repeats the pull-request and branch tests in both
-stages and fails if either does not hold. Both are defence in depth. The environment and
+stages and fails if either does not hold. Both are defense in depth. The environment and
 service connection checks (*Branch control*, *Approvals*, *Exclusive lock* and *Required
 template*) remain the primary gate; see [Azure DevOps setup](#azure-devops).
 
@@ -299,6 +324,120 @@ cache, keyed by the committed `.terraform.lock.hcl`. Deploy jobs never restore a
 `init -lockfile=readonly` still verifies provider hashes against the lock file, so a cached
 provider that does not match is rejected.
 
+## Existing Container App (no IaC)
+
+Use this adapter when the platform team already owns the Container App and the
+caller builds and pushes its image to an existing ACR. The adapter accepts the
+environment, runner/pool, ACR login server, resource group, app name, exact
+`registry/repository@sha256:<64 lowercase hex>` reference and HTTPS readiness URL.
+The image is passed unchanged to `az containerapp update --image`; only that
+image argument is supplied. The target must already exist and use **single**
+revision mode. Multiple-revision targets fail closed.
+
+GitHub binds the protected environment, requires `refs/heads/main` and rejects
+pull-request events. ADO binds the protected Azure DevOps environment and uses
+an ARM service connection configured for workload identity federation; its
+stage also requires `refs/heads/main` and rejects PR builds. Both serialize
+deployments per environment and validate inputs before Azure authentication.
+Readiness is checked over HTTPS for a 2xx response with a bounded retry window.
+No secrets are workflow/template inputs. GitHub gets the tenant, subscription
+identifiers from protected-environment variables and receives the deployment
+client ID from its caller; Azure DevOps credentials are provided by the WIF
+service connection.
+
+### GitHub caller
+
+The Starter's image job should pass its already-validated existing target
+outputs and built digest to this reusable workflow:
+
+```yaml
+jobs:
+  deploy:
+    needs: build
+    uses: lfr-ai/agent-kit/.github/workflows/delivery-existing-container-app.yml@<reviewed-full-sha>
+    permissions: { contents: read, id-token: write }
+    with:
+      environment: prod
+      runs-on: ubuntu-24.04
+      registry: ${{ needs.build.outputs.registry }}
+      resource-group: ${{ needs.build.outputs.resource-group }}
+      container-app: ${{ needs.build.outputs.container-app }}
+      image: ${{ needs.build.outputs.image }}
+      client-id: ${{ needs.build.outputs.deployment-client-id }}
+      health-url: ${{ needs.build.outputs.health-url }}
+```
+
+The image publisher uses `AZURE_IMAGE_CLIENT_ID` for ACR push. The caller
+validates and exports the distinct `AZURE_DEPLOY_CLIENT_ID` as
+`deployment-client-id`; the reusable adapter uses that value with protected
+environment `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID`. These identifiers
+are not credentials.
+
+### Azure Pipelines caller
+
+Extend `azure-devops/extends/azure-existing-container-app.yml` from the
+reviewed Delivery repository pin. Supply `environmentName`,
+`serviceConnection`, `resourceGroup`, `containerApp`, `registry`, `image` and
+`healthUrl`.
+`deployBranch` defaults to and only permits `refs/heads/main`.
+`pool: hosted` selects `ubuntu-24.04`; another `pool` value selects a
+named/self-hosted pool. Use variable-group values for the target and
+digest as appropriate. Do not put credentials in the variable group or template
+parameters; use the WIF ARM deployment service connection.
+`serviceConnection` is a naming pattern (default `azure-deploy-{environment}`) that must
+contain `{environment}`; the template replaces it with `environmentName` and refuses a
+pattern without it, so one environment cannot select another environment's connection.
+Organizations adapt the pattern, for example `sc-billing-{environment}-deploy`, and pass the
+same pattern to [bootstrap](bootstrap.md#split-ci-identities-and-naming)
+`--ado-service-connection`. The separate publisher connection
+(`azure-image-<environment>` by default) is not used by this deployment template.
+
+### Platform ownership, operation and rollback
+
+Before enabling the caller, the platform team owns and configures:
+
+- the existing Container App, its single-revision setting, ingress and network;
+- the GitHub OIDC federation and protected GitHub environment, or the protected
+  Azure DevOps environment and WIF ARM service connection;
+- authorization for the builder to push to the existing ACR, plus the app's
+  runtime image-pull identity and its registry authorization; and
+- the health endpoint and a runner with the required network reach.
+
+The adapter never creates an app, identity, network, registry or role assignment,
+and never grants permissions. `Container Apps Contributor` includes broad
+Container Apps management permissions; review the built-in role definition and
+scope deployment authorization carefully. For ACR, the legacy `AcrPush` and
+`AcrPull` roles are not honored when the registry uses the
+repository-permissions ABAC mode. Select the registry's actual permission mode
+and use the corresponding repository roles rather than assuming those legacy
+roles work.
+
+Private ACR endpoints require an in-network runner for the caller's image push.
+Private app ingress likewise requires an in-network runner for the readiness
+check. The adapter does not alter runtime settings, identity, networking, ACR
+configuration or role assignments. It does not render or run IaC (Bicep or
+Terraform): this is an image-only update path.
+
+The Container Apps documentation explains that changing an image is
+revision-scoped, and `az containerapp update` in multiple-revision mode creates
+a new revision. This adapter refuses that mode. In single-revision mode the old
+revision continues receiving traffic until the new revision is ready. A health
+check failure is not rollback automation and does not guarantee restoration of
+the previous image. An operator can explicitly redeploy the prior digest after
+reviewing app health and revision state. No live-cloud tests are claimed for
+this source-only adapter. The accepted digest format is validated locally and
+forwarded unchanged; this documentation does not claim independent official
+proof of CLI digest support.
+
+Official references:
+
+- [Azure CLI `az containerapp update`](https://learn.microsoft.com/en-us/cli/azure/containerapp?view=azure-cli-latest#az-containerapp-update)
+- [Container Apps revisions and revision modes](https://learn.microsoft.com/en-us/azure/container-apps/revisions)
+- [Container Apps Contributor built-in role](https://learn.microsoft.com/en-us/azure/role-based-access-control/built-in-roles/containers#container-apps-contributor)
+- [ACR RBAC and ABAC repository permissions](https://learn.microsoft.com/en-us/azure/container-registry/container-registry-rbac-abac-repository-permissions)
+- [GitHub Actions OIDC with Azure](https://docs.github.com/en/actions/security-for-github-actions/security-hardening-your-deployments/configuring-openid-connect-in-azure)
+- [Azure DevOps workload identity federation](https://learn.microsoft.com/en-us/azure/devops/pipelines/library/connect-to-azure?view=azure-devops#workload-identity-federation)
+
 ## One-time operator setup
 
 ### Azure
@@ -326,7 +465,10 @@ provider that does not match is rejected.
    role-assignment condition are in [identity and network](identity-and-network.md#deployment-roles):
    - Bicep and Terraform: Contributor on the target resource group, plus Role Based Access
      Control Administrator constrained to the templates' data-plane roles and to service
-     principals. [Bootstrap](bootstrap.md) `--access deploy` creates both.
+     principals. [Bootstrap](bootstrap.md) `--access deploy` creates both at
+     `--resource-group` and requires a distinct `--identity-resource-group` for CI trust.
+     Existing co-located identities and unsafe inherited grants require an operator-reviewed
+     migration/removal, never automatic role weakening.
    - Terraform also needs *Storage Blob Data Contributor* on the state container, which the
      [state composition](../infra/terraform-state) grants. Shared-key access to that storage
      account should be disabled.
@@ -356,11 +498,13 @@ provider that does not match is rejected.
    newer run supersedes older pending ones without cancelling the running deployment. The
    lock gates only `deploy_<name>`; unlike the GitHub concurrency group, previews of separate
    runs may overlap. On prod, also add *Approvals* (disallow approving your own run).
-3. On every `azure-<env>` service connection, add *Branch control* that allows only
-   `deployBranch` and *Required template* that allows only the reviewed toolkit templates
-   (`extends/azure-deploy.yml` at the pinned commit). Put approvals on the environment, not the
-   service connection: a check on the connection gates the preview stage too, which already
-   runs only from `deployBranch`.
+3. On every deploy service connection (`azure-deploy-<env>` by default), add *Branch control*
+   that allows only `deployBranch` and *Required template* that allows only the reviewed
+   toolkit templates (`extends/azure-deploy.yml` at the pinned commit). Put approvals on the
+   environment, not the service connection: a check on the connection gates the preview stage
+   too, which already runs only from `deployBranch`. Give every image service connection
+   (`azure-image-<env>` by default) the same *Branch control* and authorize it only for the
+   image pipeline.
 4. On every environment, add *Branch control* that allows only `deployBranch`, and *Required
    template*. [Bootstrap](bootstrap.md#printed-ci-host-setup) `--emit azure-devops` prints a
    Branch control check for review.

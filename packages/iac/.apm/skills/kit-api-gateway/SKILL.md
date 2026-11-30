@@ -10,34 +10,25 @@ A gateway owns consumers, keys, plans, quotas, coarse token checks, and
 policy-as-code in front of services. It does not replace the edge
 (`kit-edge-networking`), the service's own authentication and authorization
 (`kit-auth`, `kit-fastapi-service`), the HTTP contract (`kit-api-contracts`),
-or a model gateway (`kit-llm-gateway`). Azure API Management is the deepest
-worked example; [cloud equivalents](references/cloud-equivalents.md) maps the
-same capabilities to Amazon API Gateway, Google Cloud API Gateway and Apigee,
-and Kubernetes Gateway API implementations.
+or a model gateway (`kit-llm-gateway`). Azure API Management is the gateway
+for services on Azure Container Apps or App Service.
 
 ## Procedure
 
 1. Decide whether a gateway is needed and which one, with the
    [decision guide](references/decision-guide.md): name the consumers and the
    needs it serves, fill the edge/gateway/service responsibility table, and
-   choose Azure API Management (tier from the current feature matrix), Amazon
-   API Gateway (REST, HTTP, or WebSocket API type), Google Cloud API Gateway
-   or Apigee, a Kubernetes Gateway API implementation, or another product,
-   using the [capability matrix](references/cloud-equivalents.md). Record the
-   verification date. Do not start new clusters on Ingress NGINX (retired
-   after March 2026).
+   choose Azure API Management (tier from the current feature matrix, incl.
+   v2 and the self-hosted gateway), what sits in front of it (Front Door or
+   Application Gateway with WAF). Container Apps ingress alone suffices only
+   without consumer plans. Record the verification date.
 2. Model the objects with [API Management concepts](references/apim-concepts.md):
    one instance per environment, one version set per API family, one API per
    version imported from the contract owner's OpenAPI document, products as
    plans, Key Vault-backed named values for secrets, and backend entities with
-   circuit breakers. For clusters, follow
-   [Kubernetes Gateway API](references/kubernetes-gateway.md); for AWS or
-   Google Cloud, map each concept with the
-   [cloud equivalents](references/cloud-equivalents.md) table and start from
-   the [AWS HTTP API](assets/aws/api-gateway-http.tf.template) or
-   [Google Cloud API Gateway](assets/gcp/api-gateway.tf.template) Terraform
-   template. Keep the OpenAPI contract as the single source and generate
-   per-platform configuration from it.
+   circuit breakers.
+   Keep the OpenAPI contract as the single source and generate gateway
+   configuration from it.
 3. Lay out the repository per [APIOps](references/apiops.md) and adapt the
    templates rather than writing from memory:
    [main.bicep](assets/bicep/main.bicep.template),
@@ -88,11 +79,7 @@ and Kubernetes Gateway API implementations.
    read-only identity, approved deployment of the same commit from dev to
    prod through OIDC, and a smoke test that an anonymous call is rejected.
    Replace every `PIN_FULL_COMMIT_SHA` before use.
-10. For Kubernetes, adapt the [Gateway](assets/k8s/api-gateway.yaml.template),
-    [HTTPRoute](assets/k8s/api-httproute.yaml.template), and implementation
-    [SecurityPolicy](assets/k8s/security-policy.yaml.template) templates;
-    use only fields that the implementation's conformance report supports.
-11. Record evidence in the [gateway review worksheet](assets/gateway-review.md.template)
+10. Record evidence in the [gateway review worksheet](assets/gateway-review.md.template)
     and hand deployment to the pipeline; never change shared environments
     in the portal.
 
@@ -126,14 +113,13 @@ and Kubernetes Gateway API implementations.
 | [policies.md](references/policies.md) | Scopes, auth, limits, caching, CORS, validation, AI policies, errors |
 | [apiops.md](references/apiops.md) | Repository layout, gates, promotion, drift |
 | [security-and-operations.md](references/security-and-operations.md) | Defense in depth, mTLS, network, telemetry, SLOs, scale, DR, cost |
-| [kubernetes-gateway.md](references/kubernetes-gateway.md) | API routes and auth/limit policy attachment on a Gateway API implementation |
-| [cloud-equivalents.md](references/cloud-equivalents.md) | Capability matrix for Azure, AWS, Google Cloud, Kubernetes; portability |
 | [apim.tf](assets/terraform/apim.tf.template) | Azure API Management in Terraform `azurerm`: instance, telemetry, named values, policies, orders API |
-| [api-gateway-http.tf](assets/aws/api-gateway-http.tf.template) | AWS HTTP API: JWT authorizer, stage throttling, access logs |
-| [api-gateway.tf](assets/gcp/api-gateway.tf.template) | Google Cloud API Gateway from an OpenAPI document |
 | [check_apim_policy.py](assets/check_apim_policy.py) | Stdlib policy checker with `--self-test` |
 
 ## Out of scope
+
+Kubernetes/AKS, kubectl, Helm, and cluster GitOps are not currently supported;
+future support requires a separately reviewed opt-in package.
 
 Static checks and what-if do not prove runtime behavior. Verify token
 rejection, limits, CORS preflight, error bodies, and failover against a

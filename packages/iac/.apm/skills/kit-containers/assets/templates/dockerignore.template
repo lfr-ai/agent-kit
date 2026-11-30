@@ -6,7 +6,8 @@
 .git
 .gitignore
 .github
-.gitlab-ci.yml
+.azuredevops
+azure-pipelines*.yml
 
 # Secrets and local configuration: never send these to the builder
 .env

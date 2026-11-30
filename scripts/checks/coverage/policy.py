@@ -13,6 +13,8 @@ if TYPE_CHECKING:
 
 _PROFILE_DEPENDENCY_SOURCES = {
     "lfr-ai/agent-kit/profiles/*",
+    "lfr-ai/agent-kit/profiles/starters/*",
+    "lfr-ai/agent-kit/profiles/native/*",
     "lfr-ai/agent-kit/packages/*",
 }
 
@@ -28,12 +30,13 @@ def policy_failures(root: Path) -> list[str]:
             "consumer APM policy template must allow Agent Kit profiles and source packages"
         ]
     mcp_policy = policy.get("mcp") if is_json_object(policy) else None
+    if is_json_object(mcp_policy) and "trust_transitive" in mcp_policy:
+        return ["consumer APM policy template must omit APM-defaulted transitive trust"]
     if (
         not is_json_object(policy)
         or not is_json_object(mcp_policy)
         or not mcp_policy.get("allow")
         or mcp_policy.get("self_defined") != "allow"
-        or mcp_policy.get("trust_transitive") is not False
         or "executables" in policy
     ):
         return ["consumer APM policy template must keep MCP named and reviewed"]

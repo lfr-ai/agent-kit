@@ -2,11 +2,6 @@
   "python.languageServer": "None",
   "python.defaultInterpreterPath": "${workspaceFolder}/.venv",
   "python.testing.pytestEnabled": true,
-  "python.testing.unittestEnabled": false,
-  "python.testing.cwd": "${workspaceFolder}",
-  "python.testing.pytestArgs": [
-    "tests"
-  ],
 
   "terminal.integrated.env.windows": {
     "AGENT_KIT_DIR": "${workspaceFolder}"
@@ -18,25 +13,18 @@
     "AGENT_KIT_DIR": "${workspaceFolder}"
   },
 
-  "ruff.configuration": "${workspaceFolder}/ruff.toml",
-  "ruff.nativeServer": "on",
-  "ruff.importStrategy": "fromEnvironment",
   "ruff.configurationPreference": "filesystemFirst",
-  "ty.importStrategy": "fromEnvironment",
   "ty.diagnosticMode": "workspace",
 
   "editor.formatOnSave": true,
-  "editor.rulers": [
-    88
-  ],
 
   "[python]": {
     "editor.defaultFormatter": "charliermarsh.ruff",
-    "editor.tabSize": 4,
     "editor.codeActionsOnSave": {
       "source.fixAll.ruff": "explicit",
       "source.organizeImports.ruff": "explicit"
-    }
+    },
+    "editor.rulers": [88]
   },
   "[json]": {
     "editor.defaultFormatter": "vscode.json-language-features"
@@ -45,13 +33,44 @@
     "editor.defaultFormatter": "vscode.json-language-features"
   },
   "[yaml]": {
-    "editor.defaultFormatter": "redhat.vscode-yaml"
+    "editor.defaultFormatter": "redhat.vscode-yaml",
+    "editor.rulers": [120]
+  },
+  "[azure-pipelines]": {
+    "editor.defaultFormatter": "redhat.vscode-yaml",
+    "editor.rulers": [120]
   },
   "[toml]": {
     "editor.defaultFormatter": "tamasfe.even-better-toml"
   },
+  "[javascript]": {
+    "editor.rulers": [88]
+  },
+  "[javascriptreact]": {
+    "editor.rulers": [88]
+  },
+  "[typescript]": {
+    "editor.rulers": [88]
+  },
+  "[typescriptreact]": {
+    "editor.rulers": [88]
+  },
+  "[bicep]": {
+    "editor.defaultFormatter": "ms-azuretools.vscode-bicep"
+  },
+  "[bicep-params]": {
+    "editor.defaultFormatter": "ms-azuretools.vscode-bicep"
+  },
+  "[terraform]": {
+    "editor.defaultFormatter": "hashicorp.terraform"
+  },
+  "[terraform-test]": {
+    "editor.defaultFormatter": "hashicorp.terraform"
+  },
   "[markdown]": {
-    "editor.defaultFormatter": "DavidAnson.vscode-markdownlint"
+    "editor.defaultFormatter": "DavidAnson.vscode-markdownlint",
+    "editor.rulers": [120],
+    "files.trimTrailingWhitespace": false
   },
   "[shellscript]": {
     "editor.codeActionsOnSave": {
@@ -60,7 +79,6 @@
   },
 
   "files.eol": "\n",
-  "files.encoding": "utf8",
   "files.insertFinalNewline": true,
   "files.trimFinalNewlines": true,
   "files.trimTrailingWhitespace": true,
@@ -73,11 +91,20 @@
     "*.toml.template": "toml",
     "*.ini.template": "ini",
     "llms.txt": "markdown",
-    ".coveragerc": "ini"
+    ".coveragerc": "ini",
+    "**/packages/delivery/azure-devops/**/*.yml": "azure-pipelines"
   },
   "files.readonlyInclude": {
     "**/.agents/skills/**": true,
-    "**/.claude/skills/**": true
+    "**/.claude/skills/**": true,
+    "**/.claude/rules/**": true,
+    "**/.claude/agents/**": true,
+    "**/.github/agents/**": true,
+    "**/.github/instructions/**": true,
+    "**/profiles/**": true,
+    "**/apm.lock.yaml": true,
+    "**/uv.lock": true,
+    "**/bun.lock": true
   },
   "files.exclude": {
     "**/.venv": true,
@@ -97,38 +124,11 @@
     "**/.coverage.*": true,
     "**/coverage.xml": true
   },
-
-  "yaml.disableSchemaDetection": [
-    "**/.github/workflows/*.yml",
-    "**/.github/workflows/*.yaml"
-  ],
-  "evenBetterToml.formatter.arrayAutoCollapse": true,
-  "evenBetterToml.formatter.arrayAutoExpand": true,
-
-  "chat.useAgentsMdFile": true,
-  "chat.useAgentSkills": true,
-  "chat.useClaudeMdFile": false,
-  "chat.useClaudeHooks": false,
-  "chat.mcp.autostart": "never",
-  "github.copilot.chat.commitMessageGeneration.instructions": [
-    {
-      "text": "Write a Conventional Commits 1.0 message accepted by 'cz check': '<type>(<optional scope>)[!]: <imperative summary>', summary at most 72 characters, no trailing period. Types: feat, fix, docs, style, refactor, perf, test, build, ci, chore, revert. Scope is the touched package or area, e.g. 'fix(catalog): reject unknown profile fields'. Add a body only to explain why; use a 'BREAKING CHANGE:' footer with '!'."
-    }
-  ],
-  "chat.tools.terminal.autoApprove": {
-    "/^(pip|pip3|pipx|uvx|npx|bunx)(\\s|$)/": false,
-    "/^python[0-9.]*(\\.exe)?\\s+-m\\s+pip\\s+install\\b/": false,
-    "/^uv\\s+(add|pip\\s+install|tool\\s+(install|run))\\b/": false,
-    "/^(npm|pnpm|yarn|bun)\\s+(add|i|install|exec|dlx|x)\\b/": false,
-    "/^git\\b.*\\bpush\\b/": false,
-    "/^git\\s+(tag|rebase|clean|reset\\s+--hard|branch\\s+-D|config\\s+--(global|system))\\b/": false,
-    "/^gh\\s+(pr\\s+(create|merge|close|edit|ready)|issue\\s+(create|edit|close)|release|repo|api|auth|secret|variable)\\b/": false
-  },
-
   "files.watcherExclude": {
     "**/.venv/**": true,
     "**/.tox/**": true,
     "**/__pycache__/**": true,
+    "**/*.egg-info/**": true,
     "**/.ruff_cache/**": true,
     "**/.pytest_cache/**": true,
     "**/.hypothesis/**": true,
@@ -138,25 +138,40 @@
     "**/build/**": true,
     "**/dist/**": true,
     "**/node_modules/**": true,
-    "**/*.egg-info/**": true
-  },
-  "search.exclude": {
-    "**/.venv": true,
-    "**/.tox": true,
-    "**/__pycache__": true,
-    "**/.ruff_cache": true,
-    "**/.pytest_cache": true,
-    "**/.hypothesis": true,
-    "**/htmlcov": true,
-    "**/apm_modules": true,
-    "**/build": true,
-    "**/dist": true,
-    "**/node_modules": true,
-    "**/*.egg-info": true,
-    "**/.import_linter_cache": true,
+    "**/.terraform/**": true,
     "**/.coverage": true,
     "**/.coverage.*": true,
-    "**/coverage.xml": true,
+    "**/coverage.xml": true
+  },
+
+  "yaml.disableSchemaDetection": [
+    "**/.github/workflows/*.yml",
+    "**/.github/workflows/*.yaml"
+  ],
+  "terraform.experimentalFeatures.validateOnSave": true,
+  "terraform.languageServer.indexing.ignoreDirectoryNames": [
+    ".terraform"
+  ],
+
+  "chat.useClaudeMdFile": false,
+  "chat.mcp.autostart": "never",
+  "chat.tools.terminal.autoApprove": {
+    "/^(pip|pip3|pipx|uvx|npx|bunx)(\\s|$)/": false,
+    "/^python[0-9.]*(\\.exe)?\\s+-m\\s+pip\\s+install\\b/": false,
+    "/^uv\\s+(add|pip\\s+install|tool\\s+(install|run))\\b/": false,
+    "/^(npm|pnpm|yarn|bun)\\s+(add|i|install|exec|dlx|x)\\b/": false,
+    "/^git\\b.*\\bpush\\b/": false,
+    "/^git\\s+(tag|rebase|clean|reset\\s+--hard|branch\\s+-D|config\\s+--(global|system))\\b/": false,
+    "/^gh\\s+(pr\\s+(create|merge|close|edit|ready)|issue\\s+(create|edit|close)|release|repo|api|auth|secret|variable)\\b/": false
+  },
+  "github.copilot.chat.commitMessageGeneration.instructions": [
+    {
+      "text": "Write a Conventional Commits 1.0 message accepted by 'cz check': '<type>(<optional scope>)[!]: <imperative summary>', summary at most 72 characters, no trailing period. Types: feat, fix, docs, style, refactor, perf, test, build, ci, chore, revert. Scope is the touched package or area, e.g. 'fix(catalog): reject unknown profile fields'. Add a body only to explain why; use a 'BREAKING CHANGE:' footer with '!'."
+    }
+  ],
+
+  "search.exclude": {
+    "**/.terraform": true,
     "**/.agents/skills": true,
     "**/.claude/skills": true
   }

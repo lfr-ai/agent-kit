@@ -155,10 +155,6 @@ Record the chosen server and license in the project's dependency notes.
   Provisioning, networking, and policy belong to the infrastructure skills;
   this skill only fixes the client contract.
 
-Other clouds offer Redis- or Valkey-compatible managed services; verify
-their engine, version, license, and cluster mode in current vendor
-documentation before choosing.
-
 ## Sources
 
 - redis-py asyncio examples:

@@ -7,7 +7,7 @@ adapters, layered core) are defined in [architecture](architecture.md).
 ## Sources and selection
 
 - **APM (Agent Package Manager)**: The external CLI that installs and compiles agent primitives for Copilot and
-  Claude. The toolkit pins `apm-cli==0.35.0` as a development dependency and
+  Claude. The toolkit pins `apm-cli==0.35.1` as a development dependency and
   invokes it only through explicit, non-interactive commands.
 - **Primitive**: An APM-authored unit: a skill, an instruction, or a resource inside a skill.
 - **Skill**: A folder `skills/kit-<topic>/` with a `SKILL.md` (frontmatter `name`,
@@ -94,7 +94,8 @@ adapters, layered core) are defined in [architecture](architecture.md).
 - **Coverage**: [coverage.json](../agentic-setup/coverage.json) and `scripts.checks.coverage`:
   every original capability has a replacement or a recorded exclusion, and
   replacement resources exist.
-- **Resource census**: `task resources:check -- --json`: per-skill linked references, assets and
+- **Resource census**: `uv run --locked python -m scripts.checks.resources --json`:
+  per-skill linked references, assets and
   scripts, plus Python syntax checks. Structural depth, not semantic completeness.
 - **Guard**: [verify_agent_config.py](../guard/verify_agent_config.py): a facade that runs
   the canonical gates through `scripts/verify.py`; not a separate engine.

@@ -1,19 +1,8 @@
-codecov:
-  require_ci_to_pass: true
-  notify:
-    wait_for_ci: true
-
 coverage:
   status:
     project:
       default:
-        target: auto
-        threshold: 1%
+        threshold: 1% # Allow the overall project coverage to drop by up to 1%.
     patch:
       default:
-        target: 90%
-
-comment:
-  layout: "diff, flags, files"
-  behavior: default
-  require_changes: false
+        target: 90% # Require 90% coverage for changed code.

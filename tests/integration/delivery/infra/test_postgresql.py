@@ -14,7 +14,6 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
     import subprocess
 
-pytestmark = pytest.mark.integration
 SOURCE: Final[Path] = (
     Path(__file__).resolve().parents[4] / "packages/delivery/infra/postgresql"
 )
@@ -79,6 +78,14 @@ PASSWORD_FIELDS: Final[tuple[str, ...]] = (
     r"\badministratorLogin",
     r"@secure\(",
     r"\bsensitive\s*=",
+)
+# Transport security is pinned in every stage instead of left to server defaults.
+TLS_SETTINGS: Final[dict[str, str]] = {
+    "require_secure_transport": "on",
+    "ssl_min_protocol_version": "TLSv1.2",
+}
+TERRAFORM_RESOURCE: Final[re.Pattern[str]] = re.compile(
+    r'^resource "[^"]+" "(?P<name>[^"]+)" \{\n.*?^\}', re.MULTILINE | re.DOTALL
 )
 _PRIVATE = (SUBNET, ZONE)
 _StageCase = tuple[str, str, str | None]
@@ -228,6 +235,7 @@ def _terraform_cases() -> list[tuple[Mapping[str, object], str | None]]:
         ({"stage": "prod"} | private | diagnostics | {"sku": None}, None),
         ({"sku": {"name": "Standard_X", "tier": "Basic"}}, "sku"),
         ({"administrator": administrator | {"object_id": "app"}}, "administrator"),
+        ({"administrator": administrator | {"object_id": "z" * 36}}, "administrator"),
         ({"administrator": administrator | {"name": ""}}, "administrator"),
         ({"administrator": administrator | {"type": "Unknown"}}, "administrator"),
         ({"storage_size_gb": 16}, "storage_size_gb"),
@@ -268,6 +276,8 @@ def test_bicep_server_admin_and_database(relocated: Path) -> None:
     resources = json.loads(iac.build_bicep(relocated / "bicep", _run))["resources"]
     assert set(resources) == {
         "server",
+        "requireSecureTransport",
+        "minimumTlsVersion",
         "entraAdmin",
         "database",
         "allowedExtensions",
@@ -301,6 +311,20 @@ def test_bicep_server_admin_and_database(relocated: Path) -> None:
     admin = resources["entraAdmin"]
     assert admin["name"].endswith("parameters('administrator').objectId)]")
     assert set(admin["properties"]) == {"principalName", "principalType", "tenantId"}
+    # TLS is pinned in every stage, one parameter at a time, before the administrator.
+    for symbol, setting in (
+        ("requireSecureTransport", "require_secure_transport"),
+        ("minimumTlsVersion", "ssl_min_protocol_version"),
+    ):
+        configuration = resources[symbol]
+        assert "condition" not in configuration
+        assert configuration["name"].endswith(f"'{setting}')]")
+        assert configuration["properties"] == {
+            "value": TLS_SETTINGS[setting],
+            "source": "user-override",
+        }
+    assert "requireSecureTransport" in resources["minimumTlsVersion"]["dependsOn"]
+    assert "minimumTlsVersion" in admin["dependsOn"]
     # Server operations are serialized: administrator, then database, then endpoint.
     assert "entraAdmin" in resources["database"]["dependsOn"]
     assert "properties" not in resources["database"]
@@ -377,14 +401,14 @@ def test_bicep_network_operations_and_contract(relocated: Path) -> None:
     [
         ("'GeneralPurpose'", "'Burstable'", "prod_sku"),
         (
-            r"requirePrivateEndpoint\(stage, \{.*?\}\)",
-            "requirePrivateEndpoint(stage, null)",
+            r"param privateEndpoint = \{.*?\n\}",
+            "param privateEndpoint = null",
             "prod_network",
         ),
         ("postgres.database.azure.com'", "database.windows.net'", "network"),
         (
-            r"requireWorkspace\(\s*stage,\s*'[^']*'\s*\)",
-            "requireWorkspace(stage, null)",
+            r"param logAnalyticsWorkspaceId = '[^']*'",
+            "param logAnalyticsWorkspaceId = null",
             "prod_workspace",
         ),
     ],
@@ -411,6 +435,31 @@ def test_bicep_guards_accept_and_reject_shared_cases(relocated: Path) -> None:
 
 def test_terraform_sources_are_canonically_formatted(relocated: Path) -> None:
     iac.ok(_run("terraform", relocated / "terraform", "fmt", "-check", "-recursive"))
+
+
+def test_terraform_pins_transport_security_without_provider() -> None:
+    """Provider-free pin; the mocked plans assert the same values."""
+    main = (SOURCE / "terraform/main.tf").read_text(encoding="utf-8")
+    blocks = {
+        match["name"]: match.group(0) for match in TERRAFORM_RESOURCE.finditer(main)
+    }
+    resources = {
+        "require_secure_transport": "require_secure_transport",
+        "minimum_tls_version": "ssl_min_protocol_version",
+    }
+    for resource, setting in resources.items():
+        block = blocks[resource]
+        assert re.search(rf'^\s*name\s*=\s*"{setting}"$', block, re.MULTILINE)
+        assert re.search(r"parent_id\s*=\s*azapi_resource\.server\.id", block)
+        assert f'value = "{TLS_SETTINGS[setting]}", source = "user-override"' in block
+        assert not re.search(r"^\s*(count|for_each)\s*=", block, re.MULTILINE)
+    # One server operation at a time: secure transport, minimum version, administrator.
+    for dependent, prerequisite in (
+        ("minimum_tls_version", "require_secure_transport"),
+        ("administrator", "minimum_tls_version"),
+    ):
+        dependency = rf"depends_on\s*=\s*\[azapi_update_resource\.{prerequisite}\]"
+        assert re.search(dependency, blocks[dependent]), dependent
 
 
 def test_terraform_variable_contract_without_provider(tmp_path: Path) -> None:

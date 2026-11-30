@@ -4,6 +4,7 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 import inspect
+import logging
 import sys
 from types import ModuleType
 from typing import Annotated
@@ -25,8 +26,6 @@ from platform_kit_runtime.core.database import (
 from platform_kit_runtime.infrastructure import database as infrastructure
 from platform_kit_runtime.presentation import database as presentation
 from platform_kit_runtime.presentation.database import session_dependency
-
-pytestmark = pytest.mark.unit
 
 _SENSITIVE_VALUE = "synthetic-database-secret"
 _PRIVATE_USER = "synthetic-person@example.invalid"
@@ -140,6 +139,8 @@ def test_authentication_error_message_is_fixed() -> None:
 class FakeSession:
     events: list[str] = field(default_factory=list)
     commit_error: Exception | None = None
+    rollback_error: Exception | None = None
+    connection_info: str = ""
 
     async def commit(self) -> None:
         self.events.append("commit")
@@ -148,6 +149,8 @@ class FakeSession:
 
     async def rollback(self) -> None:
         self.events.append("rollback")
+        if self.rollback_error is not None:
+            raise self.rollback_error
 
 
 def test_transaction_commits_on_success() -> None:
@@ -209,6 +212,72 @@ def test_transaction_rolls_back_on_cancellation() -> None:
 
     asyncio.run(run())
     assert session.events == ["rollback"]
+
+
+def run_transaction_with_failing_rollback(
+    *, failure_source: str
+) -> tuple[BaseException, OSError, BaseException]:
+    commit_error = RuntimeError("commit failed") if failure_source == "commit" else None
+    primary: BaseException = (
+        commit_error if commit_error is not None else LookupError("block failed")
+    )
+    if failure_source == "cancellation":
+        primary = asyncio.CancelledError()
+    secondary = OSError(f"rollback failed for {_PRIVATE_USER}: {_SENSITIVE_VALUE}")
+    session = FakeSession(
+        commit_error=commit_error,
+        rollback_error=secondary,
+        connection_info=(
+            f"postgresql://{_PRIVATE_USER}:{_SENSITIVE_VALUE}@db.invalid/app"
+        ),
+    )
+
+    async def run() -> None:
+        async with transaction(session=session):
+            if failure_source != "commit":
+                raise primary
+
+    with pytest.raises((type(primary), OSError)) as caught:
+        asyncio.run(run())
+    return primary, secondary, caught.value
+
+
+@pytest.mark.parametrize("failure_source", ["block", "commit", "cancellation"])
+def test_transaction_preserves_the_primary_exception_when_rollback_fails(
+    failure_source: str,
+) -> None:
+    primary, _, propagated = run_transaction_with_failing_rollback(
+        failure_source=failure_source
+    )
+
+    assert propagated is primary, "Rollback failure must not replace the primary error."
+
+
+@pytest.mark.parametrize("failure_source", ["block", "commit", "cancellation"])
+def test_transaction_logs_the_secondary_rollback_failure_without_connection_data(
+    failure_source: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.WARNING, logger=application.__name__):
+        _, secondary, _ = run_transaction_with_failing_rollback(
+            failure_source=failure_source
+        )
+
+    records = [
+        record for record in caplog.records if record.name == application.__name__
+    ]
+    assert len(records) == 1, "Transaction cleanup must log the rollback failure once."
+    [record] = records
+    assert record.getMessage(), "Rollback diagnostics must include a message."
+    assert vars(record).get("error_type") == type(secondary).__name__, (
+        "Rollback diagnostics must retain the secondary failure type."
+    )
+    diagnostics = caplog.text + repr(vars(record))
+    assert _SENSITIVE_VALUE not in diagnostics, (
+        "Rollback logs must not expose credentials."
+    )
+    assert _PRIVATE_USER not in diagnostics, (
+        "Rollback logs must not expose connection users."
+    )
 
 
 def request_paths(*, app: FastAPI, paths: tuple[str, ...]) -> list[Response]:

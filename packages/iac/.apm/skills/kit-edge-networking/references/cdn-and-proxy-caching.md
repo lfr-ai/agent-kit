@@ -60,8 +60,7 @@ proxy_cache_path /var/cache/nginx/edge levels=1:2 keys_zone=edge_cache:10m
 # location context (static or public content only)
 proxy_cache edge_cache;
 proxy_cache_key $scheme$host$request_uri;
-proxy_cache_lock on;                 # one request fills a missing entry
-proxy_cache_lock_timeout 5s;
+proxy_cache_lock on;                 # one request fills a missing entry (waits up to 5s by default)
 proxy_cache_use_stale error timeout updating http_500 http_502 http_503 http_504;
 proxy_cache_background_update on;    # refresh stale entries off the request path
 proxy_cache_revalidate on;           # conditional requests to the origin

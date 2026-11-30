@@ -16,7 +16,7 @@ Vitest documentation. Vite 8 renamed `build.rollupOptions` to
 | `build.sourcemap` | `"hidden"` when maps go to error tracking; `false` otherwise | Public maps are an explicit decision |
 | `build.modulePreload` | Default polyfill on | Custom entries need `vite/modulepreload-polyfill` |
 | `server.proxy` | Development only | Never a production routing mechanism |
-| `preview` | `vite preview` against `dist` before release | Not a production server |
+| `preview` | `vite preview` against `dist` before release; `preview.proxy: {}` stops it inheriting `server.proxy` | Not a production server |
 | `base` | `/` or the deployed sub-path | Set from configuration when hosted under a prefix |
 
 ### Code splitting with care

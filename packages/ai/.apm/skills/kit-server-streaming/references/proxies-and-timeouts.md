@@ -24,8 +24,9 @@ sees nothing until the stream ends.
 | Layer | Typical setting to check | Mitigation |
 | --- | --- | --- |
 | Reverse proxy | Read timeout between bytes from upstream | Heartbeat interval below it |
-| Cloud load balancer | Idle connection timeout (often around 60 seconds by default) | Heartbeats; raise the timeout for the route if needed |
-| CDN or edge proxy | Origin response and idle timeouts | Heartbeats; verify the limit for streamed responses |
+| Azure Container Apps ingress | HTTP ingress request timeout of 240 seconds | Heartbeats; `max_connection_s` below 240 seconds |
+| Azure Application Gateway | Backend settings request timeout (20 seconds by default) | Raise it in the streaming route's backend settings; heartbeats |
+| Azure Front Door | Origin response timeout (60 seconds by default on Standard and Premium, 16 to 240 seconds per profile); a mid-body pause longer than it cancels the response | Heartbeats below it; raise it for the profile if needed |
 | Application server | Keep-alive and graceful shutdown timeouts | Bounded connection lifetime; drain on deploy |
 | Client | Fetch or EventSource behavior on errors | Reconnect with `Last-Event-ID` |
 
@@ -62,14 +63,17 @@ infrastructure, closes the connection at a clean point.
    heartbeats.
 3. A deploy or instance restart produces reconnects that resume without gaps.
 4. Closing the client cancels or detaches upstream work as the contract says.
-5. Error responses (401, 403, 404, 409) reach the client as statuses, not as
+5. Error responses (401, 404, 409) reach the client as statuses, not as
    broken streams.
 
 ## Sources
 
 - [nginx: proxy_buffering](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_buffering)
 - [nginx: X-Accel-Buffering](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_ignore_headers)
-- [AWS Application Load Balancer connection idle timeout](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/application-load-balancers.html#connection-idle-timeout)
+- [Azure Container Apps ingress: HTTP request timeout](https://learn.microsoft.com/azure/container-apps/ingress-overview#http)
+- [Azure Application Gateway backend settings: request timeout](https://learn.microsoft.com/azure/application-gateway/configuration-http-settings#request-timeout)
+- [Azure Front Door: origin response timeout](https://learn.microsoft.com/azure/frontdoor/how-to-configure-origin#origin-response-timeout)
+- [Azure networking limits: Azure Front Door timeout values](https://learn.microsoft.com/azure/azure-resource-manager/management/azure-subscription-service-limits#azure-networking-limits)
 - [Uvicorn settings: timeouts](https://uvicorn.dev/settings/#timeouts)
 - [HTML Living Standard: server-sent events authoring notes](https://html.spec.whatwg.org/multipage/server-sent-events.html#authoring-notes)
 - [RFC 9111: HTTP caching, no-transform](https://www.rfc-editor.org/rfc/rfc9111#name-no-transform)

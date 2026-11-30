@@ -23,8 +23,6 @@ from platform_kit_runtime.middleware import (
 )
 from platform_kit_runtime.presentation.rate_limit import RateLimitMiddleware
 
-pytestmark = pytest.mark.unit
-
 _PRIVATE = "synthetic-secret-user@example.invalid"
 
 
@@ -68,6 +66,16 @@ class Clock:
 
 class BrokenUser(BaseUser):
     pass
+
+
+class AnonymousWithIdentity(BaseUser):
+    @property
+    def is_authenticated(self) -> bool:
+        return False
+
+    @property
+    def identity(self) -> str:
+        return _PRIVATE
 
 
 def digest(key: str) -> str:
@@ -382,7 +390,11 @@ def test_authenticated_principals_are_keyed_by_identity() -> None:
     assert store.keys == [digest(f"principal:{_PRIVATE}")]
 
 
-@pytest.mark.parametrize("user", [UnauthenticatedUser(), BrokenUser()])
+@pytest.mark.parametrize(
+    "user",
+    [UnauthenticatedUser(), BrokenUser(), AnonymousWithIdentity(), SimpleUser("")],
+    ids=["unauthenticated", "broken", "anonymous-identity", "empty-identity"],
+)
 def test_anonymous_or_unusable_users_are_keyed_by_address(user: BaseUser) -> None:
     store = RecordingStore()
 
@@ -437,6 +449,9 @@ def test_requests_without_a_peer_share_one_key() -> None:
         ({"trusted_proxy_hops": 17}, ValueError),
         ({"trusted_proxy_hops": True}, ValueError),
         ({"trusted_proxy_hops": 1.0}, ValueError),
+        ({"max_request_body_bytes": 0}, ValueError),
+        ({"max_request_body_bytes": True}, ValueError),
+        ({"max_request_body_bytes": 1.5}, ValueError),
     ],
 )
 def test_config_rejects_invalid_http_settings(
@@ -452,6 +467,7 @@ def test_config_defaults_keep_rate_limiting_and_tracing_off() -> None:
     assert config.rate_limit is None
     assert config.trusted_proxy_hops == 0
     assert config.tracing is False
+    assert config.max_request_body_bytes == 2_621_440
 
 
 def test_a_store_without_a_policy_is_rejected() -> None:

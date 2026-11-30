@@ -1,0 +1,181 @@
+import { describe, expect, it, vi } from "vitest";
+import { parseRuntimeConfig, RuntimeConfigError } from "./runtime-config";
+
+const CONFIG_URL = "/config.json";
+const HTTP_NOT_FOUND = 404;
+const ENVIRONMENTS = ["local", "test", "staging", "production"];
+const VALID = {
+  environment: "production",
+{%- if identity %}
+  auth: {
+    clientId: "00000000-0000-0000-0000-000000000000",
+    authority: "https://login.microsoftonline.com/organizations",
+    apiScope: "api://00000000-0000-0000-0000-000000000000/access_as_user",
+  },
+{%- endif %}
+};
+
+/** Returns the issues of a rejected configuration; fails when it is accepted. */
+function issuesOf(input: unknown): readonly string[] {
+  try {
+    parseRuntimeConfig(input);
+  } catch (error) {
+    if (error instanceof RuntimeConfigError) {
+      expect(error.message).toBe("Runtime configuration is invalid");
+      return error.issues;
+    }
+    throw error;
+  }
+  return expect.unreachable("the configuration was accepted");
+}
+
+function without(key: string): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(VALID).filter(([name]) => name !== key));
+}
+
+/** Imports a fresh module so no configuration is stored from another test. */
+async function freshModule() {
+  vi.resetModules();
+  return import("./runtime-config");
+}
+
+describe("parseRuntimeConfig", () => {
+  it("accepts a valid configuration and freezes it", () => {
+    const config = parseRuntimeConfig(VALID);
+
+    expect(config).toEqual(VALID);
+    expect(Object.isFrozen(config)).toBe(true);
+  });
+
+  it.each(ENVIRONMENTS)("accepts the %s environment", (environment) => {
+    const config = parseRuntimeConfig({ ...VALID, environment });
+    expect(config.environment).toBe(environment);
+  });
+
+  it("rejects an unknown environment", () => {
+    expect(issuesOf({ ...VALID, environment: "qa" })).toEqual([
+      expect.stringMatching(/^environment: /),
+    ]);
+  });
+
+  it("rejects a missing environment", () => {
+    expect(issuesOf(without("environment"))).toEqual([
+      expect.stringMatching(/^environment: /),
+    ]);
+  });
+
+  it("rejects unknown top-level fields", () => {
+    expect(issuesOf({ ...VALID, extra: true })).toEqual([
+      expect.stringMatching(/^\(root\): /),
+    ]);
+  });
+
+  it.each([null, "config", 42, true])("rejects %s as the whole document", (input) => {
+    expect(issuesOf(input)).toEqual([expect.stringMatching(/^\(root\): /)]);
+  });
+{%- if identity %}
+
+  it("rejects a configuration without the auth section", () => {
+    expect(issuesOf(without("auth"))).toEqual([expect.stringMatching(/^auth: /)]);
+  });
+
+  it("rejects a client ID that is not a GUID", () => {
+    const auth = { ...VALID.auth, clientId: "my-app" };
+    expect(issuesOf({ ...VALID, auth })).toEqual([
+      expect.stringMatching(/^auth\.clientId: /),
+    ]);
+  });
+
+  it.each([
+    "http://login.microsoftonline.com/organizations",
+    "login.microsoftonline.com/organizations",
+    "javascript:alert(1)",
+    "",
+  ])("rejects the authority %j because it is not an https URL", (authority) => {
+    const auth = { ...VALID.auth, authority };
+    expect(issuesOf({ ...VALID, auth })).toEqual([
+      expect.stringMatching(/^auth\.authority: /),
+    ]);
+  });
+
+  it("treats the API scope as optional but not empty", () => {
+    const { apiScope, ...withoutScope } = VALID.auth;
+    expect(apiScope).not.toBe("");
+    const parsed = parseRuntimeConfig({ ...VALID, auth: withoutScope });
+    expect(parsed.auth).toEqual(withoutScope);
+    const auth = { ...VALID.auth, apiScope: "" };
+    expect(issuesOf({ ...VALID, auth })).toEqual([
+      expect.stringMatching(/^auth\.apiScope: /),
+    ]);
+  });
+
+  it("rejects unknown auth fields such as a client secret", () => {
+    const auth = { ...VALID.auth, clientSecret: "never-public" };
+    expect(issuesOf({ ...VALID, auth })).toEqual([expect.stringMatching(/^auth: /)]);
+  });
+{%- else %}
+
+  it("rejects an auth section when sign-in is not part of the app", () => {
+    expect(issuesOf({ ...VALID, auth: {} })).toEqual([
+      expect.stringMatching(/^\(root\): /),
+    ]);
+  });
+{%- endif %}
+});
+
+describe("loadRuntimeConfig", () => {
+  it("fetches uncached JSON, validates it and stores it", async () => {
+    const runtime = await freshModule();
+    const fetchConfig = vi.fn<typeof fetch>(async () => Response.json(VALID));
+    vi.stubGlobal("fetch", fetchConfig);
+
+    const config = await runtime.loadRuntimeConfig(CONFIG_URL);
+
+    expect(config).toEqual(VALID);
+    expect(runtime.getRuntimeConfig()).toBe(config);
+    expect(fetchConfig).toHaveBeenCalledTimes(1);
+    const call = fetchConfig.mock.calls[0];
+    expect(call?.[0]).toBe(CONFIG_URL);
+    const init = call?.[1];
+    expect(init?.cache).toBe("no-store");
+    expect(new Headers(init?.headers).get("Accept")).toBe("application/json");
+  });
+
+  it("refuses reads before the configuration is loaded", async () => {
+    const runtime = await freshModule();
+
+    expect(() => runtime.getRuntimeConfig()).toThrow(runtime.RuntimeConfigError);
+  });
+
+  it.each([
+    [
+      "the request fails",
+      () => Promise.reject(new TypeError("network down")),
+      "could not be fetched: TypeError: network down",
+    ],
+    [
+      "the server answers 404",
+      async () => new Response("missing", { status: HTTP_NOT_FOUND }),
+      "request failed with status 404",
+    ],
+    [
+      "the body is not JSON",
+      async () => new Response("<html></html>"),
+      "is not valid JSON",
+    ],
+    [
+      "the JSON is not a valid configuration",
+      async () => Response.json({ environment: "qa" }),
+      "Runtime configuration is invalid",
+    ],
+  ])("fails and stores nothing when %s", async (_case, respond, message) => {
+    const runtime = await freshModule();
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>(respond));
+
+    const loading = runtime.loadRuntimeConfig(CONFIG_URL);
+
+    await expect(loading).rejects.toThrow(runtime.RuntimeConfigError);
+    await expect(loading).rejects.toThrow(message);
+    expect(() => runtime.getRuntimeConfig()).toThrow(runtime.RuntimeConfigError);
+  });
+});

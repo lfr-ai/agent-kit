@@ -30,6 +30,19 @@ def test_policy_accepts_bounded_activity(policy: SimpleNamespace) -> None:
     assert result.maximum_attempts == 3
 
 
+def test_policy_heartbeat_is_optional_for_short_activities(
+    policy: SimpleNamespace,
+) -> None:
+    result = policy.ActivityPolicy(
+        start_to_close=timedelta(seconds=10),
+        schedule_to_close=timedelta(minutes=1),
+        retry_initial=timedelta(seconds=1),
+        retry_maximum=timedelta(seconds=5),
+        maximum_attempts=3,
+    )
+    assert result.heartbeat is None
+
+
 @pytest.mark.parametrize(
     "overrides",
     [

@@ -16,12 +16,16 @@ URL state.
 
 - Parse with a schema that uses `.catch(default)` per field so one bad value does
   not invalidate the rest; see [search-params.ts](../assets/search-params.ts.template).
-- Treat numbers from the URL as strings until coerced and range-checked.
+- Pass the schema to the route's `validateSearch`, so components and loaders
+  only see validated values.
+- The router's default parser JSON-parses each value: `?page=2` arrives as a
+  number and `?q=123` too, so text fields must accept numbers and still
+  range-check every coerced value.
 - Normalize on read (trim, lower-case enums if the API is case-insensitive) and
-  serialize canonically on write: stable key order, defaults omitted, empty
-  values dropped.
-- Repeated keys (`?tag=a&tag=b`) need `getAll`; `Object.fromEntries` keeps only the
-  last value, so use an explicit parser for array parameters.
+  serialize canonically on write: defaults omitted with `stripSearchParams`,
+  empty values dropped.
+- Check how the parser handles repeated keys (`?tag=a&tag=b`) before accepting
+  them from external links, and use explicit array schemas for array parameters.
 
 ## Push or replace
 
@@ -50,7 +54,7 @@ A Back press should undo one deliberate step, never a single keystroke.
 
 - New page: scroll to top and focus the heading.
 - Back/forward: restore the previous scroll position (router scroll
-  restoration) and do not force focus to the top.
+  restoration, `scrollRestoration: true`) and do not force focus to the top.
 - Search-param change on the same page: keep scroll and focus where the user is;
   announce result counts politely if the list changes.
 
@@ -72,8 +76,8 @@ A Back press should undo one deliberate step, never a single keystroke.
 
 ## Sources
 
-- React Router, `useSearchParams`: <https://reactrouter.com/api/hooks/useSearchParams>
-- React Router, `ScrollRestoration`: <https://reactrouter.com/api/components/ScrollRestoration>
+- TanStack Router, search params: <https://tanstack.com/router/latest/docs/framework/react/guide/search-params>
+- TanStack Router, scroll restoration: <https://tanstack.com/router/latest/docs/framework/react/guide/scroll-restoration>
 - WHATWG URL Standard: <https://url.spec.whatwg.org/>
 - MDN, History API: <https://developer.mozilla.org/en-US/docs/Web/API/History_API>
 - MDN, `encodeURIComponent`: <https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/encodeURIComponent>

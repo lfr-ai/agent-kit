@@ -1,0 +1,199 @@
+"""Typed ``APP_*`` environment: required values, unsafe combinations, safe errors."""
+
+from pathlib import Path
+
+import pytest
+
+from app.environment import ConfigurationError, Environment, load_settings
+
+_KEY = "synthetic-signing-key-" + "0123456789abcdef" * 3
+
+
+@pytest.fixture(autouse=True)
+def _isolated(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Ignore any developer .env file; tests set every value they need."""
+    monkeypatch.chdir(tmp_path)
+
+
+def test_local_stage_needs_no_hosts(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("APP_ENVIRONMENT", "local")
+    monkeypatch.delenv("APP_ALLOWED_HOSTS")
+
+    assert load_settings().environment is Environment.LOCAL
+
+
+def test_missing_stage_names_only_the_variable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("APP_ENVIRONMENT")
+
+    with pytest.raises(ConfigurationError) as raised:
+        load_settings()
+
+    assert raised.value.fields == ("APP_ENVIRONMENT",)
+
+
+@pytest.mark.parametrize("hosts", ["[]", '["*"]'])
+def test_deployed_stages_need_explicit_hosts(
+    monkeypatch: pytest.MonkeyPatch, hosts: str
+) -> None:
+    monkeypatch.setenv("APP_ALLOWED_HOSTS", hosts)
+
+    with pytest.raises(ConfigurationError) as raised:
+        load_settings()
+
+    assert raised.value.fields == ("APP_ALLOWED_HOSTS",)
+
+
+@pytest.mark.parametrize("key", ["short", "a" * 60])
+def test_weak_secret_key_is_rejected_without_its_value(
+    monkeypatch: pytest.MonkeyPatch, key: str
+) -> None:
+    monkeypatch.setenv("APP_SECRET_KEY", key)
+
+    with pytest.raises(ConfigurationError) as raised:
+        load_settings()
+
+    assert raised.value.fields == ("APP_SECRET_KEY",)
+    assert key not in str(raised.value)
+
+
+def test_strong_secret_key_is_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("APP_SECRET_KEY", _KEY)
+
+    secret_key = load_settings().secret_key
+
+    assert secret_key is not None
+    assert secret_key.get_secret_value() == _KEY
+
+
+@pytest.mark.parametrize(
+    "hosts",
+    [
+        '["https://example.test"]',
+        '["example.test:443"]',
+        '[" "]',
+        '["bad..test"]',
+        '["-bad.test"]',
+        '["bad*.test"]',
+        '["[not-ipv6]"]',
+    ],
+)
+def test_malformed_hosts_are_credential_free_errors(
+    monkeypatch: pytest.MonkeyPatch, hosts: str
+) -> None:
+    monkeypatch.setenv("APP_ALLOWED_HOSTS", hosts)
+
+    with pytest.raises(ConfigurationError) as raised:
+        load_settings()
+
+    assert raised.value.fields == ("APP_ALLOWED_HOSTS",)
+    assert raised.value.__context__ is None
+    assert hosts not in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    "hosts", ['[".example.test"]', '["localhost"]', '["127.0.0.1"]', '["[::1]"]']
+)
+def test_native_host_forms_are_accepted(
+    monkeypatch: pytest.MonkeyPatch, hosts: str
+) -> None:
+    monkeypatch.setenv("APP_ALLOWED_HOSTS", hosts)
+    assert load_settings().allowed_hosts
+{%- if telemetry == 'application-insights' %}
+
+
+def test_invalid_aliased_variable_is_named(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AZURE_CLIENT_ID", "not-a-uuid")
+
+    with pytest.raises(ConfigurationError) as raised:
+        load_settings()
+
+    assert raised.value.fields == ("AZURE_CLIENT_ID",)
+
+
+def test_synthetic_tests_never_enable_export() -> None:
+    assert load_settings().azure_monitor() is None
+{%- endif %}
+{%- if data == 'postgresql' %}
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("APP_POSTGRES_PORT", "0"),
+        ("APP_POSTGRES_PORT", "65536"),
+        ("APP_POSTGRES_HOST", ""),
+        ("APP_POSTGRES_DATABASE", " "),
+        ("APP_POSTGRES_USER", "\t"),
+        ("APP_POSTGRES_PASSWORD", ""),
+        ("APP_POSTGRES_PASSWORD", " \t"),
+        ("APP_POSTGRES_REQUIRE_TLS", "false"),
+    ],
+)
+def test_invalid_database_fields_fail_before_connecting(
+    monkeypatch: pytest.MonkeyPatch, name: str, value: str
+) -> None:
+    monkeypatch.setenv(name, value)
+
+    with pytest.raises(ConfigurationError) as raised:
+        load_settings()
+
+    assert raised.value.fields == (name,)
+    assert raised.value.__context__ is None
+
+
+def test_managed_identity_replaces_the_password(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("APP_POSTGRES_ENTRA_AUTHENTICATION", "true")
+    monkeypatch.setenv(
+        "APP_POSTGRES_MANAGED_IDENTITY_CLIENT_ID",
+        "11111111-1111-4111-8111-111111111111",
+    )
+    monkeypatch.setenv("APP_POSTGRES_REQUIRE_TLS", "true")
+
+    with pytest.raises(ConfigurationError) as raised:
+        load_settings()
+    assert "APP_POSTGRES_PASSWORD" in raised.value.fields
+
+    monkeypatch.delenv("APP_POSTGRES_PASSWORD")
+    assert load_settings().postgres_entra_authentication
+
+
+def test_managed_identity_requires_tls(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("APP_POSTGRES_ENTRA_AUTHENTICATION", "true")
+    monkeypatch.setenv(
+        "APP_POSTGRES_MANAGED_IDENTITY_CLIENT_ID",
+        "11111111-1111-4111-8111-111111111111",
+    )
+    monkeypatch.delenv("APP_POSTGRES_PASSWORD")
+    monkeypatch.setenv("APP_POSTGRES_REQUIRE_TLS", "false")
+
+    with pytest.raises(ConfigurationError) as raised:
+        load_settings()
+
+    assert raised.value.fields == ("APP_POSTGRES_REQUIRE_TLS",)
+
+
+def test_statement_timeout_defaults_to_five_seconds_and_zero_disables_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("APP_POSTGRES_STATEMENT_TIMEOUT_MS", raising=False)
+    assert load_settings().postgres_statement_timeout_ms == 5_000
+
+    monkeypatch.setenv("APP_POSTGRES_STATEMENT_TIMEOUT_MS", "0")
+    assert load_settings().postgres_statement_timeout_ms == 0
+
+
+@pytest.mark.parametrize("timeout", ["-1", "2147483648"], ids=["negative", "too-large"])
+def test_out_of_range_statement_timeout_is_named(
+    monkeypatch: pytest.MonkeyPatch, timeout: str
+) -> None:
+    monkeypatch.setenv("APP_POSTGRES_STATEMENT_TIMEOUT_MS", timeout)
+
+    with pytest.raises(ConfigurationError) as raised:
+        load_settings()
+
+    assert raised.value.fields == ("APP_POSTGRES_STATEMENT_TIMEOUT_MS",)
+{%- endif %}

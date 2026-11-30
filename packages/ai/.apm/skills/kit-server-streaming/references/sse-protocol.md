@@ -73,6 +73,8 @@ connections sooner, because writes to a closed socket fail.
   Never put tokens in the query string; URLs end up in logs and histories.
 - Re-check authorization on every reconnect, and bound connection lifetime so
   revoked access takes effect.
+- Authorize before checking that the stream exists, and answer an unreadable
+  stream with the same 404 as a missing one so IDs cannot be probed.
 
 ## SSE over POST
 

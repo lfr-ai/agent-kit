@@ -14,7 +14,6 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
     import subprocess
 
-pytestmark = pytest.mark.integration
 SOURCE: Final[Path] = (
     Path(__file__).resolve().parents[4] / "packages/delivery/infra/container-registry"
 )
@@ -144,9 +143,11 @@ NATIVE_TERRAFORM_CASES: Final[tuple[tuple[dict[str, object], str | None], ...]] 
     ({"name": "a" * (NAME_LENGTH[0] - 1)}, "name"),
     ({"name": "a" * (NAME_LENGTH[1] + 1)}, "name"),
     ({"pull_principal_id": "not-a-guid"}, "pull_principal_id"),
+    ({"pull_principal_id": "z" * 36}, "pull_principal_id"),
     ({"push_principal_id": PUSHER}, None),
     ({"push_principal_id": None}, None),
     ({"push_principal_id": "not-a-guid"}, "push_principal_id"),
+    ({"push_principal_id": "z" * 36}, "push_principal_id"),
     ({"sku": "Classic"}, "sku"),
     ({"stage": "production"}, "stage"),
     ({"location": " "}, "location"),
@@ -398,11 +399,15 @@ def test_bicep_format_lint_build_and_examples(relocated: Path) -> None:
 @pytest.mark.parametrize(
     ("pattern", "replacement", "error"),
     [
-        (r"requireSku\(stage, 'Premium'", "requireSku(stage, 'Standard'", "sku"),
-        (r"\(stage, \{.*?\}\)", "(stage, null)", "prod_network"),
+        (r"param sku = 'Premium'", "param sku = 'Standard'", "sku"),
         (
-            r"requireWorkspace\(\s*stage,\s*'[^']*'\s*\)",
-            "requireWorkspace(stage, null)",
+            r"param privateEndpoint = \{.*?\n\}",
+            "param privateEndpoint = null",
+            "prod_network",
+        ),
+        (
+            r"param logAnalyticsWorkspaceId = '[^']*'",
+            "param logAnalyticsWorkspaceId = null",
             "prod_workspace",
         ),
         (r"privatelink\.azurecr\.io'", "privatelink.vaultcore.azure.net'", "network"),

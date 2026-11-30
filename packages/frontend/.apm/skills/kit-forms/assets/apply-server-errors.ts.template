@@ -20,7 +20,8 @@ export function applyServerErrors<T extends FieldValues>(
     // Network failure or timeout: the server may or may not have processed it.
     return {
       mappedFields: [],
-      summary: "We could not confirm that your changes were saved. Your input is kept; try again.",
+      summary:
+        "We could not confirm that your changes were saved. Your input is kept; try again.",
       ambiguous: true,
     };
   }

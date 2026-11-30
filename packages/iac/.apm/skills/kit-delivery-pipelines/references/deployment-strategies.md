@@ -1,11 +1,10 @@
 # Deployment strategies
 
 Verified as of 2026-10-27 against Microsoft Learn (Container Apps revisions,
-traffic splitting, blue-green; App Service deployment slots), the Argo Rollouts
-and Flagger documentation, and the Google SRE workbook chapter on canarying.
-The Azure targets are covered in depth here; the equivalent primitives on AWS
-(ECS deployment strategies, Lambda weighted aliases) and Google Cloud (Cloud
-Run revisions and traffic splitting) are in `cloud-targets.md`.
+traffic splitting, blue-green; App Service deployment slots) and the Google
+SRE workbook chapter on canarying.
+Container Apps and App Service are covered in depth here; the primitives for
+Azure Functions and Static Web Apps are in `azure-targets.md`.
 
 ## Choose by blast radius and reversibility
 
@@ -58,6 +57,12 @@ runtime switch.
 
 Canary sequence used by the delivery template:
 
+The HTTP app foundation defaults to single revision mode and Container Apps
+native HTTP ingress. These portable canary and blue-green workflows instead
+require an explicitly adopted multiple-revision app and an agreed owner for
+traffic changes. They are not drop-in replacements for the foundation's deploy
+workflow; do not silently change revision mode or add a reverse proxy.
+
 1. Record the stable revision (highest weight).
 2. Pin traffic to it by name, create the candidate from `image@digest`, and
    wait for `provisioningState` `Provisioned`.
@@ -69,6 +74,11 @@ Canary sequence used by the delivery template:
 6. On any failure, set the stable revision to 100% and deactivate the
    candidate.
 
+Probe `/health/ready` and require a direct `2xx` response. The route must be
+excluded from platform authentication or probed with appropriate credentials;
+a sign-in redirect is not readiness. Keep `/health/live` dependency-free so a
+database outage drains traffic rather than restarting every replica.
+
 ## Azure App Service: deployment slots and swap
 
 - Slots require Standard, Premium, or Isolated plans; each slot is a live app
@@ -78,7 +88,7 @@ Canary sequence used by the delivery template:
   restarts it, warms up every instance, and only then switches routing, so
   production stays online throughout. A failed restart or warm-up cancels the
   swap.
-- Warm-up: `WEBSITE_SWAP_WARMUP_PING_PATH` (for example `/healthz`) and
+- Warm-up: `WEBSITE_SWAP_WARMUP_PING_PATH` (for example `/health/ready`) and
   `WEBSITE_SWAP_WARMUP_PING_STATUSES` (for example `200`) make the swap wait
   for a real readiness answer; by default any HTTP response counts as warm.
   `applicationInitialization` in `web.config` serves the same purpose for
@@ -99,23 +109,7 @@ Canary sequence used by the delivery template:
   is pinned for about an hour by the `x-ms-routing-name` cookie, which makes
   per-user experience consistent but slows rollback for pinned users.
 
-## Kubernetes progressive delivery
-
-A plain Deployment `RollingUpdate` offers little control of speed and traffic
-and cannot analyze metrics or roll back automatically. When the consumer
-runs Kubernetes:
-
-- Argo Rollouts replaces the Deployment with a `Rollout` resource that
-  supports canary and blue-green steps, weighted traffic through ingress
-  controllers or service meshes, analysis against metric providers, and
-  automated promotion or abort.
-- Flagger (a Flux project) drives canary, A/B, and blue-green releases for
-  existing Deployments through a service mesh or ingress (including Gateway
-  API) and gates each step on metric checks.
-- Both fit GitOps: the pipeline changes the desired image digest in Git and
-  the controller performs the rollout (see `gitops.md`).
-
-Edge routing configuration (Ingress, Gateway API routes, proxies) is owned by
+Edge routing configuration (Azure edge services and proxies) is owned by
 `kit-edge-networking`.
 
 ## Database and other shared state
@@ -152,6 +146,4 @@ Automatic rollback should be a traffic switch, never a rebuild.
 - <https://learn.microsoft.com/en-us/cli/azure/containerapp/revision/label>
 - <https://learn.microsoft.com/en-us/azure/app-service/deploy-staging-slots>
 - <https://learn.microsoft.com/en-us/cli/azure/webapp/config/container>
-- <https://argo-rollouts.readthedocs.io/en/stable/>
-- <https://docs.flagger.app/>
 - <https://sre.google/workbook/canarying-releases/>

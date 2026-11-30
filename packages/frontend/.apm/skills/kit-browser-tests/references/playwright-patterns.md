@@ -89,8 +89,8 @@ name.
 
 ## CI
 
-- `forbidOnly` in CI, bounded retries (1 or 2), report retries as flaky rather
-  than passed.
+- `forbidOnly` in CI, one retry for a trace, and `failOnFlakyTests` so a test
+  that passes only on retry fails the run instead of passing.
 - Install browsers with `npx playwright install --with-deps` in the CI image, or
   use the official Playwright container image pinned to the package version.
 - Shard large suites (`--shard=1/4`) and merge reports with `merge-reports`.

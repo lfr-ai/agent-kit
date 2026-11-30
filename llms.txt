@@ -7,6 +7,7 @@
 - [AGENTS.md](AGENTS.md): Operating policy.
 - [PROJECT.md](PROJECT.md): Identity, toolchain, and commands.
 - [OWNERSHIP.md](OWNERSHIP.md): Repository packages and responsibilities.
+- [Packages](packages/README.md): Index of every package and its kind.
 - [README.md](README.md): Installation and use.
 
 ## Contracts
@@ -20,6 +21,8 @@
 - [Sources](docs/sources.md): Research and provenance.
 - [Agentic development review](docs/agentic-development-review.md): Decisions,
   development loop, evidence levels and operator boundaries.
+- [Framework modernization](docs/framework-modernization.md): Django/FastAPI
+  review, implementation plan, browser/deployment boundaries and migration.
 - [Platform integration](docs/platform-implementation.md): Default architecture,
   automatic wiring, operator prerequisites and qualification boundaries.
 - [Governance](GOVERNANCE.md): Approved ownership and contribution authority.

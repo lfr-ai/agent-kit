@@ -21,6 +21,7 @@ steps:
     inputs:
       versionSpec: ${{ parameters.pythonVersion }}
 
+  # Saves the patch version for the cache key, then installs the pinned uv from wheels only.
   - bash: |
       set -euo pipefail
       PYTHON_VERSION="$(python -c 'import platform; print(platform.python_version())')"
@@ -38,11 +39,13 @@ steps:
         exit 1
       fi
     displayName: Install uv ${{ parameters.uvVersion }}
+    # Inputs reach the script only as environment variables, never as expressions in its text.
     env:
       UV_VERSION: ${{ parameters.uvVersion }}
       UV_REQUIREMENTS: ${{ parameters.uvRequirementsFile }}
       UV_CACHE_PATH: $(Pipeline.Workspace)/.uv-cache
 
+  # Quoted key segments stay literal; the unquoted uv.lock path is hashed by content.
   - task: Cache@2
     displayName: Cache uv packages
     inputs:
@@ -52,6 +55,7 @@ steps:
         "uv" | "$(Agent.OS)"
       path: $(Pipeline.Workspace)/.uv-cache
 
+  # The Python job template turns this off to sync after its preSteps.
   - ${{ if parameters.sync }}:
       - bash: uv sync --locked
         displayName: Install locked dependencies

@@ -1,0 +1,26 @@
+# Register this pipeline separately from ci.yml and require both checks.
+# Azure Repos ignores `pr`; configure required build validation on main.
+trigger:
+  branches:
+    include: [main]
+pr:
+  branches:
+    include: [main]
+
+resources:
+  repositories:
+    - repository: delivery
+      type: github
+      name: lfr-ai/agent-kit
+      # GitHub service connection authorized for this pipeline only.
+      endpoint: agent-kit-github
+      ref: {{ kit_commit }} # reviewed toolkit commit
+
+extends:
+  template: packages/delivery/azure-devops/extends/bun-ci.yml@delivery
+  parameters:
+    bunVersion: "1.4.4"
+    # Operator-reviewed archive digest; missing or invalid values fail closed.
+    bunSha256: $(BUN_SHA256)
+    workingDirectory: web
+    script: check

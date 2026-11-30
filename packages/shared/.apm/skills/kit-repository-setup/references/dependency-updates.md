@@ -9,7 +9,7 @@ against the current documentation before adopting.
 
 | Need | Dependabot | Renovate |
 | --- | --- | --- |
-| Hosting | built into GitHub; no app to install | GitHub app, self-hosted runner, or other forges (GitLab, Bitbucket, Azure DevOps, Forgejo) |
+| Hosting | built into GitHub; no app to install | GitHub app, or a self-hosted runner for Azure DevOps |
 | Security alerts linked to pull requests | native (Dependabot alerts and security updates) | via OSV or the platform's vulnerability data, depending on setup |
 | Ecosystem breadth | common ecosystems, including uv, pre-commit, devcontainers, Docker, GitHub Actions | broader, plus custom regex managers for versions in arbitrary files |
 | Grouping | `groups` by pattern, dependency type, update type | `packageRules` with `groupName`, presets such as monorepo groups |
@@ -40,7 +40,7 @@ Decision:
   blocked by a group that fails for unrelated reasons.
 - **Schedule** weekly in a quiet window with a pull request limit, so review
   happens in batches.
-- **Delay new releases** (three to fourteen days) so compromised or broken
+- **Delay new releases** (fourteen days) so compromised or broken
   releases are usually yanked before they reach you; security fixes skip the
   delay.
 - **Pin and digest**: actions by commit SHA with a version comment, images by

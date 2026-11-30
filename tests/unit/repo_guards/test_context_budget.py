@@ -17,6 +17,8 @@ _ALWAYS_ON = {"**", "**/*"}
 _MAX_ALWAYS_ON = 1
 _MAX_SAME_SCOPE = 2
 _MAX_INSTRUCTION_LINES = 20
+# Character budgets count whitespace-normalized content so line wrapping is free.
+_MAX_INSTRUCTION_CHARS = 2_500
 # Upper bound with every bundle installed; overlapping globs count once each.
 _MAX_INSTRUCTIONS_PER_PATH = 7
 _MAX_INSTRUCTION_CHARS_PER_PATH = 12_000
@@ -27,6 +29,15 @@ _MAX_ENTRY_CHARS = 5_000
 _REPRESENTATIVE_PATHS = (
     "src/app/main.py",
     "tests/unit/test_service.py",
+    "chat/core.py",
+    "chat/application/policies.py",
+    "chat/infrastructure/azure_openai.py",
+    "src/chat/core.py",
+    "src/chat/application/policies.py",
+    "src/chat/infrastructure/azure_openai.py",
+    "src/app/core/chat.py",
+    "src/app/infrastructure/clients/chat.py",
+    "src/platform_kit_runtime/core/ai.py",
     "pyproject.toml",
     "web/src/App.tsx",
     "web/src/App.test.tsx",
@@ -61,6 +72,16 @@ def _bundles(profile: str, profiles: dict[str, dict[str, list[str]]]) -> set[str
     return selected
 
 
+def _logical_lines(text: str) -> int:
+    """Count non-blank lines, folding indented continuations into their entry."""
+    return sum(1 for line in text.splitlines() if line and not line[0].isspace())
+
+
+def _content_chars(text: str) -> int:
+    """Measure text with each whitespace run collapsed to one space."""
+    return len(" ".join(text.split()))
+
+
 def _scopes(profile: str) -> Counter[str]:
     """Count instruction scopes that would be delivered for one profile."""
     bundles = _section("bundles")
@@ -69,7 +90,8 @@ def _scopes(profile: str) -> Counter[str]:
         root = _ROOT / bundles[name]["path"] / ".apm/instructions"
         for path in sorted(root.glob("*.instructions.md")):
             text = path.read_text(encoding="utf-8")
-            assert len(text.splitlines()) <= _MAX_INSTRUCTION_LINES, path.name
+            assert _logical_lines(text) <= _MAX_INSTRUCTION_LINES, path.name
+            assert _content_chars(text) <= _MAX_INSTRUCTION_CHARS, path.name
             match = _APPLY_TO.search(text)
             assert match, f"{path.name} has no applyTo scope"
             scopes[match["scope"]] += 1
@@ -110,7 +132,7 @@ def _all_instructions() -> list[tuple[str, tuple[str, ...], int]]:
             match = _APPLY_TO.search(text)
             assert match, f"{path.name} has no applyTo scope"
             globs = tuple(item.strip() for item in match["scope"].split(","))
-            instructions.append((path.name, globs, len(text)))
+            instructions.append((path.name, globs, _content_chars(text)))
     return instructions
 
 
@@ -126,6 +148,44 @@ def test_one_file_loads_bounded_instruction_context(path: str) -> None:
 
     assert len(loaded) <= _MAX_INSTRUCTIONS_PER_PATH, loaded
     assert sum(size for _, size in loaded) <= _MAX_INSTRUCTION_CHARS_PER_PATH, loaded
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("chat/core.py", True),
+        ("chat/application/policies.py", True),
+        ("chat/infrastructure/azure_openai.py", True),
+        ("src/chat/core.py", True),
+        ("src/chat/application/policies.py", True),
+        ("src/chat/infrastructure/azure_openai.py", True),
+        ("src/app/core/chat.py", True),
+        ("src/app/infrastructure/clients/chat.py", True),
+        ("src/platform_kit_runtime/core/ai.py", True),
+        ("src/billing/core.py", False),
+        ("src/billing/application/policies.py", False),
+        ("src/billing/infrastructure/azure_openai.py", False),
+        ("src/chatty/core.py", False),
+        ("src/billing/chatty.py", False),
+        ("docs/chat/guide.md", False),
+    ],
+)
+def test_ai_boundaries_discover_chat_paths(*, path: str, expected: bool) -> None:
+    """Discover chat Python modules without loading AI policy for unrelated paths.
+
+    Args:
+        path (str): Representative consumer file path.
+        expected (bool): Whether the AI boundary instruction should apply.
+    """
+    patterns = next(
+        globs
+        for name, globs, _ in _all_instructions()
+        if name == "kit-ai-boundaries.instructions.md"
+    )
+
+    assert (
+        any(PurePosixPath(path).full_match(pattern) for pattern in patterns) is expected
+    )
 
 
 def _skill_descriptions() -> dict[str, str]:

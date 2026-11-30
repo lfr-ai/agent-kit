@@ -20,7 +20,10 @@ license: MIT
   [error boundary](assets/route-error-boundary.tsx.template),
   [title and focus](assets/route-focus.tsx.template),
   [search params](assets/search-params.ts.template),
-  [memory-router tests](assets/router.test.tsx.template).
+  [memory-history tests](assets/router.test.tsx.template),
+  [app shell](assets/app-shell.tsx.template) with header, primary navigation,
+  top-right actions slot, main, and footer; the router's root layout uses it
+  with `ThemeToggle` (`kit-design-system`) and `UserMenu` (`kit-client-auth`).
 
 ## Procedure
 
@@ -39,7 +42,7 @@ license: MIT
 9. Choose push versus replace intentionally; test Back after each interaction.
 10. Check canonical paths, encoding, trailing slashes, and redirect safety.
 11. Test direct load, reload, invalid params, denial, retry, focus, and history
-    with a memory router.
+    on memory history.
 12. Report hosting and real-browser checks separately from router tests.
 
 ## Acceptance gates

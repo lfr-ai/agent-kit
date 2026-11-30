@@ -81,8 +81,8 @@ variable "principal_id" {
   description = "Object (principal) ID of an existing identity to get Cosmos DB Built-in Data Contributor on the account, not its client ID; null grants nobody."
   default     = null
   validation {
-    condition     = var.principal_id == null || try(length(var.principal_id) == 36, false)
-    error_message = "principalId must be a 36-character object (principal) ID."
+    condition     = var.principal_id == null || can(regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", var.principal_id))
+    error_message = "principalId must be a GUID object (principal) ID."
   }
 }
 

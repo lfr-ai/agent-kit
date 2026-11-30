@@ -2,10 +2,11 @@
 // Behavior of the auth fetch wrapper with a scripted fake transport: trusted
 // origins only, single-flight renewal, one retry, and 403 left to the caller.
 import { describe, expect, it, mock } from "bun:test";
-import { createAuthFetch, type AuthFetchOptions } from "./auth-fetch";
+import { CSRF_HEADER, createAuthFetch, type AuthFetchOptions } from "./auth-fetch";
 
 const API = "https://api.example.test";
 const OTHER = "https://cdn.example.test";
+const SESSION_CSRF = "synthetic-session-csrf";
 
 function scriptedFetch(statuses: number[]) {
   const requests: Request[] = [];
@@ -16,7 +17,8 @@ function scriptedFetch(statuses: number[]) {
     // the fake transport's view; production delegates native Request handling to fetch.
     if (input instanceof Request && init?.headers !== undefined) {
       const headers = new Headers(init.headers);
-      for (const name of Array.from(request.headers.keys())) request.headers.delete(name);
+      for (const name of Array.from(request.headers.keys()))
+        request.headers.delete(name);
       headers.forEach((value, name) => request.headers.set(name, value));
     }
     requests.push(request);
@@ -41,20 +43,72 @@ function setup(statuses: number[], overrides: Partial<AuthFetchOptions> = {}) {
 }
 
 describe("createAuthFetch", () => {
-  it("adds CSRF protection and credentials only for trusted origins", async () => {
-    const { authFetch, requests, options } = setup([200, 200]);
+  it("sends the session CSRF token and credentials only to trusted origins", async () => {
+    const { authFetch, requests, options } = setup([200, 200], {
+      getCsrfToken: () => SESSION_CSRF,
+    });
     await authFetch(`${API}/orders`, { method: "POST", body: "{}" });
-    await authFetch(`${OTHER}/logo.svg`);
-    expect(requests[0]?.headers.get("X-CSRF")).toBe("1");
+    await authFetch(`${OTHER}/upload`, { method: "POST", body: "{}" });
+    expect(requests[0]?.headers.get(CSRF_HEADER)).toBe(SESSION_CSRF);
     // Bun 1.3.11 Request.credentials reports "include" even for "omit".
     // Assert the fetch boundary's actual init, not that unsupported getter.
     expect(options[0]?.credentials).toBe("include");
-    expect(requests[1]?.headers.get("X-CSRF")).toBeNull();
+    expect(requests[1]?.headers.get(CSRF_HEADER)).toBeNull();
     expect(options[1]?.credentials).toBe("omit");
   });
 
+  it("keeps safe methods token-free and drops caller-supplied CSRF headers", async () => {
+    const { authFetch, requests } = setup([200, 200], {
+      getCsrfToken: () => SESSION_CSRF,
+    });
+    await authFetch(`${API}/orders`, { headers: { [CSRF_HEADER]: "forged" } });
+    await authFetch(`${API}/orders`, { method: "HEAD" });
+    expect(requests.map((request) => request.headers.get(CSRF_HEADER))).toEqual([
+      null,
+      null,
+    ]);
+  });
+
+  it("adds the CSRF token to every unsafe method", async () => {
+    const methods = ["POST", "PUT", "PATCH", "DELETE"];
+    const { authFetch, requests } = setup(
+      methods.map(() => 200),
+      { getCsrfToken: () => SESSION_CSRF },
+    );
+    for (const method of methods) await authFetch(`${API}/orders/1`, { method });
+    expect(requests.map((request) => request.headers.get(CSRF_HEADER))).toEqual(
+      methods.map(() => SESSION_CSRF),
+    );
+  });
+
+  it("omits the CSRF header when no session token is known", async () => {
+    const { authFetch, requests } = setup([200], { getCsrfToken: () => null });
+    await authFetch(`${API}/orders`, { method: "POST", body: "{}" });
+    expect(requests[0]?.headers.get(CSRF_HEADER)).toBeNull();
+  });
+
+  it("retries with the CSRF token of the renewed session", async () => {
+    let token = "expired-session";
+    const { authFetch, requests } = setup([401, 200], {
+      getCsrfToken: () => token,
+      renew: mock(async () => {
+        token = "renewed-session";
+        return true;
+      }),
+    });
+    expect(
+      (await authFetch(`${API}/orders`, { method: "POST", body: "{}" })).status,
+    ).toBe(200);
+    expect(requests.map((request) => request.headers.get(CSRF_HEADER))).toEqual([
+      "expired-session",
+      "renewed-session",
+    ]);
+  });
+
   it("sends an in-memory bearer token to trusted origins only", async () => {
-    const { authFetch, requests } = setup([200, 200], { getAccessToken: () => "synthetic-token" });
+    const { authFetch, requests } = setup([200, 200], {
+      getAccessToken: () => "synthetic-token",
+    });
     await authFetch(`${API}/orders`);
     await authFetch(`${OTHER}/logo.svg`);
     expect(requests[0]?.headers.get("Authorization")).toBe("Bearer synthetic-token");
@@ -78,7 +132,9 @@ describe("createAuthFetch", () => {
   });
 
   it("reports expiry once when renewal fails", async () => {
-    const { authFetch, onSessionExpired } = setup([401, 401], { renew: mock(async () => false) });
+    const { authFetch, onSessionExpired } = setup([401, 401], {
+      renew: mock(async () => false),
+    });
     const responses = await Promise.all([authFetch(`${API}/a`), authFetch(`${API}/b`)]);
     expect(responses.map((response) => response.status)).toEqual([401, 401]);
     expect(onSessionExpired).toHaveBeenCalledTimes(1);
@@ -110,18 +166,20 @@ describe("createAuthFetch", () => {
   it("strips supplied credentials on an untrusted request and blocks redirects", async () => {
     const { authFetch, requests, options } = setup([200]);
     await authFetch(`${OTHER}/feed`, {
-      headers: { Authorization: "synthetic-token", "X-CSRF": "1" },
+      headers: { Authorization: "synthetic-token", [CSRF_HEADER]: SESSION_CSRF },
       credentials: "include",
     });
     expect(requests[0]?.headers.get("Authorization")).toBeNull();
-    expect(requests[0]?.headers.get("X-CSRF")).toBeNull();
+    expect(requests[0]?.headers.get(CSRF_HEADER)).toBeNull();
     expect(options[0]?.credentials).toBe("omit");
     expect(options[0]?.redirect).toBe("error");
   });
 
   it("reuses renewed credentials when an old-token 401 arrives late", async () => {
     let release: ((response: Response) => void) | undefined;
-    const delayed = new Promise<Response>((resolve) => { release = resolve; });
+    const delayed = new Promise<Response>((resolve) => {
+      release = resolve;
+    });
     const attempts = new Map<string, number>();
     const fetchImpl = mock(async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = new URL(new Request(input, init).url).pathname;

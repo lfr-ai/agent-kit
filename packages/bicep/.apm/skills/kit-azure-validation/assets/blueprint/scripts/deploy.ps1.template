@@ -13,16 +13,21 @@
     then 'az deployment group create' when -Deploy is passed.
 
 .EXAMPLE
-    ./scripts/deploy.ps1 -Environment dev -ResourceGroup rg-orders-dev-westeurope-001
+    ./scripts/deploy.ps1 -Environment dev -SubscriptionId <dev-subscription-guid> -ResourceGroup rg-orders-dev-westeurope-001
 
 .EXAMPLE
-    ./scripts/deploy.ps1 -Environment prod -ResourceGroup rg-orders-prod-westeurope-001 -Deploy
+    ./scripts/deploy.ps1 -Environment prod -SubscriptionId <prod-subscription-guid> -ResourceGroup rg-orders-prod-westeurope-001 -Deploy
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]
-    [ValidateSet('dev', 'test', 'prod')]
+    # One value per parameters/<env>.bicepparam file; add both together.
+    [ValidateSet('dev', 'prod')]
     [string] $Environment,
+
+    [Parameter(Mandatory)]
+    [ValidatePattern('^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$')]
+    [string] $SubscriptionId,
 
     [Parameter(Mandatory)]
     [ValidatePattern('^[-\w\._\(\)]{1,90}$')]
@@ -56,6 +61,10 @@ foreach ($path in @($TemplateFile, $parameterFile, $ReviewScript)) {
 New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
 
 $account = az account show --output json | ConvertFrom-Json
+# Refuse to run against whatever subscription the CLI context happens to hold.
+if ($account.id -ne $SubscriptionId) {
+    throw "Active subscription $($account.id) is not the expected $SubscriptionId; run 'az account set --subscription $SubscriptionId'."
+}
 Write-Host "Subscription: $($account.name) ($($account.id))"
 Write-Host "Resource group: $ResourceGroup"
 

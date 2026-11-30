@@ -36,6 +36,10 @@ the module and evaluates `assert` blocks.
 - Prefer `command = plan` with `mock_provider` (1.7+) for unit tests: no
   credentials, no cost, deterministic. Mocked computed attributes get
   synthetic values; attributes set in configuration keep their real values.
+  Optional attributes that only the provider defaults (not computed) stay
+  null under a mock, because the provider never runs; assert them as
+  `coalesce(attribute, default)`. Optional and computed attributes are mocked
+  like other computed values, so pin them with an override instead.
 - Use `override_resource`, `override_data`, or `override_module` to pin
   specific computed values that assertions depend on.
 - Assert negative cases with `expect_failures = [var.name]` or a resource

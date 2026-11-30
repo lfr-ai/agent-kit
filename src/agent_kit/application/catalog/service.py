@@ -214,7 +214,6 @@ class CatalogService:
     ) -> dict[str, SkillRecord]:
         """Validate bundle sources and manifests; return valid skills by name."""
         sources = {item.name: item for item in snapshot.bundles}
-        source_paths = {item.path: item for item in snapshot.bundles}
         for definition in catalog.bundles:
             source = sources.get(definition.name)
             if source is None:
@@ -225,7 +224,7 @@ class CatalogService:
                     definition.path,
                 )
                 continue
-            check_bundle_source(definition, source, source_paths, findings)
+            check_bundle_source(definition, source, findings)
             included_paths(
                 source, findings, catalog.version, catalog.supported_runtimes
             )

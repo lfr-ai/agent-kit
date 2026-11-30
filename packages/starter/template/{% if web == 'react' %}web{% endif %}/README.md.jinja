@@ -1,0 +1,147 @@
+# {{ project_name }} web app
+
+A single-page app shell built with Vite, React 19, strict TypeScript, TanStack
+Router and Bun. It has no business logic or sample data. Prerequisites: Bun 1.4.4
+and Node.js 22.13+ (Vite and Vitest run on Node).
+
+```sh
+cd web
+bun install      # The first install writes bun.lock; commit it.
+bun run dev      # Serves http://localhost:5173 with hot reload.
+bun run check    # Biome format and lint, type check, then tests.
+bun run build    # Type check, then the production build in dist/.
+bun run format   # Applies Biome formatting and safe fixes.
+```
+
+From the project root, `task web:install`, `task web:dev`, `task web:check` and
+`task web:build` run the same steps. Before `task setup` or local checks, run the
+first reviewed install and commit `web/bun.lock`. `bunfig.toml` pins exact
+versions and disables dependency install scripts.
+
+## Completion and CI checks
+
+`task verify` includes `web:check` alongside the Python/APM checks, including
+when `service=none`. It does not install dependencies. `task ci` installs reviewed
+locks and includes `web:ci`, which uses `bun install --frozen-lockfile` before
+the same `bun run check`. Missing or stale locks fail rather than being updated.
+{%- if service == 'api' %}
+`task check` also includes `web:check`, for both FastAPI and Django.
+{%- endif %}
+
+CI calls `ci:python` for the Python/APM portion and the canonical Bun gate for
+the web portion, so Python-only runners do not need Bun. `ci:python` alone is
+not full validation of this project. The web gate checks formatting, lint,
+types and tests; it does not build or publish an artifact. Run `task web:build`
+separately before preparing a release.
+{%- if ci == 'github' %}
+
+`.github/workflows/ci.yml` calls the reviewed toolkit's `delivery-bun-ci.yml`
+with `working-directory: web`, Bun 1.4.4 and `script: check`. This also applies
+to web-only projects, which generate no API image or deploy workflows.
+Choose a reviewed published `kit_commit` containing both reusable CI workflows.
+Make both the Python `Check` and `Web check` jobs required in branch protection;
+select their emitted reusable-job check names after the first run. There are no
+path filters that can bypass the web check.
+{%- else %}
+
+Register `.azuredevops/pipelines/ci-web.yml` as a separate pipeline alongside
+`.azuredevops/pipelines/ci.yml`. The Python `extends` contract cannot compose
+a sibling Bun job; the web pipeline extends the canonical `bun-ci.yml` at the
+same reviewed `kit_commit`. Require both pipelines before merging. In
+Azure Repos, configure required build validation for both on `main`: Azure
+Repos ignores YAML `pr` triggers. Authorize `agent-kit-github` for this pipeline
+and apply the appropriate Required template check.
+
+Before enabling it, set the pipeline variable `BUN_SHA256` to the reviewed
+SHA-256 for `bun-linux-x64-baseline.zip` in Bun 1.4.4's `SHASUMS256.txt`.
+No reviewed digest is bundled here; missing, malformed or mismatched values
+fail closed in the canonical setup step. Restrict edits and queue-time overrides
+of this non-secret pin; review the version and digest together on upgrades.
+Azure DevOps web-only pipelines are not generated; that CI choice requires an API.
+The separate web pipeline is not automatically a prerequisite of manual API
+image/deploy pipelines: the operator must require a successful check for the
+same commit before delivery.
+{%- endif %}
+
+These are offline-tested render contracts, not proof of a hosted CI run.
+Runners must provide Node.js 22.13+; the reusable Bun gate installs Bun, not Node.
+
+## Production SPA hosting
+
+Production SPA hosting and routing are not generated. The API container and
+its delivery templates do not serve `web/dist`. The operator must provide a
+static host or reverse proxy, serve real assets and `config.json` directly, and
+route client-side navigation to `index.html` without rewriting API, health or
+missing-asset responses to HTML. Vite's development server and `bun run preview`
+are not production hosting.
+
+Send a `Content-Security-Policy` response header from that host. The build has
+no inline scripts or styles, so start from this policy and widen it only for a
+reviewed need:
+
+```text
+default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:{% if identity %} blob:{% endif %};
+connect-src 'self'{% if identity %} https://login.microsoftonline.com https://graph.microsoft.com{% endif %};
+{%- if identity %}
+frame-src https://login.microsoftonline.com;
+{%- endif %}
+object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
+```
+
+Send it as one header line. `frame-ancestors` works only as a header, not in a
+`<meta>` tag.
+{%- if identity %} The sign-in host entries cover token requests, the hidden
+renewal frame and the Graph photo; adjust them for a sovereign cloud authority.
+{%- endif %}
+
+`vite.config.ts` emits no source maps, so `dist` contains nothing that should
+stay private. To upload maps to an error tracker, set `sourcemap: "hidden"`
+and delete `dist/**/*.map` after the upload and before publishing `dist`.
+{%- if service == 'api' %}
+
+## Same-origin API
+
+In development, Vite proxies `/api` and `/health` to the local API at
+`http://127.0.0.1:8080`; start it with `task start` in another terminal. The
+browser talks only to the Vite origin, so the API needs no CORS settings and no
+API address is built into the bundle. In production, serve the app and the API
+from one origin, for example behind a reverse proxy that routes `/api` and
+`/health`. `bun run preview` deliberately has no proxy.
+{%- if framework == 'django' %}
+
+The Django + React combination uses these same development proxies and web
+checks. Django Entra bearer validation is not generated; browser sign-in does
+not protect Django endpoints. Add and independently validate server-side token
+validation and authorization before exposing protected APIs.
+{%- endif %}
+{%- endif %}
+
+## Runtime configuration
+
+`public/config.json` is fetched at startup and validated by
+`src/runtime-config.ts`. Each deployment replaces it, so one build serves every
+environment. Every value is public: never put secrets in it or in `VITE_`
+variables.
+{%- if identity %}
+
+## Sign-in
+
+Microsoft Entra sign-in uses MSAL with full-page redirects (authorization code
+flow with PKCE); a single-page app has no client secret.
+
+1. Register a single-page application in Microsoft Entra ID. Under the
+   single-page application platform, add `http://localhost:5173/redirect.html`
+   and each deployed origin's `/redirect.html` as redirect URIs.
+2. Set `auth.clientId` in `public/config.json` to its application (client) ID.
+   For a single-tenant app, replace `organizations` in `auth.authority` with the
+   tenant ID.
+{%- if service == 'api' %}
+3. Set `auth.apiScope` to the delegated scope the API exposes, and call the API
+   through `useAuthFetch` from `src/auth/auth-fetch.ts`.
+{%- endif %}
+
+The header shows the user's Microsoft Graph photo (`User.Read`), or initials
+when there is none. Serve `redirect.html` from the app's own origin with
+`Cache-Control: no-store` and without a `Cross-Origin-Opener-Policy` header,
+because the sign-in response passes through it.
+{%- endif %}

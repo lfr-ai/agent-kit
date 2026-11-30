@@ -1,6 +1,6 @@
 ---
 name: kit-cli-tool
-description: Use when building Python CLI/SDK entry points, exit codes, JSON output, config or tests.
+description: Use when building Python CLI/SDK entry points, exit codes, JSON output or config.
 license: MIT
 ---
 

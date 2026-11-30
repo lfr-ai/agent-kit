@@ -4,7 +4,12 @@
 // named-event parsing, and a status the UI can render.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
-export type EventSourceStatus = "idle" | "connecting" | "open" | "reconnecting" | "closed";
+export type EventSourceStatus =
+  | "idle"
+  | "connecting"
+  | "open"
+  | "reconnecting"
+  | "closed";
 
 export type EventSourceHandlers = Readonly<{
   open: () => void;
@@ -22,7 +27,9 @@ export type EventSourceFactory = (
 export const browserEventSourceFactory: EventSourceFactory = (url, init, handlers) => {
   const source = new EventSource(url, { withCredentials: init.withCredentials });
   source.addEventListener("open", () => handlers.open());
-  source.addEventListener("error", () => handlers.error(source.readyState === EventSource.CLOSED));
+  source.addEventListener("error", () =>
+    handlers.error(source.readyState === EventSource.CLOSED),
+  );
   for (const type of init.eventTypes) {
     source.addEventListener(type, (event: MessageEvent<string>) =>
       handlers.message(type, event.data, event.lastEventId),
@@ -42,8 +49,15 @@ export type UseEventSourceOptions<T> = Readonly<{
   factory?: EventSourceFactory;
 }>;
 
-export function useEventSource<T>(options: UseEventSourceOptions<T>): EventSourceStatus {
-  const { url, eventTypes, withCredentials = false, factory = browserEventSourceFactory } = options;
+export function useEventSource<T>(
+  options: UseEventSourceOptions<T>,
+): EventSourceStatus {
+  const {
+    url,
+    eventTypes,
+    withCredentials = false,
+    factory = browserEventSourceFactory,
+  } = options;
   const [status, setStatus] = useState<EventSourceStatus>("idle");
 
   // Keep the latest callbacks without reconnecting when their identity changes.
@@ -60,30 +74,34 @@ export function useEventSource<T>(options: UseEventSourceOptions<T>): EventSourc
     }
     let active = true;
     setStatus("connecting");
-    const connection = factory(url, { withCredentials, eventTypes: typesKey.split("\u0000") }, {
-      open: () => {
-        if (active) setStatus("open");
+    const connection = factory(
+      url,
+      { withCredentials, eventTypes: typesKey.split("\u0000") },
+      {
+        open: () => {
+          if (active) setStatus("open");
+        },
+        error: (closed) => {
+          if (active) setStatus(closed ? "closed" : "reconnecting");
+        },
+        message: (type, data, lastEventId) => {
+          if (!active) return;
+          let payload: unknown;
+          try {
+            payload = JSON.parse(data);
+          } catch {
+            latest.current.onInvalid?.(type, data);
+            return;
+          }
+          const parsed = latest.current.parse(type, payload);
+          if (parsed === null) {
+            latest.current.onInvalid?.(type, data);
+            return;
+          }
+          latest.current.onEvent(parsed, lastEventId);
+        },
       },
-      error: (closed) => {
-        if (active) setStatus(closed ? "closed" : "reconnecting");
-      },
-      message: (type, data, lastEventId) => {
-        if (!active) return;
-        let payload: unknown;
-        try {
-          payload = JSON.parse(data);
-        } catch {
-          latest.current.onInvalid?.(type, data);
-          return;
-        }
-        const parsed = latest.current.parse(type, payload);
-        if (parsed === null) {
-          latest.current.onInvalid?.(type, data);
-          return;
-        }
-        latest.current.onEvent(parsed, lastEventId);
-      },
-    });
+    );
     return () => {
       active = false;
       connection.close();

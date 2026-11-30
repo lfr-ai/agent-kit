@@ -7,6 +7,7 @@ parameters:
     default: .
 
 steps:
+  # Format and build write to stdout, so the check never rewrites files; diff fails on format drift.
   - bash: |
       set -euo pipefail
       az bicep install --version "v${BICEP_VERSION}"
@@ -25,6 +26,7 @@ steps:
         az bicep build-params --file "$file" --stdout > /dev/null
       done
     displayName: Bicep format, lint and build
+    # Inputs reach the script only as environment variables, never as expressions in its text.
     env:
       BICEP_VERSION: ${{ parameters.bicepVersion }}
       IAC_PATH: ${{ parameters.path }}

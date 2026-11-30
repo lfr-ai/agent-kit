@@ -1,13 +1,19 @@
 name: agent-kit-backend
 version: "0.1.0"
 license: MIT
-description: Optional Python backend capability bundle.
+description: Python backend guidance for FastAPI and Django services, typing, persistence, APIs, caching and packaging.
+# Deploys native output for GitHub Copilot and Claude Code.
 targets: [copilot, claude]
+# Shipped folders, listed explicitly as apm-policy.yml requires.
 includes: [.apm/instructions/, .apm/prompts/, .apm/skills/]
 dependencies:
+  # Declared inline (registry: false) instead of resolved from the MCP registry, whose entries can move.
   mcp:
+    # Minimal mode still includes tools that change collections and environments.
     - name: postman
       registry: false
       transport: http
       url: https://mcp.postman.com/minimal
+# Applies only when this package is the install root, as in apm:smoke: the empty
+# block turns on APM's approval gate, so dependency hooks and MCP servers need apm approve.
 executables: {}

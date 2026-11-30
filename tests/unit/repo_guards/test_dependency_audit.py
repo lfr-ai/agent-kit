@@ -334,6 +334,32 @@ def test_tool_launch_or_output_failure_has_a_diagnostic(
     assert "cannot run audit tool" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("tool", ["uv", "bun"])
+def test_stalled_audit_tool_fails_closed_with_a_bound(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tool: str,
+) -> None:
+    _write_lock(tmp_path, _WHEELED_LOCK)
+    (tmp_path / "bun.lock").write_text("{}", encoding="utf-8")
+    clean = _recorder([])
+    timeouts: list[object] = []
+
+    def run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        timeouts.append(kwargs.get("timeout"))
+        if command[0] == tool:
+            raise subprocess.TimeoutExpired(command, audit._AUDIT_TIMEOUT_SECONDS)
+        return clean(command, **kwargs)
+
+    monkeypatch.setattr(audit.shutil, "which", lambda name: name)
+    monkeypatch.setattr(audit.subprocess, "run", run)
+
+    assert audit.run(tmp_path) == 1
+    assert f"{tool} did not finish" in capsys.readouterr().err
+    assert set(timeouts) == {audit._AUDIT_TIMEOUT_SECONDS}
+
+
 def test_ignore_until_fixed_is_forwarded_only_when_explicit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

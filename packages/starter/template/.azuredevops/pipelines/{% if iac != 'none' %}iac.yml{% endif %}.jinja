@@ -22,7 +22,7 @@ extends:
 {%- if iac == 'bicep' %}
   template: packages/delivery/azure-devops/extends/bicep-check.yml@delivery
   parameters:
-    bicepVersion: "0.48.1"
+    bicepVersion: "0.49.2"
     path: infra
     extraSteps:
       - bash: python3 scripts/vendor_bicep.py --check
@@ -30,9 +30,9 @@ extends:
 {%- else %}
   template: packages/delivery/azure-devops/extends/terraform-check.yml@delivery
   parameters:
-    terraformVersion: "1.16.7"
-    # SHA-256 of terraform_1.16.7_linux_amd64.zip from SHA256SUMS; update with the version.
-    terraformSha256: 5454efcf7fc87f0c2113111b9a5c7182f0ca1c6f0f23a1e110a50770a8fe473b
+    terraformVersion: "1.17.2"
+    # SHA-256 of terraform_1.17.2_linux_amd64.zip from SHA256SUMS; update with the version.
+    terraformSha256: e6f16b2f0b137ee5729caa8c4e79a3bae4ee261acd198a1fcfa8584a6296605b
     workingDirectory: infra
     extraSteps:
       - bash: test -s infra/.terraform.lock.hcl

@@ -1,9 +1,6 @@
 {
   "schema_version": 1,
   "description": "Opt-in tool guard policy. Defense in depth only: native approvals, permission rules, and sandboxing remain the authorization boundary. Patterns use Python re.search with IGNORECASE against casefolded, normalized views.",
-  "fail_mode": "closed",
-  "mode": "enforce",
-  "max_input_bytes": 2097152,
   "rules": [
     {
       "id": "secret-files",

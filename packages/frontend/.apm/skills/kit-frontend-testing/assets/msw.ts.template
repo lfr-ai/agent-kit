@@ -7,7 +7,7 @@ import { afterAll, afterEach, beforeAll } from "vitest";
 
 export function useMswServer(...initialHandlers: RequestHandler[]): SetupServer {
   const server = setupServer(...initialHandlers);
-  beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
+  beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
   afterEach(() => server.resetHandlers());
   afterAll(() => server.close());
   return server;
@@ -19,7 +19,12 @@ export const respond = {
   json: (path: string, body: Json, status = 200) =>
     http.get(path, () => HttpResponse.json(body, { status })),
   problem: (path: string, status: number, title = "Simulated failure") =>
-    http.get(path, () => HttpResponse.json({ title, status }, { status })),
+    http.get(path, () =>
+      HttpResponse.json(
+        { title, status },
+        { status, headers: { "Content-Type": "application/problem+json" } },
+      ),
+    ),
   networkError: (path: string) => http.get(path, () => HttpResponse.error()),
   /** Never resolves until released; for asserting pending UI and races. */
   held: (path: string, body: Json) => {

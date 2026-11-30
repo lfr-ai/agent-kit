@@ -25,9 +25,13 @@ Read [PROJECT.md](PROJECT.md) for commands and [llms.txt](llms.txt) for context.
 - For defects, reproduce the behavior, fix the cause, and retain regression tests.
 - Explicitly report errors, unsupported runtime behavior, and unavailable checks.
 - Do not weaken assertions, provenance, policy, or permission gates to pass.
+- Change development tooling, dependency files, agent or editor settings, CI, hooks,
+  and repository metadata only when the user explicitly authorizes that area;
+  include indirect generator changes. Honor stricter native denials.
+- Preserve correct existing comments; change them only when explicitly requested or
+  when a related behavior change makes them inaccurate.
 - Change dependencies only through `pyproject.toml` and `uv.lock`: run
-  `uv add --no-sync` (Claude denies it and VS Code requires approval, so ask a
-  human to run it), then
+  `uv add --no-sync` (Claude denies it, so have an operator run it), then
   `task verify -- dependencies` before syncing. Never run
   ad-hoc installers or package runners such as `pip install`, `npx`, or `uvx`.
 - In this repository only: read-only git is always allowed. Create a branch and
@@ -46,7 +50,8 @@ Read [PROJECT.md](PROJECT.md) for commands and [llms.txt](llms.txt) for context.
 
 - Core is stdlib-only. Dependencies flow inward.
 - Application owns selection and validation; Infrastructure owns files and
-  processes; Presentation owns CLI input/output; Composition wires collaborators.
+  processes; Composition wires collaborators. Command-line input/output lives in
+  the maintainer entry points under `scripts/`, not in the package.
 - Language rules live in path-scoped instructions (Python: `kit-python`).
 - Keep types concrete, errors explicit, paths contained, and changes local.
 - Prefer the simplest behavior-complete design for maintainability, readability
@@ -63,4 +68,7 @@ Read [PROJECT.md](PROJECT.md) for commands and [llms.txt](llms.txt) for context.
 - Do not claim a native IDE, cloud, or model session was tested by a file test.
 - Record only durable, evidenced lessons in `memories/`.
 - Summarize changes, exact verification, limitations, and next actions.
+- Make the last message the complete, self-contained answer: hosts collapse
+  earlier turn text and render a completion tool's summary alone, so never
+  point to text "above" or "below".
 - End responses with a short `tldr;`.

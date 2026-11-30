@@ -1,13 +1,13 @@
 # syntax=docker/dockerfile:1
 # Python service image template. Copy to Dockerfile and replace:
 #   PIN_IMAGE_DIGEST  the sha256 digest of the reviewed base image
-#                     (docker buildx imagetools inspect python:3.13-slim-bookworm)
+#                     (docker buildx imagetools inspect python:3.13-slim-trixie)
 #   orders_service    the importable package that starts the service
 # Expects pyproject.toml, a hash-locked requirements.txt, and src/.
 # Local build: docker buildx build --load -t orders:dev .
 # Release provenance and optional SBOMs follow the kit-supply-chain policy.
 
-ARG PYTHON_BASE=python:3.13-slim-bookworm@sha256:PIN_IMAGE_DIGEST
+ARG PYTHON_BASE=python:3.13-slim-trixie@sha256:PIN_IMAGE_DIGEST
 
 # ---- build: resolve dependencies into an isolated virtual environment ----
 FROM ${PYTHON_BASE} AS build
@@ -50,22 +50,28 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     VIRTUAL_ENV=/opt/venv \
     PATH="/opt/venv/bin:$PATH"
 
-# Fixed numeric IDs let orchestrators enforce runAsNonRoot.
-RUN groupadd --system --gid 10001 app \
-    && useradd --system --uid 10001 --gid app --no-create-home \
+# Fixed numeric IDs make the non-root runtime identity explicit.
+ARG APP_UID=10001
+ARG APP_GID=10001
+RUN groupadd --system --gid "${APP_GID}" app \
+    && useradd --system --uid "${APP_UID}" --gid app --no-create-home \
        --home-dir /nonexistent --shell /usr/sbin/nologin app
 
 # Application files stay root-owned so the process cannot modify its code.
 COPY --from=build --chown=root:root /opt/venv /opt/venv
 
 WORKDIR /app
-USER 10001:10001
-EXPOSE 8000
+USER ${APP_UID}:${APP_GID}
+ARG PORT=8000
+EXPOSE ${PORT}
 
 # Probe with the interpreter already in the image; no curl needed. Remove
-# when the orchestrator owns liveness and readiness probes.
-HEALTHCHECK --interval=30s --timeout=3s --start-period=15s --retries=3 \
-    CMD ["python", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2).status == 200 else 1)"]
+# when the orchestrator owns liveness and readiness probes. Keeps the 30s
+# interval and 3 retries; a probe fails after 3s (not 30s) and failures in the
+# first 15s do not count. Docker does not expand variables in HEALTHCHECK, so
+# its flags and port stay literal.
+HEALTHCHECK --timeout=3s --start-period=15s \
+    CMD ["python", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health/live', timeout=2).status == 200 else 1)"]
 
 STOPSIGNAL SIGTERM
 # Exec form: the interpreter is PID 1 and receives SIGTERM directly.

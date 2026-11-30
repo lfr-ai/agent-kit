@@ -8,7 +8,7 @@ Copy to the pull request or change record and fill every section. Write
 - Change: <pull request or change ID>
 - Decision: accept | accept with conditions | reject
 - Reviewer: <name>  Date: <YYYY-MM-DD>
-- Operator for apply/deploy: <name>  Target: <account/subscription, backend or scope>
+- Operator for apply/deploy: <name>  Target: <subscription, backend or scope>
 
 ## Scope
 

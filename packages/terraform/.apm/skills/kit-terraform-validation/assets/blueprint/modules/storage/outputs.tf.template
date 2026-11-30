@@ -16,5 +16,5 @@ output "primary_blob_endpoint" {
 
 output "public_network_access_enabled" {
   description = "Whether the account accepts traffic from public networks."
-  value       = azurerm_storage_account.this.public_network_access_enabled
+  value       = azurerm_storage_account.this.public_network_access == "Enabled"
 }

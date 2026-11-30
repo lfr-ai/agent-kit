@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 
+from platform_kit_runtime.core.limits import DEFAULT_MAX_REQUEST_BODY_BYTES
 from platform_kit_runtime.core.rate_limit import RateLimitPolicy
 from platform_kit_runtime.core.readiness import MAX_READINESS_TIMEOUT_SECONDS
 from platform_kit_runtime.core.validation import is_bounded_seconds, is_int_in_range
@@ -27,19 +28,24 @@ class RuntimeConfig:
         tracing (bool): Export HTTP and inference spans configured by standard
             ``OTEL_*`` variables when the ``telemetry`` extra is installed.
             Defaults to ``False``.
+        max_request_body_bytes (int): Largest accepted HTTP request body, a
+            positive integer. Larger bodies get a 413 problem. Defaults to
+            2.5 MiB, Django's ``DATA_UPLOAD_MAX_MEMORY_SIZE``.
     """
 
     readiness_timeout_seconds: float = _DEFAULT_READINESS_TIMEOUT_SECONDS
     rate_limit: RateLimitPolicy | None = None
     trusted_proxy_hops: int = 0
     tracing: bool = False
+    max_request_body_bytes: int = DEFAULT_MAX_REQUEST_BODY_BYTES
 
     def __post_init__(self) -> None:
         """Reject invalid values before any application is built.
 
         Raises:
-            ValueError: The timeout or proxy hop count is not a number in its
-                allowed range. The diagnostic names the field, never the value.
+            ValueError: The timeout, proxy hop count or body limit is not a
+                number in its allowed range. The diagnostic names the field,
+                never the value.
             TypeError: ``rate_limit`` or ``tracing`` has the wrong type.
         """
         if not is_bounded_seconds(
@@ -61,3 +67,9 @@ class RuntimeConfig:
         if not isinstance(self.tracing, bool):
             message = "tracing must be a boolean."
             raise TypeError(message)
+        if (
+            type(self.max_request_body_bytes) is not int
+            or self.max_request_body_bytes < 1
+        ):
+            message = "max_request_body_bytes must be a positive integer."
+            raise ValueError(message)

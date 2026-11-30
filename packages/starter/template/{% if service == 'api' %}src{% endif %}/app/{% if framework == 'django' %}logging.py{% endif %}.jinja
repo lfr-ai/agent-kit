@@ -1,0 +1,157 @@
+"""JSON console records with request correlation for Container Apps logs.
+
+Field names match the FastAPI runtime, so one log query serves both frameworks.
+"""
+
+import json
+import logging
+import math
+import re
+from dataclasses import asdict, dataclass
+from http import HTTPStatus
+
+from django.http import HttpRequest
+{%- if telemetry == 'application-insights' %}
+from opentelemetry import trace
+{%- endif %}
+
+from app.middleware import current_request_id, stored_request_id
+
+_DJANGO_REQUEST_LOGGER = "django.request"
+# Django's own phrase for status codes that HTTPStatus does not define.
+_UNKNOWN_STATUS = "Unknown Status Code"
+_MAX_IDENTIFIER_LENGTH = 160
+_MAX_TRACEBACK_FRAMES = 16
+_MAX_SOURCE_LINE = 10_000_000
+{% raw %}_IDENTIFIER = re.compile(rf"[A-Za-z0-9_.<>-]{{1,{_MAX_IDENTIFIER_LENGTH}}}"){% endraw %}
+_REQUEST_ID = re.compile(r"[A-Za-z0-9._:+/=-]{1,128}")
+_TRACE_ID = re.compile(r"[0-9a-f]{32}")
+_HTTP_FIELDS = ("http_method", "http_route", "http_status", "duration_ms")
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _Frame:
+    module: str
+    function: str
+    line: int
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _ExceptionDiagnostic:
+    exception_type: str
+    exception_frames: tuple[_Frame, ...]
+
+
+class RequestContextFilter(logging.Filter):
+    """Add ``request_id`` and ``trace_id`` to every record; ``None`` outside one.
+
+    Drop message arguments, exception objects and cached traceback text before
+    another handler sees them. Keep only bounded error attribution.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        """Add the request context to ``record`` and return ``True`` to keep it."""
+        record.request_id = _request_id(record)
+{%- if telemetry == 'application-insights' %}
+        span = trace.get_current_span().get_span_context()
+        record.trace_id = format(span.trace_id, "032x") if span.is_valid else None
+{%- else %}
+        record.trace_id = None
+{%- endif %}
+        _sanitize(record)
+        return True
+
+
+# Django logs a returned 5xx after the middleware chain unbinds the ID, so
+# fall back to the ID stored on the request it attaches to the record.
+def _request_id(record: logging.LogRecord) -> str | None:
+    bound = current_request_id()
+    request = getattr(record, "request", None)
+    if bound is None and isinstance(request, HttpRequest):
+        return stored_request_id(request)
+    return bound
+
+
+# The standard phrase only: a view-set reason phrase can echo client input.
+def _status_phrase(record: logging.LogRecord) -> str:
+    status = getattr(record, "status_code", HTTPStatus.INTERNAL_SERVER_ERROR)
+    return HTTPStatus(status).phrase if status in HTTPStatus else _UNKNOWN_STATUS
+
+
+class JSONFormatter(logging.Formatter):
+    """Render identifiers, never messages, exception text, paths or locals."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        """Return one content-free JSON line, safe even without the filter."""
+        _sanitize(record)
+        payload: dict[str, object] = {
+            "level": _identifier(record.levelname),
+            "event": _identifier(vars(record).get("event", "application.log")),
+            "logger": _identifier(record.name),
+            "module": _identifier(record.module),
+            "function": _identifier(record.funcName),
+            "line": _line(record.lineno),
+        }
+        for field, pattern in (("request_id", _REQUEST_ID), ("trace_id", _TRACE_ID)):
+            value = vars(record).get(field)
+            if isinstance(value, str) and pattern.fullmatch(value):
+                payload[field] = value
+        # Only our access producer owns route templates and HTTP metadata.
+        if record.name == "app.access":
+            for field in _HTTP_FIELDS:
+                value = vars(record).get(field)
+                if _safe_scalar(value):
+                    payload[field] = value
+        diagnostic = vars(record).get("_exception_diagnostic")
+        if isinstance(diagnostic, _ExceptionDiagnostic):
+            payload.update(asdict(diagnostic))
+        return json.dumps(payload, ensure_ascii=True, allow_nan=False)
+
+
+def _identifier(value: object) -> str:
+    return (
+        value if isinstance(value, str) and _IDENTIFIER.fullmatch(value) else "unknown"
+    )
+
+
+def _line(value: object) -> int:
+    return value if isinstance(value, int) and 0 <= value <= _MAX_SOURCE_LINE else 0
+
+
+def _safe_scalar(value: object) -> bool:
+    return (
+        math.isfinite(value)
+        if isinstance(value, float)
+        else isinstance(value, (str, int))
+    )
+
+
+def _sanitize(record: logging.LogRecord) -> None:
+    if record.exc_info:
+        _, error, traceback = record.exc_info
+        frames: list[_Frame] = []
+        while traceback is not None and len(frames) < _MAX_TRACEBACK_FRAMES:
+            frame = traceback.tb_frame
+            frames.append(
+                _Frame(
+                    module=_identifier(frame.f_globals.get("__name__")),
+                    function=_identifier(frame.f_code.co_name),
+                    line=_line(traceback.tb_lineno),
+                )
+            )
+            traceback = traceback.tb_next
+        vars(record)["_exception_diagnostic"] = _ExceptionDiagnostic(
+            exception_type=_identifier(type(error).__name__),
+            exception_frames=tuple(frames),
+        )
+    record.msg = (
+        _status_phrase(record)
+        if record.name == _DJANGO_REQUEST_LOGGER
+        else "Application event"
+    )
+    record.args = ()
+    record.exc_info = None
+    record.exc_text = None
+    record.stack_info = None
+    # A preceding formatter may already have cached the original message.
+    record.message = record.msg

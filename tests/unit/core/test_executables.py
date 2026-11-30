@@ -36,7 +36,6 @@ _HTTP = {
     "headers": {"X-MCP-Readonly": "true"},
 }
 _HOOK_ENTRY = {
-    "type": "command",
     "bash": "python3 ./scripts/guard.py",
     "powershell": "python ./scripts/guard.py",
     "timeoutSec": 10,
@@ -127,6 +126,21 @@ def test_valid_hook_has_no_issues() -> None:
     assert hook_issues(_hook_text(), ["guard.py"]) == []
 
 
+def test_hook_may_restate_the_command_type() -> None:
+    """Copilot defaults ``type`` to ``command``, so the field is optional but closed."""
+    assert hook_issues(_hook_text({"type": "command"}), ["guard.py"]) == []
+
+
+def test_hook_may_block_the_action_when_it_fails() -> None:
+    """Claude Code's documented ``onFailure`` keeps a crashed guard fail-closed."""
+    assert hook_issues(_hook_text({"onFailure": "block"}), ["guard.py"]) == []
+
+
+@pytest.mark.parametrize("value", ["continue", "BLOCK", True, None, ["block"]])
+def test_hook_failure_policy_only_accepts_block(value: object) -> None:
+    assert hook_issues(_hook_text({"onFailure": value}), ["guard.py"])
+
+
 @pytest.mark.parametrize(
     "changes",
     [
@@ -163,6 +177,15 @@ def test_unsafe_hook_entries_are_rejected(changes: Mapping[str, object]) -> None
 )
 def test_malformed_hook_files_are_rejected(text: str) -> None:
     assert hook_issues(text, ["guard.py"])
+
+
+def test_hook_file_with_a_repeated_field_is_rejected() -> None:
+    """Parsers disagree on which duplicate wins, so the checked value may not run."""
+    text = _hook_text().replace(
+        '"timeoutSec": 10', '"timeoutSec": 99, "timeoutSec": 10'
+    )
+
+    assert hook_issues(text, ["guard.py"]) == ["hook file repeats a field"]
 
 
 def test_hook_script_must_ship_in_the_bundle() -> None:
@@ -208,8 +231,26 @@ def test_consumer_template_mirrors_the_repository_policy() -> None:
     template = _ROOT / ".apm/skills/kit-apm-adopt/assets/apm-policy.yml.template"
     consumer = yaml.safe_load(template.read_text(encoding="utf-8"))
     repository = yaml.safe_load((_ROOT / "apm-policy.yml").read_text("utf-8"))
-
+    assert consumer.keys() == repository.keys()
     assert consumer["mcp"] == repository["mcp"]
+    assert consumer["enforcement"] == repository["enforcement"]
+    assert consumer["fetch_failure"] == repository["fetch_failure"]
+    assert consumer["security"] == repository["security"]
+    assert consumer["manifest"]["scripts"] == repository["manifest"]["scripts"]
+    assert (
+        consumer["manifest"]["require_explicit_includes"]
+        == repository["manifest"]["require_explicit_includes"]
+    )
+    assert repository["dependencies"]["allow"] == []
+    assert repository["manifest"]["required_fields"] == [
+        "name",
+        "version",
+        "includes",
+        "license",
+    ]
+    assert consumer["manifest"]["required_fields"] == ["name", "version", "license"]
+    assert "trust_transitive" not in consumer["mcp"]
+    assert "trust_transitive" not in repository["mcp"]
     assert "executables" not in consumer
     assert "executables" not in repository
 

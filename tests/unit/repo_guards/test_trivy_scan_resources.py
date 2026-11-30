@@ -116,10 +116,22 @@ def test_terraform_scanner_is_misconfiguration_only() -> None:
         / "assets/blueprint/trivy.yaml.template"
     )
     configuration = yaml.safe_load(template.read_text(encoding="utf-8"))
-    assert configuration["scan"]["scanners"] == ["misconfig"]
+    assert configuration["scan"] == {"skip-dirs": [".terraform"]}
     assert configuration["misconfiguration"]["scanners"] == ["terraform"]
+    assert configuration["misconfiguration"]["terraform"] == {
+        "exclude-downloaded-modules": True,
+        "vars": ["infra/environments/dev/terraform.tfvars"],
+    }
     assert configuration["severity"] == ["HIGH", "CRITICAL"]
     assert configuration["exit-code"] == 1
+    workflow = yaml.safe_load(
+        (template.parent / "github/terraform-plan.yml.template").read_text(
+            encoding="utf-8"
+        )
+    )
+    steps = workflow["jobs"]["static"]["steps"]
+    scan = next(step for step in steps if step.get("name") == "Trivy")
+    assert scan["with"]["scan-type"] == "config"
 
 
 def test_clean_scan_records_actual_identity_scanner_and_database(

@@ -10,7 +10,7 @@ A golden set is a versioned JSON Lines file of judged queries (format read by
 `load_golden_set` in [retrieval_metrics.py.template](../assets/retrieval_metrics.py.template)):
 
 ```json
-{"query_id": "q-001", "text": "how do I export invoices", "subject": "synthetic-staff", "gains": {"chunk-a": 2, "chunk-b": 1}}
+{"query_id": "q-001", "text": "export invoices", "subject": "synthetic-staff", "gains": {"chunk-a": 2, "chunk-b": 1}}
 {"query_id": "q-002", "text": "rocket engine maintenance", "subject": "synthetic-staff"}
 ```
 
@@ -85,4 +85,4 @@ Never use the generating model as the only judge of its own answers.
 - [scikit-learn ndcg_score](https://scikit-learn.org/stable/modules/generated/sklearn.metrics.ndcg_score.html)
 - [TREC evaluation measures (trec_eval)](https://github.com/usnistgov/trec_eval)
 - [Ragas faithfulness metric](https://docs.ragas.io/en/stable/concepts/metrics/available_metrics/faithfulness/)
-- [OpenAI evaluation best practices](https://platform.openai.com/docs/guides/evaluation-best-practices)
+- [Microsoft: evaluation in Microsoft Foundry](https://learn.microsoft.com/azure/foundry/concepts/evaluation-overview)

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Final, TypeGuard
 
 from agent_kit.application.findings import add_finding
 from agent_kit.application.provenance.record import PROVENANCE_FILE
+from agent_kit.core.executables import SHA256_HEX_PATTERN
 from agent_kit.core.paths import is_relative_file_path
 from agent_kit.core.primitives import PACKAGE_REQUIRED_FILES
 
@@ -15,7 +16,7 @@ if TYPE_CHECKING:
     from agent_kit.core.guards import JSONObject
     from agent_kit.core.models import ComposedSnapshot, Finding, SourceDocument
 
-SHA256_HEX: Final[re.Pattern[str]] = re.compile(r"[0-9a-f]{64}\Z")
+SHA256_HEX: Final[re.Pattern[str]] = re.compile(rf"{SHA256_HEX_PATTERN}\Z")
 DIGEST_PREFIX: Final[str] = "sha256:"
 
 

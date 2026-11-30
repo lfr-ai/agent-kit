@@ -7,7 +7,7 @@ infrastructure adapter.
 from __future__ import annotations
 
 from pathlib import PurePosixPath, PureWindowsPath
-from posixpath import curdir, pardir
+from posixpath import pardir
 import re
 from typing import TYPE_CHECKING, TypeGuard
 
@@ -37,7 +37,8 @@ _BUDGET_FIELDS = {
     "description_chars",
     "profile_description_chars",
 }
-_CATALOG_NAME = re.compile(r"[a-z][a-z0-9-]{0,63}\Z")
+_MAX_CATALOG_NAME_CHARS = 64
+_CATALOG_NAME = re.compile(rf"[a-z][a-z0-9-]{{0,{_MAX_CATALOG_NAME_CHARS - 1}}}\Z")
 
 
 def is_text(value: object) -> TypeGuard[str]:
@@ -97,16 +98,18 @@ def is_absolute(value: str) -> bool:
 
 
 def contained_catalog_path(value: object) -> str | None:
-    """Validate a normalized, relative source bundle path."""
+    """Return a relative source bundle path already in canonical form, else ``None``.
+
+    ``.`` names the source root. A path that normalization would change, such as
+    ``./a``, ``a/`` or ``a//b``, is rejected rather than silently rewritten.
+    """
     if not is_text(value) or "\\" in value:
         return None
     posix = PurePosixPath(value)
     if is_absolute(value) or pardir in posix.parts:
         return None
     normalized = posix.as_posix()
-    if normalized == curdir:
-        return curdir
-    if normalized.startswith("./") or normalized.endswith("/"):
+    if normalized != value:
         return None
     return normalized
 

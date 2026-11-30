@@ -6,8 +6,9 @@ model-quality or hosted-permission certification. Article sources are in
 
 ## 1. Architecture
 
-Keep ports-and-adapters and a stdlib-only Core. The import gate forbids
-Infrastructure importing Application or Presentation, matching the
+Keep ports-and-adapters and a stdlib-only Core. The import gate layers
+Composition over Infrastructure and Application over Core, and forbids
+Infrastructure importing Application, matching the
 [architecture contract](../.agents/knowledge-base/architecture.md).
 
 ## 2. Capability ownership
@@ -36,8 +37,8 @@ See [native roles](../packages/shared/.apm/skills/kit-agent-runtime/references/n
 
 Stdlib logging at the owning boundary: diagnostics to stderr, results to stdout,
 no credentials, no duplicate exception logging. Ruff and ty stay. All 59 pinned
-Ruff linter families are selected or classified; preview DOC rules are selected
-by exact code.
+Ruff linter families are selected, enabled by Ruff's default rules or classified;
+preview DOC rules are selected by exact code.
 
 ## 6. New projects
 

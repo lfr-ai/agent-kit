@@ -13,8 +13,9 @@ class InMemoryRateLimitStore:
     """Bounded in-process counters for a single event loop.
 
     With N replicas a client may receive up to N times the policy limit; use a
-    shared store when that matters. At capacity, expired windows are evicted
-    first, then the oldest window, which resets that client's count.
+    shared store when that matters. Each new window first drops expired windows
+    from the oldest end; at capacity it then drops the oldest window, which
+    resets that client's count.
     """
 
     def __init__(
@@ -37,7 +38,9 @@ class InMemoryRateLimitStore:
             raise ValueError(message)
         self._max_keys = max_keys
         self._clock = clock
-        # Insertion order equals window start order, so eviction scans the front.
+        # Insertion order equals window start order, so eviction scans only the
+        # front. With mixed window lengths an expired window behind a live one
+        # stays until it reaches the front or its key is hit again.
         self._windows: dict[str, tuple[float, int]] = {}
 
     async def hit(self, *, key: str, window_seconds: int) -> WindowCount:

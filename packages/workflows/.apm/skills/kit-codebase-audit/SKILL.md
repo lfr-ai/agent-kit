@@ -39,8 +39,10 @@ and `kit-duplication-review`; this procedure covers the whole repository.
 5. **Merge and rank tool output** with the
    [findings summarizer](assets/summarize_findings.py):
 
-   ```text
-   python assets/summarize_findings.py $AUDIT_DIR/ruff.json $AUDIT_DIR/osv.sarif $AUDIT_DIR/ty.json --root "$PWD" --output $AUDIT_DIR/tool-findings.md
+   ```bash
+   python assets/summarize_findings.py \
+     "$AUDIT_DIR/ruff.json" "$AUDIT_DIR/osv.sarif" "$AUDIT_DIR/ty.json" \
+     --root "$PWD" --output "$AUDIT_DIR/tool-findings.md"
    ```
 
    It accepts SARIF, Ruff JSON and GitLab Code Quality JSON, groups by tool and
@@ -59,7 +61,9 @@ and `kit-duplication-review`; this procedure covers the whole repository.
 8. **Route remediation.** Name the owner skill for each finding (for example
    `kit-refactor`, `kit-consistency`, `kit-hexagonal-architecture`,
    `kit-python-service`, `kit-supply-chain`, `kit-modernize`) and propose
-   batches ordered by risk removed per unit of effort.
+   batches ordered by risk removed per unit of effort. `kit-python-service`,
+   `kit-python-decorators` and `kit-config` ship with the backend package; when
+   they are not installed, route to the project's own Python conventions.
 9. **Write the report** from the [audit report template](assets/audit-report.md.template):
    scope, baseline, inventory, ranked findings, systemic themes, what was not
    checked and why, and reproducible commands. Keep raw tool output beside it.

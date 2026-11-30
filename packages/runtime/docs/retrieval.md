@@ -1,14 +1,14 @@
 # Retrieval
 
 Opt-in ingestion and cited, security-trimmed retrieval over Azure AI Search.
-Text extraction is in [OCR](ocr.md); embeddings reuse LiteLLM as in
-[async text inference](ai.md). There are no HTTP routes, answer generation,
+Text extraction is in [OCR](ocr.md); embeddings reuse the Azure OpenAI v1
+client from [async text inference](ai.md). There are no HTTP routes, answer generation,
 agents, indexers, skillsets or deployment resources.
 
 ## Dependency and import boundary
 
 - `retrieval` extra: `azure-search-documents` and `azure-identity`.
-- `ai` extra: LiteLLM, for `create_litellm_embedder`.
+- `ai` extra: the `openai` SDK, for `create_azure_openai_embedder`.
 - `ocr` extra: Document Intelligence, for ingestion from binary documents.
 
 The Azure clients are asynchronous and need the `aiohttp` transport, which the
@@ -17,7 +17,7 @@ The Azure clients are asynchronous and need the `aiohttp` transport, which the
 Importing `platform_kit_runtime.retrieval` loads no SDK. The records, ports,
 chunker, metrics and services are standard-library only. `open_azure_search`
 and `azure_search_index_definition` raise `RetrievalDependencyError` without
-the `retrieval` extra; `create_litellm_embedder` raises it without the `ai`
+the `retrieval` extra; `create_azure_openai_embedder` raises it without the `ai`
 extra.
 
 ## Ingest and retrieve
@@ -37,7 +37,7 @@ from platform_kit_runtime.retrieval import (
     RetrievalService,
     SearchQuery,
     SourceDocument,
-    create_litellm_embedder,
+    create_azure_openai_embedder,
     open_azure_search,
 )
 
@@ -62,7 +62,7 @@ async def ingest_and_search(data: bytes, question: str) -> tuple[Passage, ...]:
         open_azure_search(config=search, credential=credential) as index,
         open_document_intelligence(config=ocr, credential=credential) as extractor,
     ):
-        embedder = create_litellm_embedder(
+        embedder = create_azure_openai_embedder(
             config=EMBEDDINGS,
             token_provider=get_bearer_token_provider(
                 credential, "https://ai.azure.com/.default"
@@ -102,23 +102,39 @@ Azure OpenAI or Foundry resource sets `disableLocalAuth=true`. With
 `entra_authentication=True`, `EmbeddingConfig` requires
 `model="openai/<deployment>"` and an HTTPS `api_base` whose path is exactly
 `/openai/v1/` (`https://<resource>.openai.azure.com/openai/v1/` or
-`https://<resource>.services.ai.azure.com/openai/v1/`), and rejects `api_key`
-and `api_version`. `create_litellm_embedder` requires a callable
+`https://<resource>.services.ai.azure.com/openai/v1/`), and rejects `api_key`.
+`create_azure_openai_embedder` requires a callable
 `token_provider` exactly when the flag is set; otherwise it raises
 `RetrievalConfigurationError` before loading the SDK.
 
-The adapter awaits the provider once per batch of up to 64 texts, within that
-call's deadline, and LiteLLM sends the token as `Authorization: Bearer`, never
-as an `api-key` header; SDK retries reuse it. Token acquisition failures and
+The SDK awaits the provider before every request attempt, including its
+retries, for each batch of up to 64 texts within that call's deadline, and
+sends the token as `Authorization: Bearer`, never as an `api-key` header. Token acquisition failures and
 blank or non-printable tokens raise `RetrievalAuthenticationError`, token
 timeouts raise `RetrievalUnavailableError`, and cancellation propagates.
 Neither tokens nor provider messages appear in errors or logs.
 
-Key authentication remains available where the provider allows it: pass an
-explicit `api_key`, for example with `model="azure/<deployment>"`,
-`api_base="https://<resource>.openai.azure.com"` and `api_version`, and no
-token provider. An omitted or blank key raises `RetrievalConfigurationError`;
-the runtime never falls back to ambient credentials.
+Key authentication remains available only where Azure allows it (the resource
+keeps local authentication enabled): pass an explicit `api_key`, for example
+with `model="azure/<deployment>"` and
+`api_base="https://<resource>.openai.azure.com"`, and no token provider. The
+`azure/` and `azure_ai/` routes call the v1 API at the endpoint's origin
+(`/openai/v1/embeddings`) and reject an `api_base` with any path instead of
+dropping it; `openai/` requires the path to be exactly `/openai/v1/`, so
+public non-Azure APIs such as `https://api.openai.com/v1` are rejected.
+`api_base` is required in every mode. The optional `api_version` accepts only
+the v1 values `preview` and `latest`, sent as the `api-version` query
+parameter; dated versions raise `RetrievalConfigurationError`.
+`EmbeddingConfig` accepts only the `azure/`, `azure_ai/` and
+`openai/` routes with a named deployment; other selectors, including
+unprefixed model names, raise `RetrievalConfigurationError` without echoing the
+value. An omitted or blank key raises
+`RetrievalConfigurationError`; the runtime never falls back to ambient
+credentials.
+
+The embedder shares the text adapter's SDK isolation: ambient `OPENAI_*`
+organization, project, admin key and webhook secret are cleared, and a set
+`OPENAI_CUSTOM_HEADERS` raises `RetrievalConfigurationError` at construction.
 
 ## Access scopes fail closed
 
@@ -212,7 +228,7 @@ Use document or chunk IDs consistently, for example
 Azure AI Search accepts only Microsoft Entra token credentials; key credentials
 raise `RetrievalConfigurationError`. Enable role-based access on the search
 service. Embeddings use Microsoft Entra through a token provider over the same
-credential, as above, or an API key where the provider allows it.
+credential, as above, or an API key only where Azure allows key authentication.
 Use `ManagedIdentityCredential` in production. For local development use
 `DefaultAzureCredential` with `AZURE_TOKEN_CREDENTIALS=dev`. The caller owns and
 closes the credential.
@@ -222,5 +238,5 @@ closes the credential.
 | Query | Search Index Data Reader |
 | Ingest and delete | Search Index Data Contributor |
 | Create or update the index | Search Service Contributor |
-| Embeddings | Cognitive Services OpenAI User on the Azure OpenAI or Foundry resource; or a provider API key in `EmbeddingConfig` |
+| Embeddings | Cognitive Services OpenAI User on the Azure OpenAI or Foundry resource; or the resource's API key in `EmbeddingConfig` where local authentication is enabled |
 | OCR during ingestion | Cognitive Services User, see [OCR](ocr.md) |

@@ -1,8 +1,12 @@
 name: agent-kit-coordination
 version: "0.1.0"
 license: MIT
-description: Fullstack coordination only when both application stacks are selected.
+description: Fullstack guidance for coordinating client and server changes and shared naming.
+# Deploys native output for GitHub Copilot and Claude Code.
 targets: [copilot, claude]
+# Shipped folders, listed explicitly as apm-policy.yml requires.
 includes: [.apm/instructions/, .apm/prompts/, .apm/skills/]
 dependencies: {}
+# This applies only when installed as the root package, as in apm:smoke.
+# The empty block enables APM's approval gate for dependency hooks and MCP servers.
 executables: {}

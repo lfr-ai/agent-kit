@@ -1,16 +1,15 @@
 # Trivy misconfiguration scan for Terraform. Copy to infra/trivy.yaml.
-# Use: trivy config --config trivy.yaml .
+# Use from the repository root: trivy config --config infra/trivy.yaml infra
+# Trivy resolves tfvars paths from its working directory, not the scan target.
+# The config subcommand already selects misconfiguration scanning only.
 # Keep credential checks in the repository's existing secret scanner.
 # Record accepted risks in .trivyignore with an owner, reason, and expiry.
 severity:
   - HIGH
   - CRITICAL
 exit-code: 1
-ignorefile: .trivyignore
 
 scan:
-  scanners:
-    - misconfig
   # Terraform's downloaded provider/module cache is not first-party source.
   skip-dirs:
     - .terraform
@@ -22,4 +21,4 @@ misconfiguration:
     # Scan only first-party modules; registry modules are reviewed upstream.
     exclude-downloaded-modules: true
     vars:
-      - environments/dev/terraform.tfvars
+      - infra/environments/dev/terraform.tfvars

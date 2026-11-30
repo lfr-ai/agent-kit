@@ -9,9 +9,9 @@ relying on any field. A shared file location does not mean a shared payload.
 | Runtime | Event key | Tool name | Tool input | Notes |
 | --- | --- | --- | --- | --- |
 | Claude Code | `hook_event_name: "PreToolUse"` | `tool_name`, for example `Bash`, `PowerShell`, `Read`, `Edit`, `Write` | `tool_input` object | File tool paths arrive absolute; on Windows with backslashes |
-| VS Code Local harness | `hook_event_name: "PreToolUse"` | `tool_name` (Local tool names) | `tool_input` object | Inspect the agent debug logs for exact Local tool names and schemas |
-| Copilot CLI and cloud agent, `preToolUse` | none | `toolName`, for example `bash`, `powershell`, `view`, `edit`, `create` | `toolArgs`, may be a JSON string | `timestamp` is a number in this shape |
-| Copilot CLI, PascalCase `PreToolUse` | `hook_event_name` | `tool_name` using Claude tool names | `tool_input` | Claude-style matcher semantics apply |
+| VS Code Local harness (deprecated) | `hook_event_name: "PreToolUse"` | `tool_name` (Local tool names) | `tool_input` object | Inspect the agent debug logs for exact Local tool names and schemas |
+| Copilot CLI, cloud agent, and VS Code Copilot harness, `preToolUse` | none | `toolName`, for example `bash`, `powershell`, `view`, `edit`, `create` | `toolArgs`, may be a JSON string | `timestamp` is a number in this shape |
+| Copilot harness, PascalCase `PreToolUse` | `hook_event_name` | `tool_name` using Claude tool names | `tool_input` | Claude-style matcher semantics apply |
 
 The guard collects strings from these input keys, case-insensitively, at any depth:
 
@@ -32,28 +32,39 @@ The guard writes nothing for an unmatched call and exits `0`.
 Claude Code and the VS Code Local harness (`--runtime claude` or `--runtime vscode`):
 
 ```json
-{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "tool-guard deny: force-push: ..."}}
+{
+  "hookSpecificOutput": {
+    "hookEventName": "PreToolUse",
+    "permissionDecision": "deny",
+    "permissionDecisionReason": "tool-guard deny: force-push: ..."
+  }
+}
 ```
 
-Copilot CLI and cloud agent (`--runtime copilot-cli`):
+Copilot CLI, cloud agent, and VS Code Copilot harness (`--runtime copilot-cli`):
 
 ```json
 {"permissionDecision": "ask", "permissionDecisionReason": "tool-guard ask: remote-publication: ..."}
 ```
 
 With `--runtime auto` (the default), a payload with `toolName` or `toolArgs` gets
-the Copilot CLI shape and a payload with `tool_name` gets the `hookSpecificOutput`
-shape. This lets one `.github/hooks/*.json` file serve both Copilot CLI and the
-VS Code Local harness, which maps the Copilot file format but sends its own payload.
+the Copilot shape and a payload with `tool_name` gets the `hookSpecificOutput`
+shape. A Copilot PascalCase payload also uses snake_case, so it cannot be
+distinguished reliably from Claude or Local by field names alone. For that
+Copilot event, configure the standalone engine with `--runtime copilot-cli`;
+the delivered launcher instead uses the native lowercase `preToolUse` event.
+A shared file location does not guarantee identical tool names or behavior;
+verify the selected host and version. VS Code's Local harness is deprecated in
+favor of the Copilot harness.
 
 ## Exit codes across runtimes
 
-| Guard exit | Claude Code | VS Code Local | Copilot CLI `preToolUse` |
+| Guard exit | Claude Code | VS Code Local | Copilot `preToolUse` |
 | --- | --- | --- | --- |
 | `0` with JSON | Fields apply | Fields apply | Fields apply |
 | `0` without output | Normal permission flow | Normal permission flow | Default behavior |
 | `2` with stderr | Blocks; stderr goes to the model | Blocks; stderr goes to the model | Denies the call |
-| Crash or other code | Non-blocking unless `onFailure: "block"` | Warning, continues | Denies the call |
+| Crash or other code | Non-blocking unless `onFailure: "block"`; valid JSON can still decide on other exit codes | Warning, continues | Denies the call |
 | Timeout | Non-blocking unless `onFailure: "block"` | Not documented as blocking | Always fail-open |
 
 ## Registering the hook
@@ -61,11 +72,12 @@ VS Code Local harness, which maps the Copilot file format but sends its own payl
 Copy the guard to a consumer-owned directory first; do not point a hook at a skill
 installation directory, which is generated and may move.
 
-- Copilot CLI, cloud agent, and VS Code Local: copy
+- Copilot CLI, cloud agent, and VS Code Copilot harness: copy
   [copilot-hooks.json.template](../assets/copilot-hooks.json.template) to
   `.github/hooks/tool-guard.json`. The version-1 file uses `bash` and `powershell`
   command fields and `timeoutSec`. Cloud agent honors only `bash` or `command`.
-  VS Code Local requires `chat.useHooks` and a trusted workspace.
+  Check workspace trust and host discovery. The legacy VS Code Local harness also
+  reads this location but requires `chat.useHooks` and a trusted workspace.
 - Claude Code: merge
   [claude-settings-hooks.json.template](../assets/claude-settings-hooks.json.template)
   into `.claude/settings.json`. It uses exec form (`command` plus `args`) so paths
@@ -94,4 +106,5 @@ are for an additional consumer-owned policy. Activate them only with their own t
 - [Claude Code hooks reference](https://code.claude.com/docs/en/hooks)
 - [GitHub Copilot hooks reference](https://docs.github.com/en/copilot/reference/hooks-reference)
 - [VS Code agent hooks](https://code.visualstudio.com/docs/agent-customization/hooks)
+- [VS Code customization migration](https://code.visualstudio.com/docs/agent-customization/migrate-customizations)
 - [VS Code Local hooks reference](https://code.visualstudio.com/docs/agents/reference/hooks-reference)

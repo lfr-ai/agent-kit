@@ -1,16 +1,32 @@
 // src/app/route-error-boundary.tsx
-// One boundary for expected route responses (404, 403, 401) and unexpected errors.
-// The heading receives focus so keyboard and screen-reader users land on it.
-import { useEffect, useRef, type ReactElement } from "react";
-import { isRouteErrorResponse, Link, useRevalidator, useRouteError } from "react-router";
+// Route error and not-found components: distinct copy for 401, 403, 404, and
+// unexpected errors. The heading receives focus so keyboard and screen-reader
+// users land on it. Register both as router defaults so they render inside the
+// root layout.
+import { useQueryErrorResetBoundary } from "@tanstack/react-query";
+import { Link, useRouter, type ErrorComponentProps } from "@tanstack/react-router";
+import { useEffect, useRef, useState, type ReactElement } from "react";
+import { ApiError } from "@/shared/api/http-client";
+
+const HTTP_SERVER_ERROR = 500;
 
 type ErrorCopy = Readonly<{ title: string; body: string; retryable: boolean }>;
 
+const PAGE_NOT_FOUND: ErrorCopy = {
+  title: "Page not found",
+  body: "Check the address, or go back to the start page.",
+  retryable: false,
+};
+
 function describe(error: unknown): ErrorCopy {
-  if (isRouteErrorResponse(error)) {
+  if (error instanceof ApiError) {
     switch (error.status) {
       case 401:
-        return { title: "Please sign in again", body: "Your session has ended.", retryable: false };
+        return {
+          title: "Please sign in again",
+          body: "Your session has ended.",
+          retryable: false,
+        };
       case 403:
         return {
           title: "You do not have access to this page",
@@ -18,16 +34,12 @@ function describe(error: unknown): ErrorCopy {
           retryable: false,
         };
       case 404:
-        return {
-          title: "Page not found",
-          body: "Check the address, or go back to the start page.",
-          retryable: false,
-        };
+        return PAGE_NOT_FOUND;
       default:
         return {
           title: "This page could not be loaded",
           body: "The service did not respond as expected.",
-          retryable: error.status >= 500,
+          retryable: error.status >= HTTP_SERVER_ERROR,
         };
     }
   }
@@ -38,19 +50,17 @@ function describe(error: unknown): ErrorCopy {
   };
 }
 
-export function RouteErrorBoundary(): ReactElement {
-  const error = useRouteError();
-  const revalidator = useRevalidator();
+type RetryAction = Readonly<{ retrying: boolean; onRetry: () => void }>;
+
+function BoundaryContent({
+  copy,
+  retry,
+}: Readonly<{ copy: ErrorCopy; retry: RetryAction | null }>): ReactElement {
   const headingRef = useRef<HTMLHeadingElement>(null);
-  const copy = describe(error);
 
   useEffect(() => {
     headingRef.current?.focus();
-    if (!isRouteErrorResponse(error)) {
-      // Report unexpected errors to the project's monitoring here; never render stack traces.
-      console.error(error);
-    }
-  }, [error]);
+  }, [copy.title]);
 
   return (
     <section className="route-error">
@@ -58,16 +68,42 @@ export function RouteErrorBoundary(): ReactElement {
         {copy.title}
       </h1>
       <p>{copy.body}</p>
-      {copy.retryable ? (
-        <button
-          type="button"
-          onClick={() => void revalidator.revalidate()}
-          disabled={revalidator.state === "loading"}
-        >
-          {revalidator.state === "loading" ? "Retrying…" : "Try again"}
+      {retry ? (
+        <button type="button" onClick={retry.onRetry} disabled={retry.retrying}>
+          {retry.retrying ? "Retrying…" : "Try again"}
         </button>
       ) : null}{" "}
       <Link to="/">Go to the start page</Link>
     </section>
   );
+}
+
+export function RouteErrorBoundary({ error }: ErrorComponentProps): ReactElement {
+  const router = useRouter();
+  const queryErrorReset = useQueryErrorResetBoundary();
+  const [retrying, setRetrying] = useState(false);
+  const copy = describe(error);
+
+  useEffect(() => {
+    // Lets queries that failed under this boundary fetch again on retry.
+    queryErrorReset.reset();
+    if (!(error instanceof ApiError) || error.status >= HTTP_SERVER_ERROR) {
+      // Report to the project's monitoring here; never render stack traces.
+      console.error(error);
+    }
+  }, [error, queryErrorReset]);
+
+  const onRetry = (): void => {
+    setRetrying(true);
+    // invalidate re-runs the loaders and clears the route error state.
+    void router.invalidate().finally(() => setRetrying(false));
+  };
+
+  return (
+    <BoundaryContent copy={copy} retry={copy.retryable ? { retrying, onRetry } : null} />
+  );
+}
+
+export function NotFoundBoundary(): ReactElement {
+  return <BoundaryContent copy={PAGE_NOT_FOUND} retry={null} />;
 }

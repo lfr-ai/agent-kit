@@ -14,7 +14,7 @@ tooling. This guide maps the references and copyable assets of the skill.
 | Failure classification, backoff with jitter, dead letters, poison messages, replay | [retries-and-dead-letter.md](retries-and-dead-letter.md) |
 | Visibility timeouts, timeout hierarchy, scheduling, fairness, shutdown | [leases-and-scheduling.md](leases-and-scheduling.md) |
 | Metrics, tracing, runbooks, operator tooling | [observability-and-operations.md](observability-and-operations.md) |
-| SQS, RabbitMQ, Redis Streams, Service Bus and Celery mapping | [broker-mapping.md](broker-mapping.md) |
+| Service Bus, Storage Queues, RabbitMQ, Redis Streams and Celery mapping | [broker-mapping.md](broker-mapping.md) |
 
 ## Assets and copy targets
 
@@ -75,5 +75,6 @@ adapter and a load test before launch.
 
 ## Sources
 
-- [Amazon SQS Developer Guide](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/welcome.html)
+- [Azure Service Bus messaging overview](https://learn.microsoft.com/azure/service-bus-messaging/service-bus-messaging-overview)
+- [Compare Azure Storage queues and Service Bus queues](https://learn.microsoft.com/azure/service-bus-messaging/service-bus-azure-and-service-bus-queues-compared-contrasted)
 - [RabbitMQ documentation](https://www.rabbitmq.com/docs)

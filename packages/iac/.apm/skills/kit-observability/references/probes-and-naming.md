@@ -17,14 +17,15 @@ Reviewed 2026-10-23.
 - Use a startup probe for slow starters instead of a long liveness delay.
 - Keep probes cheap, unauthenticated on a private port or path, exempt from
   rate limits, and excluded from traces and access logs (the collector
-  template drops `/healthz` and `/readyz` spans).
+  template drops `/health/live` and `/health/ready` spans).
 - Return a status code only; never expose versions, hostnames, or
   dependency error text on a probe endpoint.
 - Probe timeouts and thresholds: interval times failure threshold is the
   detection delay; make it shorter than the platform grace period.
 
-Conventional paths: `/healthz` (liveness), `/readyz` (readiness),
-`/startupz` or the readiness path with a startup budget.
+Toolkit paths: `/health/live` (liveness and the Container Apps startup probe)
+and `/health/ready` (readiness and deployment gates). Startup has its own retry
+budget. Run schema migrations separately from web-replica startup.
 
 ## Metric naming
 
@@ -52,7 +53,7 @@ adding a label: series = product of distinct values per label.
 | `http_response_status_code` | About 20 | Keep |
 | Raw URL path or query | Unbounded | Reject; use the route template |
 | User, session, order, or trace ID | Unbounded | Reject; put on spans and logs |
-| Pod or instance ID | Grows with every deploy | Keep only where needed; aggregate in recording rules |
+| Instance ID | Grows with every deploy | Keep only where needed; aggregate in recording rules |
 
 - Budget series per service and alert on growth
   (`count by (__name__) ({job="orders-api"})` over time).
@@ -73,8 +74,6 @@ adding a label: series = product of distinct values per label.
 
 ## Primary sources
 
-- <https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/>
-- <https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/>
 - <https://learn.microsoft.com/azure/container-apps/health-probes>
 - <https://prometheus.io/docs/practices/naming/>
 - <https://prometheus.io/docs/practices/rules/>

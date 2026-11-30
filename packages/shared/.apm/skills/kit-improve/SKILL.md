@@ -42,8 +42,9 @@ decide whether the change is reusable at all.
    file type. Record the failing prompt and the expected behavior in the pull
    request body using the [pull request template](assets/pull-request.md.template).
    Retain an executable regression where possible. For changed agent behavior,
-   use the [capability evaluation loop](../kit-feedback-loop/references/skill-evaluations.md);
-   passing source checks alone does not demonstrate improved behavior.
+   use the capability evaluation loop in the `kit-feedback-loop` skill
+   (`references/skill-evaluations.md`); passing source checks alone does not
+   demonstrate improved behavior.
 7. Run the checks the kit names for the change from inside the checkout, ending
    with `task verify`, and read the result; do not paraphrase it. If Git
    mutations are forbidden, hand back the unstaged diff and check results and
@@ -51,11 +52,13 @@ decide whether the change is reusable at all.
 8. Create a `fix/<capability>` or `feat/<capability>` branch and commit with a
    Conventional Commit message. This step applies only to a change the user
    asked for in this session.
-9. Show the user the exact push and pull request commands and run them only
-   after approval:
-   `git push -u origin <branch>`, `gh pr create --fill`, then
-   `gh pr merge --auto --squash` once the user also approves merging.
-10. Report the pull request link and the checks it must pass. After merge and
+9. Push the branch with the exact command `git push origin <branch>` only
+   after approval. Pull request creation and auto-merge are operator commands:
+   hand the user the exact `gh pr create --fill` line and,
+   once the user also approves merging, the `gh pr merge --auto --squash` line
+   to run.
+10. Report the pull request link once the operator shares it, or the exact
+    commands awaiting approval, and the checks it must pass. After merge and
     release, change the consumer's pinned profile to the reviewed release and
     run `apm install` (or its user-scope equivalent). Review the lock and
     installed-file diff, audit it, and rerun the original synthetic case.

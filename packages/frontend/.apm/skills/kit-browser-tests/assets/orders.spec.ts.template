@@ -5,7 +5,10 @@
 import { expect, test } from "./fixtures";
 
 test.describe("orders journey", () => {
-  test("filters by status and keeps filters when returning from a detail page", async ({ page, ordersPage }) => {
+  test("filters by status and keeps filters when returning from a detail page", async ({
+    page,
+    ordersPage,
+  }) => {
     await ordersPage.goto();
 
     await ordersPage.filterByStatus("Paid");
@@ -28,7 +31,10 @@ test.describe("orders journey", () => {
   test.describe("when the API fails once", () => {
     test.use({ expectedConsoleErrors: [/Failed to load resource.*503/] });
 
-    test("explains the failure and recovers on retry", async ({ ordersPage, failApiOnce }) => {
+    test("explains the failure and recovers on retry", async ({
+      ordersPage,
+      failApiOnce,
+    }) => {
       await failApiOnce(/\/api\/orders(\?.*)?$/, 503);
 
       await ordersPage.goto();
@@ -53,6 +59,8 @@ test.describe("orders journey", () => {
     await link.focus();
     await page.keyboard.press("Enter");
 
-    await expect(page.getByRole("heading", { level: 1, name: "Order ORD-1001" })).toBeFocused();
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Order ORD-1001" }),
+    ).toBeFocused();
   });
 });

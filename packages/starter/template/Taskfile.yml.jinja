@@ -1,14 +1,26 @@
+# yaml-language-server: $schema=https://taskfile.dev/schema.json
+{%- set python_paths = 'manage.py src tests scripts' if service == 'api' and framework == 'django' else 'src tests scripts' %}
 version: "3"
 
 env:
+  # Skip APM lifecycle scripts and the authentication and approval prompts.
   APM_NO_SCRIPTS: "1"
   APM_NON_INTERACTIVE: "1"
 
 tasks:
+  workspace:check:
+    internal: true
+    run: once
+    # Works before setup: no project environment, Python download or network access.
+    cmds:
+      - uv run --no-project --no-python-downloads --offline --python ">=3.13" python scripts/check_workspace.py
+
   setup:
     desc: Resolve reviewed tool dependencies and install the selected APM profile
     cmds:
+      - task: workspace:check
       - uv lock
+      # Audit the lock before uv sync installs anything from it.
       - uv audit --locked --preview-features audit-command
       - uv sync --locked
       - uv run --locked --no-sync apm install --target {{ agent_provider | join(',') }} --no-trust-bin
@@ -16,53 +28,101 @@ tasks:
       - uv run --locked --no-sync apm compile --target {{ target }}
 {% endfor %}
       - task: verify
+{%- if web == 'react' %}
 
   verify:
+    desc: Check Python, capability integrity and the selected web app without installing
+    cmds:
+      - task: verify:python
+      - task: web:check
+
+  ci:
+    desc: Install reviewed locks and check Python, capabilities and the selected web app
+    cmds:
+      - task: ci:python
+      - task: web:ci
+{%- endif %}
+
+  {{ 'verify:python' if web == 'react' else 'verify' }}:
     desc: Check locks and explicit APM policy without installing or updating
     cmds:
+      - task: workspace:check
       - uv lock --check
       - uv run --locked --no-sync apm policy status --policy-source ./apm-policy.yml --check --json
       - uv run --locked --no-sync apm audit --ci --policy ./apm-policy.yml
 {%- if service == 'api' %}
-      - uv run --locked --no-sync ruff format --check src tests{% if iac != 'none' %} scripts{% endif %}
-      - uv run --locked --no-sync ruff check src tests{% if iac != 'none' %} scripts{% endif %}
+      - uv run --locked --no-sync ruff format --check {{ python_paths }}
+      - uv run --locked --no-sync ruff check {{ python_paths }}
+      - task: typecheck
       - task: test
 {%- endif %}
 
-  ci:
+  {{ 'ci:python' if web == 'react' else 'ci' }}:
     desc: Install only reviewed locks and check capability integrity
     cmds:
+      - task: workspace:check
       - uv audit --locked --preview-features audit-command
       - uv sync --locked
       - uv run --locked --no-sync apm install --frozen --target {{ agent_provider | join(',') }} --no-trust-bin
 {% for target in agent_provider %}
       - uv run --locked --no-sync apm compile --target {{ target }}
 {% endfor %}
-      - task: verify
+      - task: {{ 'verify:python' if web == 'react' else 'verify' }}
 {%- if service == 'api' %}
 
   local:setup:
     desc: Resolve and audit the application environment without installing APM capabilities
     cmds:
+      - task: workspace:check
       - uv lock
       - uv audit --locked --preview-features audit-command
       - uv sync --locked
 
   check:
-    desc: Fix formatting and lint, then run the application tests
+    desc: Fix lint and formatting, check types, then run the application tests
     cmds:
-      - uv run --locked --no-sync ruff format src tests{% if iac != 'none' %} scripts{% endif %}
-      - uv run --locked --no-sync ruff check --fix src tests{% if iac != 'none' %} scripts{% endif %}
+      - task: workspace:check
+      # Lint fixes first, then the formatter has the final say on layout, as Ruff recommends.
+      - uv run --locked --no-sync ruff check --fix {{ python_paths }}
+      - uv run --locked --no-sync ruff format {{ python_paths }}
+      - task: typecheck
       - task: test
+{%- if web == 'react' %}
+      - task: web:check
+{%- endif %}
+
+  typecheck:
+    desc: Check Python sources, tests and scripts with the project defaults
+    cmds:
+      - task: workspace:check
+      - uv run --locked --no-sync ty check
 
   start:
     desc: Serve the local API without Azure or APM setup
+    vars:
+      # Keep in step with the container port in the Dockerfile and Compose files.
+      PORT: 8080
     cmds:
-      - uv run --locked --no-sync uvicorn app.main:app --reload --host 127.0.0.1 --port 8080 --no-access-log
+      - task: workspace:check
+{%- if framework == 'django' %}
+      - uv run --locked --no-sync python manage.py runserver 127.0.0.1:{{ '{{.PORT}}' }}
+{%- else %}
+      # Loopback only; reload watches src alone, and the runtime writes the access log.
+      - uv run --locked --no-sync uvicorn app.main:app --reload --reload-dir src --host 127.0.0.1 --port {{ '{{.PORT}}' }} --no-access-log
+{%- endif %}
+{%- if framework == 'django' and data == 'postgresql' %}
+
+  migrate:
+    desc: Apply Django migrations to the database configured in the environment
+    cmds:
+      - task: workspace:check
+      - uv run --locked --no-sync python manage.py migrate
+{%- endif %}
 
   test:
     desc: Run application tests; pass pytest paths or selectors after --
     cmds:
+      - task: workspace:check
       - uv run --locked --no-sync pytest {{ '{{.CLI_ARGS}}' }}
 {%- if iac != 'none' %}
 
@@ -73,4 +133,42 @@ tasks:
     cmds:
       - python scripts/validate_environment.py "{{ '{{.ENVIRONMENT}}' }}"
 {%- endif %}
+{%- endif %}
+{%- if web == 'react' %}
+
+  web:install:
+    desc: Install the single-page app's dependencies with Bun
+    dir: web
+    cmds:
+      - task: workspace:check
+      - bun install
+
+  web:dev:
+    desc: Serve the single-page app with hot reload{% if service == 'api' %} (run task start for the API){% endif %}
+    dir: web
+    cmds:
+      - task: workspace:check
+      - bun run dev
+
+  web:ci:
+    desc: Install the reviewed web lock and run the check-only gate
+    dir: web
+    cmds:
+      - task: workspace:check
+      - bun install --frozen-lockfile
+      - task: web:check
+
+  web:check:
+    desc: Check the single-page app's formatting, lint, types and tests
+    dir: web
+    cmds:
+      - task: workspace:check
+      - bun run check
+
+  web:build:
+    desc: Type-check and build the single-page app into web/dist
+    dir: web
+    cmds:
+      - task: workspace:check
+      - bun run build
 {%- endif %}

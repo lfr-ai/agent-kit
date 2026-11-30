@@ -71,4 +71,5 @@ The facade maps every failure to a status the caller can act on:
 - [LangGraph Graph API: recursion limit](https://docs.langchain.com/oss/python/langgraph/graph-api)
 - [LangGraph durable execution](https://docs.langchain.com/oss/python/langgraph/durable-execution)
 - [Python asyncio.timeout](https://docs.python.org/3/library/asyncio-task.html#asyncio.timeout)
-- [AWS Architecture Blog: exponential backoff and jitter](https://aws.amazon.com/blogs/architecture/exponential-backoff-and-jitter/)
+- [Azure Architecture Center: transient fault handling (randomized backoff)](https://learn.microsoft.com/azure/architecture/best-practices/transient-faults)
+- [Azure Architecture Center: Retry pattern](https://learn.microsoft.com/azure/architecture/patterns/retry)

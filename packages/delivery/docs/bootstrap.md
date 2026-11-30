@@ -19,13 +19,15 @@ replace them with independently reviewed project values before applying.
 python packages/delivery/scripts/bootstrap_azure.py `
   --tenant-id 00000000-0000-0000-0000-000000000000 `
   --subscription-id 11111111-1111-1111-1111-111111111111 `
-  --resource-group example-rg `
+  --resource-group example-workload-dev `
+  --identity-resource-group example-identities-dev `
   --location westeurope `
-  --identity-name example-ci `
+  --identity-name example-deploy-dev `
   --ci-host github `
   --issuer https://token.actions.githubusercontent.com `
   --subject repo:example/repository:environment:dev `
   --audience api://AzureADTokenExchange `
+  --access deploy `
   --oidc-reviewed
 ```
 
@@ -35,6 +37,7 @@ Required arguments:
 | --- | --- |
 | `--tenant-id`, `--subscription-id` | Explicit canonical UUIDs, never names or inferred account defaults. |
 | `--resource-group`, `--identity-name` | Dedicated project names: 2–63 lowercase ASCII letters, digits or hyphens, beginning with a letter. |
+| `--identity-resource-group` | Same name syntax; required and distinct from `--resource-group` for `deploy` (case-insensitive comparison). Holds the identity and federation, never the workload grants. Optional for `read`, defaulting to `--resource-group`. |
 | `--location` | Explicit public Azure region code, not a display name. Availability is checked by Azure only during apply. |
 | `--ci-host` | `github` or `ado`; no guessed host. |
 | `--issuer`, `--subject`, `--audience` | Exact verified claims for the selected CI host and trust boundary. These are nonsecret identifiers. Repeat `--subject` once per trusted subject of **one** environment, for example a legacy and a migrated service connection subject: 1–20 distinct values, one federated credential each. Never trust several environments with one identity; see [Remaining risks](#remaining-risks). With `--ci-host github --access deploy`, every subject must be `repo:<owner>/<repo>:environment:<name>` for the same environment; see [GitHub](#github). |
@@ -42,10 +45,39 @@ Required arguments:
 | `--apply` | Optional, explicit permission to perform only the bounded actions below. Omit for an offline plan. |
 
 Optional `--access {read,deploy}` (default `read`) selects the resource-group
-grant; see [Access levels](#access-levels). Omitting it, or passing
-`--access read`, produces exactly the same plan as before the option existed.
+grant; `--resource-group` always remains the workload/grant scope. See
+[Access levels](#access-levels). With `read`, omitting `--identity-resource-group`
+or explicitly selecting the same group preserves the original plan and grant
+UUID. Separated groups use assignment UUIDs derived from identity, role and
+workload scope.
 Optional `--emit {github,azure-devops}` additionally prints CI-host setup
 commands; see [Printed CI-host setup](#printed-ci-host-setup).
+
+### Split CI identities and naming
+
+Each environment uses two least-privilege CI identities, bootstrapped by two
+runs with different `--identity-name` values:
+
+| `--purpose` | Use | GitHub variable | Default Azure DevOps service connection | Access |
+| --- | --- | --- | --- | --- |
+| `deploy` (default) | IaC preview/apply and Container App updates | `AZURE_DEPLOY_CLIENT_ID` | `azure-deploy-<environment>` | `read` or `deploy` |
+| `image` | Image build and ACR push only | `AZURE_IMAGE_CLIENT_ID` | `azure-image-<environment>` | `read` only; refused with `deploy` |
+
+The image identity never gets Contributor. It gets AcrPush on the environment's
+registry from the starter's `imagePushPrincipalId` (`image_push_principal_id`)
+parameter, which the deploy identity's constrained RBAC administrator role may
+assign, or from a platform team for an existing registry. Set that parameter to
+the image identity's **principal (object) ID** from `--apply` output.
+
+Organizations choose their own names. `--identity-name` is always explicit, for
+example `billing-deploy-dev` and `billing-image-dev`. `--ado-service-connection`
+is a naming pattern in which `{environment}` becomes `--ado-environment`, for
+example `sc-billing-{environment}-deploy`; it defaults to
+`azure-<purpose>-{environment}`. Pass the same pattern to the pipeline
+templates' `serviceConnection` parameter ([deploy.md](deploy.md)) so the emitted
+connection and the pipeline agree. GitHub variable names are the workflow
+contract and are not renamed. Federated credential names (below) are scoped to
+one identity, so they stay fixed and keep reruns idempotent.
 
 ### Federated credentials
 
@@ -140,7 +172,7 @@ yourself as an authorized operator.
 | `--deploy-branch` | Branch name allowed to deploy in the printed commands; default `main` |
 | `--ado-organization` | `https://dev.azure.com/<organization>` URL; required for `azure-devops` |
 | `--ado-project`, `--ado-environment` | Project and pipeline environment names; required for `azure-devops` |
-| `--ado-service-connection` | Service connection name; defaults to `--identity-name` |
+| `--ado-service-connection` | Service connection naming pattern; `{environment}` becomes `--ado-environment`; default `azure-<purpose>-{environment}` |
 
 The `--ado-*` flags are refused without `--emit azure-devops`, and `--emit` must
 match `--ci-host`.
@@ -150,8 +182,13 @@ match `--ci-host`.
 
 - set the environment's deployment branch policy to custom branches and add
   `--deploy-branch`;
-- set `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID` as
+- set `AZURE_DEPLOY_CLIENT_ID` (`--purpose deploy`) or `AZURE_IMAGE_CLIENT_ID`
+  (`--purpose image`), plus `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID`, as
   environment variables.
+
+A run sets only its own identity's client ID variable, never a placeholder for
+the other identity, so it cannot overwrite the companion's value; run the
+bootstrap once per purpose.
 
 Branch and tag subjects, accepted only with `--access read`, get no commands. The
 environment `PUT` replaces existing protection settings, so merge it with existing
@@ -199,8 +236,11 @@ Before any mutation:
 2. `az cloud show` must confirm the active public-cloud ARM and Entra endpoints.
    This unscoped CLI command has no subscription option. Every subscription-scoped
    read and write explicitly passes `--subscription`; no global context changes.
-3. Inspect the resource group, managed identity, **all** identity credentials and
-   relevant role assignments. Read failures are not treated as absence.
+3. Validate both resource groups, even if one is absent, then inspect the managed
+   identity, **all** identity credentials and relevant role assignments at both
+   existing group scopes, including inherited grants. A missing workload group
+   never skips validation of the existing identity or its authority.
+   Read failures are not treated as absence.
    Assignment inspection uses `--fill-principal-name false` and does not resolve
    a signed-in user or principal through Graph.
 
@@ -208,8 +248,8 @@ Only missing resources are created using native commands:
 
 | Resource | Command family and boundary |
 | --- | --- |
-| Resource group | `az group create`, at the explicit subscription and location. |
-| User-assigned managed identity | `az identity create`, inside that group. |
+| Resource groups | `az group create`, workload and identity groups at the explicit subscription and location; only one group for same-group `read`. |
+| User-assigned managed identity | `az identity create`, inside `--identity-resource-group`. |
 | Federated credential per `--subject` | `az identity federated-credential create`, exact issuer/subject/audience, no claim wildcard; only for subjects not already trusted. |
 | Reader role assignment (default `--access read`) | `az role assignment create`, that identity's **principal/object ID**, `ServicePrincipal` type, selected resource group scope only. |
 | Contributor and constrained RBAC administrator (`--access deploy`, instead of Reader) | Two `az role assignment create` calls with the same identity, type and scope; the second adds `--condition ... --condition-version 2.0`. |
@@ -224,14 +264,16 @@ actions. With `read`, the bootstrap does not grant Contributor, Owner, User
 Access Administrator or Role Based Access Control Administrator.
 
 **`deploy`.** Replaces Reader with exactly two assignments at the selected
-resource group, both for the identity's principal ID as `ServicePrincipal`:
+workload resource group, both for the identity's principal ID as `ServicePrincipal`.
+The identity and its federated credentials must live in an explicitly selected,
+distinct identity group, where the CI identity has **no role**:
 
 | Role | Pinned ID | Condition |
 | --- | --- | --- |
 | Contributor | `b24988ac-6180-42a0-ab88-20f7382dd24c` | None. |
 | Role Based Access Control Administrator | `f58310d9-a9f6-439a-9e8d-f62e7b41a168` | Version 2.0, Microsoft's documented [constrain roles and principal types](https://learn.microsoft.com/en-us/azure/role-based-access-control/delegate-role-assignments-examples) example. |
 
-Contributor lets the pipeline deploy the delivery templates into this group
+Contributor lets the pipeline deploy the delivery templates into the workload group
 but cannot write role assignments. The templates also assign data-plane roles
 to their own workload identities, which needs `roleAssignments/write`. Owner or
 unconstrained User Access Administrator would also let the pipeline grant
@@ -275,6 +317,24 @@ Switching levels never deletes anything. A `read` → `deploy` rerun refuses the
 existing Reader assignment, and a `deploy` → `read` rerun refuses the existing
 Contributor/RBAC assignments. An authorized operator must review and remove the
 old assignments separately, and only then rerun.
+
+**Existing co-located deploy identities require migration review.** Adding
+`--identity-resource-group` is not a migration command. If the workload group
+still contains an identity with the requested name, apply stops, even if a
+replacement already exists in the identity group. Ownership tags and assignment
+UUIDs also change with the identity's resource ID; the script leaves tags and
+old resources alone, and never adopts, moves or deletes them. An authorized
+operator must review
+the old trust, CI client-ID/service-connection settings, grants and workload
+dependencies, arrange a separately approved replacement/cutover, and retire the
+old identity and grants before reentry. Do not remove the identity blindly or
+rename the requested identity merely to bypass this review.
+
+Unexpected or inherited authority at either scope is refused. An authorized
+operator must remove unsafe grants **at their originating scope** (including
+subscription or management-group inheritance) and review any indirect access.
+The script never automatically weakens roles, changes conditions or migrates
+trust. Adding a narrower assignment does not cancel a broader inherited grant.
 
 The caller needs authorized group/identity/federated-credential write permissions
 and permission to create the specific role assignments. With `deploy`, that
@@ -340,25 +400,25 @@ az role assignment create `
 
 - **Contributor in the group.** It can modify or delete any unlocked resource in
   the group. Keep the group dedicated to this workload.
-- **Self-federation.** The identity lives in the group where it holds
-  Contributor, so it can write its own
-  `Microsoft.ManagedIdentity/userAssignedIdentities/federatedIdentityCredentials`
-  and trust another issuer or subject. Mitigate by creating the identity in a
-  separate identity resource group where CI has no role (a platform-team step;
-  this script uses one group), or by replacing Contributor with a custom role that
-  adds `NotActions`
-  `Microsoft.ManagedIdentity/userAssignedIdentities/federatedIdentityCredentials/*`.
-  `NotActions` is not a deny, so no other grant may allow it. Also audit or deny
-  the operation with Azure Policy, or raise an Activity Log alert on
-  `federatedIdentityCredentials/write`.
+- **Self-federation.** [Contributor's `Actions: ["*"]`](https://learn.microsoft.com/en-us/azure/role-based-access-control/built-in-roles/privileged)
+  includes managed-identity federation changes. The required separate identity
+  group prevents the workload-scoped grant from authorizing edits to CI's own
+  trust. Keep that boundary after bootstrap: no direct or inherited CI grant
+  may reach the identity group or the identity resource itself. Bootstrap
+  inspects both scopes, including inherited assignments. Inspection is not
+  continuous enforcement;
+  operators must audit later grant changes and alert on
+  `federatedIdentityCredentials/write`. Contributor still controls workload
+  identities inside the workload group.
 - **Self-delegation.** The RBAC administrator condition limits the role and the
   principal type, not the principal. The CI identity can grant itself, or a
   service principal it controls, any `DELEGABLE_ROLES` role in the group, such as
   Key Vault Secrets User or Storage Blob Data Contributor. The condition does not
-  exclude the identity's own principal ID because the starter grants its deploy
-  identity AcrPush on the registry it creates, and an exclusion would deny that
-  assignment. Where self-delegation matters, pre-assign the template roles and
-  use `read`. Alert on `roleAssignments/write`.
+  exclude the identity's own principal ID, so earlier starters that granted the
+  deploy identity AcrPush keep deploying; the current starter grants AcrPush only
+  to the separate image identity (`imagePushPrincipalId`). Where self-delegation
+  matters, pre-assign the template roles and use `read`. Alert on
+  `roleAssignments/write`.
 - **Service-native grants and keys.** Contributor can create Cosmos DB SQL role
   assignments and Managed Redis access-policy assignments for any principal, and
   can re-enable local authentication, shared keys or the registry admin user and
@@ -400,7 +460,7 @@ RBAC administrator condition must equal the reviewed text. The one tolerance:
 whitespace outside single-quoted literals is ignored, in case Azure reformats
 the expression. Role GUIDs, operators, attribute names and quoted values must
 still match exactly, and the condition version must be `2.0`. Role inspection
-includes the selected scope and its ancestors, not a tenant-wide access audit.
+includes both existing group scopes and their ancestors, not a tenant-wide access audit.
 The dedicated identity must not be shared with unrelated automation. Matching
 resources are reused without a write; a partial run can resume.
 
@@ -418,7 +478,8 @@ write; inspect with an authorized operator before retrying.
 
 The offline plan includes the exact native argument vectors: group, identity,
 one credential per subject, and one role for `read` or two for `deploy` (four
-and five with a single subject). Each role vector contains the explicit
+for same-group `read` and six for separated `deploy` with a single subject).
+Each role vector contains the explicit
 `PRINCIPAL_ID_FROM_IDENTITY` placeholder. If a separate
 authorized actor must create the roles, replace **only that placeholder** with the
 verified identity `principalId`, review the scope, roles, condition and assignment
@@ -434,6 +495,23 @@ in a separate approved operator operation. It owns storage, container-scoped
 RBAC, firewall/private-endpoint requirements, recovery controls and migration;
 Bicep needs no local state. Never apply both implementations over one backend or
 substitute local state in CI. The backend cannot provision itself during init.
+
+## Alert recipients after bootstrap
+
+This bootstrap creates no action group and has no recipient flag; the
+application stack creates the alert rules when it deploys. Recipients are chosen
+per environment in the generated application's `infra/<stage>.bicepparam` or
+`infra/<stage>.tfvars` (set exactly one):
+
+| Recipients | Bicep / Terraform setting |
+| --- | --- |
+| Email addresses (stack creates an email-only group) | `alertEmailReceivers` / `alert_email_receivers` |
+| Existing action group for Teams, SMS, ITSM or Logic Apps (operator-owned and tested) | `alertActionGroupResourceId` / `alert_action_group_resource_id` |
+| Nobody, dev/test only | `alertsUnmonitored` / `alerts_unmonitored` = true |
+
+Staging/prod must name a destination. The starter's `DEPLOYMENT.md` repeats
+this per environment; see also the
+[alert rules](../infra/container-apps-alerts/README.md).
 
 ## Teams and tenant consent
 

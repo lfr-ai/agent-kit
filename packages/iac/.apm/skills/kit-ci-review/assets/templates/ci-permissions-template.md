@@ -1,18 +1,20 @@
-CI Permissions & Publishing Job Template
+# CI permissions and publishing job record
 
-Description: Document which workflows/jobs may publish artifacts or access secrets, the protected environments required, and the minimum permissions.
+Document which workflows and jobs may publish artifacts or access secrets, the
+protected environments they require, and their minimum permissions.
 
-- Workflow file: .github/workflows/ci.yml
-- Publishing job: build-and-publish
-- Required environment: production-publish (with reviewers: X, Y)
+- Workflow file: `.github/workflows/ci.yml`
+- Publishing job: `build-and-publish`
+- Required environment: `production-publish` (reviewers: X, Y)
 - Minimal permissions:
-  - contents: read
-  - id-token: write-only to environment
-  - packages: write (only on protected branch)
+  - `contents: read`
+  - `id-token: write`, only in the publishing job that uses the environment
+  - `packages: write`, only in the publishing job, which runs only on the protected branch
 - Approval process:
-  - PR must be reviewed by owners listed in CODEOWNERS
-  - Publishing job can be triggered only from protected branch merge or explicit environment approval
+  - The PR is reviewed by owners listed in `CODEOWNERS`.
+  - The publishing job runs only after a protected-branch merge or an explicit
+    environment approval.
 - Evidence required for publish:
-  - checksum of artifact
+  - artifact checksum
   - changelog entry
   - release owner acknowledgment

@@ -109,7 +109,7 @@ var secretsUserRoleId = '4633458b-17de-408a-b874-0445c86b69e6'
 // declared anyway so a redeployment reverts drift to access policies. Purge protection
 // cannot be turned off again, so it is set in staging and production only. Public network
 // access is disabled unless a dev or test caller opts in to an IP allow list.
-#disable-next-line BCP081 // Newer than the Bicep 0.39.26 type index; earlier versions retire on 2027-02-27.
+// Earlier Microsoft.KeyVault API versions retire on 2027-02-27.
 resource vault 'Microsoft.KeyVault/vaults@2026-02-01' = {
   name: name
   location: location

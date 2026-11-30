@@ -5,6 +5,7 @@
 
 [importlinter]
 root_package = retrieval
+# Required because a contract below forbids third-party packages.
 include_external_packages = True
 
 [importlinter:contract:retrieval-core-framework-free]

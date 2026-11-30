@@ -1,7 +1,6 @@
 _min_copier_version: "9.19.1"
 _subdirectory: packages/starter/template
-# Emit only the selected CI system. Short source names keep rendered test
-# copies below the Windows MAX_PATH limit.
+
 _exclude:
   - "{% if ci != 'github' %}/.github{% endif %}"
   - "{% if service != 'api' or ci != 'azure-devops' %}/.azuredevops{% endif %}"
@@ -57,13 +56,60 @@ iac:
 
 service:
   type: str
-  help: Optional application scaffold; api adds a minimal FastAPI service.
+  help: Optional application scaffold; api adds a minimal containerized HTTP service.
   choices: [none, api]
   default: none
   when: "{{ kind in ['backend', 'fullstack'] }}"
   validator: >-
     {% if service != 'none' and kind not in ['backend', 'fullstack'] %}
     The api scaffold requires a backend or fullstack project.
+    {% endif %}
+
+deployment_target:
+  type: str
+  help: Optional image deployment to an existing platform-owned Azure Container App; creates no Azure resources.
+  choices: [none, existing-container-app]
+  default: none
+  when: "{{ service == 'api' and iac == 'none' }}"
+  validator: >-
+    {% if deployment_target != 'none' and service != 'api' %}
+    existing-container-app requires service=api.
+    {% elif deployment_target == 'existing-container-app' and iac != 'none' %}
+    existing-container-app requires iac=none.
+    {% endif %}
+
+# Computed, never asked: short template file names stay under Windows MAX_PATH.
+deploys:
+  type: bool
+  default: "{{ service == 'api' and (iac != 'none' or deployment_target != 'none') }}"
+  when: false
+  validator: >-
+    {% if deploys != (service == 'api' and (iac != 'none' or deployment_target != 'none')) %}
+    deploys is computed from service, iac and deployment_target; do not set it.
+    {% endif %}
+
+web:
+  type: str
+  help: Optional single-page app scaffold in web/ (Vite, React, TanStack Router, Bun).
+  choices: [none, react]
+  default: none
+  when: "{{ kind in ['frontend', 'fullstack'] }}"
+  validator: >-
+    {% if web != 'none' and kind not in ['frontend', 'fullstack'] %}
+    The web scaffold requires a frontend or fullstack project.
+    {% endif %}
+
+framework:
+  type: str
+  help: >-
+    Web framework for the api scaffold. fastapi uses the async platform-kit-runtime;
+    django uses Django's built-in ORM, checks and test client, served by gunicorn.
+  choices: [fastapi, django]
+  default: fastapi
+  when: "{{ service == 'api' }}"
+  validator: >-
+    {% if framework != 'fastapi' and service != 'api' %}
+    framework=django requires service=api.
     {% endif %}
 
 telemetry:
@@ -93,12 +139,15 @@ cache:
   help: Optional shared Redis rate limiter; requires an explicit APP_RATE_LIMIT.
   choices: [none, redis]
   default: none
-  when: "{{ service == 'api' }}"
+  when: "{{ service == 'api' and framework == 'fastapi' and iac == 'none' }}"
   validator: >-
     {% if cache != 'none' and service != 'api' %}
     Redis requires service=api.
+    {% elif cache != 'none' and framework != 'fastapi' %}
+    The Redis rate limiter is part of the FastAPI runtime; use framework=fastapi.
     {% elif cache == 'redis' and iac != 'none' %}
-    Azure Redis Entra runtime integration is not supported yet. Use iac=none for local Redis; no keys or secret fallback will be provisioned.
+    Azure Redis Entra runtime integration is not supported yet. Use iac=none for local Redis;
+    no keys or secret fallback will be provisioned.
     {% endif %}
 
 auth:
@@ -106,10 +155,12 @@ auth:
   help: Optional Entra bearer validation and protected technical identity endpoint.
   choices: [none, entra-bearer]
   default: none
-  when: "{{ service == 'api' }}"
+  when: "{{ service == 'api' and framework == 'fastapi' }}"
   validator: >-
     {% if auth != 'none' and service != 'api' %}
     Bearer validation requires service=api.
+    {% elif auth != 'none' and framework != 'fastapi' %}
+    Entra bearer validation is part of the FastAPI runtime; use framework=fastapi.
     {% endif %}
 
 ai_service:
@@ -117,29 +168,35 @@ ai_service:
   help: Optional internal text generator; no public paid inference endpoint.
   choices: [none, text]
   default: none
-  when: "{{ service == 'api' }}"
+  when: "{{ service == 'api' and framework == 'fastapi' }}"
   validator: >-
     {% if ai_service != 'none' and service != 'api' %}
     Text generation requires service=api.
+    {% elif ai_service != 'none' and framework != 'fastapi' %}
+    The text generator is part of the FastAPI runtime; use framework=fastapi.
     {% endif %}
 
 registry:
   type: str
   help: >-
-    Image registry for the API. acr (default with cloud IaC) builds and pushes to an
-    Azure Container Registry in the stack through OIDC and pulls it by managed identity;
-    ghcr publishes a public GitHub package and is for dev/evaluation only.
+    Image registry for the API. acr publishes through OIDC; the selected IaC stack or
+    existing platform configures image pulls. ghcr publishes a public package for dev/evaluation.
   choices: [acr, ghcr]
-  default: "{{ 'acr' if service == 'api' and iac != 'none' else 'ghcr' }}"
-  when: "{{ service == 'api' and iac != 'none' }}"
+  default: >-
+    {{ 'acr' if service == 'api'
+    and (iac != 'none' or deployment_target == 'existing-container-app') else 'ghcr' }}
+  when: "{{ service == 'api' and (iac != 'none' or deployment_target == 'existing-container-app') }}"
   validator: >-
-    {% if registry == 'acr' and (service != 'api' or iac == 'none') %}
-    registry=acr requires service=api and iac=bicep or terraform.
+    {% if registry == 'acr'
+    and (service != 'api' or (iac == 'none' and deployment_target != 'existing-container-app')) %}
+    registry=acr requires service=api with Azure IaC or deployment_target=existing-container-app.
+    {% elif deployment_target == 'existing-container-app' and registry != 'acr' %}
+    existing-container-app requires registry=acr.
     {% endif %}
 
 ci:
   type: str
-  help: CI/CD system for the generated API pipelines; the other system's files are not emitted.
+  help: CI/CD system for the API; web-only projects get GitHub CI. Azure DevOps requires service=api.
   choices: [github, azure-devops]
   default: github
   when: "{{ service == 'api' }}"
@@ -147,15 +204,25 @@ ci:
     {% if ci != 'github' and service != 'api' %}
     ci=azure-devops requires service=api.
     {% elif ci == 'azure-devops' and iac != 'none' and registry != 'acr' %}
-    Azure DevOps deployment pushes to ACR only; select registry=acr.
+    Azure DevOps IaC deployment pushes to ACR only; select registry=acr.
     {% endif %}
 
 kit_commit:
   type: str
-  help: Reviewed published toolkit commit (40 lowercase hexadecimal characters).
+  help: Reviewed published toolkit commit (40 lowercase hexadecimal characters); required for API or React CI.
   default: ""
+  # API and React CI pin toolkit workflows to this commit; the API also pins
+  # infrastructure modules and the FastAPI runtime. The second search rejects trailing newlines.
+  # The first branches re-check answers whose questions `when` hides, because Copier
+  # does not validate hidden defaults supplied by user settings.
   validator: >-
-    {% if (service == 'api' or kit_commit)
+    {% if deployment_target != 'none' and service != 'api' %}
+    existing-container-app requires service=api.
+    {% elif deployment_target != 'none' and iac != 'none' %}
+    existing-container-app requires iac=none.
+    {% elif cache == 'redis' and iac != 'none' %}
+    Azure Redis Entra runtime integration is not supported yet. Use iac=none for local Redis.
+    {% elif (service == 'api' or web == 'react' or kit_commit)
        and (not (kit_commit | regex_search('^[0-9a-f]{40}$'))
        or kit_commit | regex_search('[^0-9a-f]')
        or kit_commit == '0000000000000000000000000000000000000000') %}

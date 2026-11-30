@@ -65,6 +65,7 @@ asset defines it, because that is the bundle that delivers it.
 | --- | --- | --- | --- |
 | Python services, adapters and idioms | `kit-backend`, `kit-python-conventions` (`**/*.py`) | `kit-python-service` | `kit-test-author`, `kit-backend-implementer` |
 | FastAPI app factory, lifespan, dependency injection, routers, middleware and health | `kit-fastapi` (`**/api/**/*.py`, `**/main.py`, `**/middleware/**/*.py`) | `kit-fastapi-service`, `kit-api-contracts` | `kit-backend-implementer` |
+| Django 5.2 LTS, native apps/ORM, settings, health, migrations and optional DRF APIs | `kit-django` (settings, apps, views, models, middleware, migrations, URLconf and entry-point Python paths; confirm Django before applying) | `kit-django-service`, `kit-api-contracts` | `kit-backend-implementer` |
 | API authentication and authorization (OAuth, OIDC, JWT, JWKS, roles) | `kit-auth` (`**/auth/**/*.py`, `**/security/**/*.py`) | `kit-auth` | `kit-backend-implementer` |
 | Python packaging | `kit-python-packaging` (`**/pyproject.toml`, `**/*.spec`, `**/MANIFEST.in`, `**/setup.cfg`) | `kit-python-package` | `kit-backend-implementer` |
 | Python CLI and SDK entry points | `kit-python-conventions` | `kit-cli-tool` | `kit-backend-implementer` |
@@ -115,9 +116,9 @@ asset defines it, because that is the bundle that delivers it.
 | Technology or concern | Instruction (`applyTo`) | Skills | Roles |
 | --- | --- | --- | --- |
 | Bicep and ARM, Azure what-if (bicep feature) | `kit-bicep`, `kit-iac` | `kit-azure-validation`, `kit-infra-review` | `kit-infra-reviewer` |
-| Terraform and OpenTofu plans on Azure, AWS and Google Cloud (terraform feature) | `kit-terraform`, `kit-iac` | `kit-terraform-validation`, `kit-infra-review` | `kit-infra-reviewer` |
-| IaC tool choice and migration (Terraform, OpenTofu, Bicep, CloudFormation, CDK, Pulumi, Crossplane) | `kit-cloud-iac` (CloudFormation, SAM, CDK and Pulumi files), `kit-iac` | `kit-infra-review` (IaC selection reference) | `kit-infra-reviewer` |
-| API management and gateways (Azure API Management, Amazon API Gateway, Google API Gateway and Apigee, Kubernetes Gateway API) | `kit-api-management` (APIM, policy and gateway paths) | `kit-api-gateway` | `kit-infra-reviewer` |
+| Terraform plans on Azure with `azurerm` and `azapi` (terraform feature) | `kit-terraform`, `kit-iac` | `kit-terraform-validation`, `kit-infra-review` | `kit-infra-reviewer` |
+| Azure IaC tool choice and migration (Bicep, ARM, Terraform) | `kit-iac` | `kit-infra-review` (IaC selection reference) | `kit-infra-reviewer` |
+| Azure API management and gateways (API Management, Front Door, Application Gateway) | `kit-api-management` (APIM, policy and gateway paths) | `kit-api-gateway` | `kit-infra-reviewer` |
 | Continuous delivery: build once, promote by digest, environments, rollout and rollback | `kit-ci-pipelines`, `kit-devops` | `kit-delivery-pipelines` | `kit-devops-implementer`; `kit-orchestrator` |
 | Dockerfile, Containerfile and Compose files | `kit-containers`, `kit-iac` | `kit-containers` | `kit-infra-reviewer` |
 | GitHub Actions and Azure DevOps pipelines (security review) | `kit-ci-pipelines` (`.github/workflows/*.yml`, `.azuredevops/**`, `azure-pipelines*.yml`) | `kit-ci-review` | `kit-infra-reviewer` |
@@ -127,8 +128,8 @@ asset defines it, because that is the bundle that delivers it.
 | SSH access, `sshd_config` hardening, keys, bastions and server automation (remote-access feature) | none | `kit-remote-access` | `kit-infra-reviewer` |
 
 Tool-specific skills ship as opt-in features that extend iac: `terraform`,
-`bicep` (the Azure-native tool) and `remote-access`. Cloud providers are not
-separate bundles; provider detail lives in templates that load only when used.
+`bicep` (the Azure-native tool) and `remote-access`. Azure is the only cloud
+provider; its detail lives in templates that load only when used.
 The `kit-infra-reviewer` verifier lives in the iac bundle and judges
 operator-produced plans and scans. The
 `kit-devops-implementer` worker lives in the shared bundle, so CI and container
@@ -145,12 +146,12 @@ it needs.
 | Concern | Owner | Not owned here |
 | --- | --- | --- |
 | Memoization, per-process TTL caches, Redis-compatible caches, invalidation, stampede control, HTTP cache semantics the application produces | `kit-caching` | CDN and proxy cache configuration |
-| CDN and proxy caching, reverse proxies, load balancing, TLS, edge connection and address limits, Gateway API routing | `kit-edge-networking` | Consumer quotas, business limits |
+| CDN and proxy caching, reverse proxies, load balancing, TLS, edge connection and address limits | `kit-edge-networking` | Consumer quotas, business limits |
 | Consumers, keys, products, quotas, versions, gateway-level token validation, API policy as code | `kit-api-gateway` | Model gateways (`kit-llm-gateway`) |
 | Per-user, per-tenant and cost-based rate limits and their shared counter store | `kit-fastapi-service` | Edge and gateway limits |
 | Timeouts, retries with jitter, circuit breakers, bulkheads | `kit-python-service` (resilience reference) | Proxy retry policy (`kit-edge-networking`) |
 | Build once, promote by digest, environments, approvals, OIDC deploy, rollout, rollback, DORA metrics | `kit-delivery-pipelines` | Workflow security review (`kit-ci-review`), SBOM and provenance (`kit-supply-chain`), release readiness (`kit-release`), alerts and SLOs (`kit-observability`) |
-| IaC tool choice and cross-cloud structure | `kit-infra-review` (IaC selection reference) | Plan and what-if review (`kit-terraform-validation`, `kit-azure-validation`) |
+| Azure IaC tool choice and structure (Bicep, Terraform `azurerm`/`azapi`) | `kit-infra-review` (IaC selection reference) | Plan and what-if review (`kit-terraform-validation`, `kit-azure-validation`) |
 
 ### Optional workflows (workflows bundle)
 
@@ -167,8 +168,8 @@ it needs.
 
 | Technology or concern | Instruction (`applyTo`) | Skills | Roles |
 | --- | --- | --- | --- |
-| Model provider clients and managed prompts | `kit-ai-boundaries` (prompt, agent, LLM and queue paths) | `kit-llm-client` | `kit-orchestrator` |
-| Model gateways (LiteLLM proxy, local Ollama models) | `kit-ai-boundaries` | `kit-llm-gateway` | `kit-orchestrator` |
+| Azure OpenAI and Foundry model clients and managed prompts | `kit-ai-boundaries` (prompt, agent, LLM, `**/chat/**/*.py` and queue paths) | `kit-llm-client` | `kit-orchestrator` |
+| Model gateways (Azure-only LiteLLM proxy) | `kit-ai-boundaries` | `kit-llm-gateway` | `kit-orchestrator` |
 | LLM evaluation (golden datasets, judges, statistics, CI gates, sweeps) | `kit-llm-evaluation` (`**/evals/**`, `**/evaluation/**`) | `kit-llm-evaluation` | `kit-eval-reviewer` |
 | Agent loops, tools, guardrails and budgets | `kit-agent-systems` (`**/agents/**/*.py`, `**/tools/**/*.py`), `kit-ai-boundaries` | `kit-agent-systems` | `kit-orchestrator` |
 | LangGraph workflows | `kit-ai-boundaries` | `kit-langgraph` | `kit-orchestrator` |
@@ -192,10 +193,13 @@ roles; LLM experiment configuration uses the backend `kit-config` template.
 
 The matrix has no dedicated capability for these; treat them as consumer-owned
 or as candidates for new bundles: non-Python backends, mobile clients, document
-and key-value data stores, and Kubernetes manifests and Helm. AWS and Google
-Cloud have Terraform blueprints, gateway templates and delivery workflows, but
-no plan-preview reviewer like the Azure what-if one; CloudFormation, CDK and
-Pulumi have scoped instructions and selection guidance only.
+and key-value data stores. Kubernetes, AKS, Gateway API and Helm are deliberately
+excluded from current delivery. Future support requires a separately reviewed,
+explicitly selected package, not dormant templates or an implicit dependency.
+Azure is the only
+supported cloud provider; another cloud needs its own IaC, delivery and gateway
+capabilities, added behind the existing skills, and a deliberate update to
+`tests/unit/repo_guards/test_azure_only.py` before use.
 
 ## Regenerate and verify
 

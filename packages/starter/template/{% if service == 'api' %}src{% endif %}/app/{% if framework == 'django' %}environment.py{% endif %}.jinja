@@ -1,0 +1,284 @@
+"""Typed ``APP_*`` environment for the {{ project_name }} service, read at start-up.
+
+This module is the only reader of the environment; ``app.settings`` maps the
+validated values to Django settings. The process environment overrides
+``.env``. Errors name the variables to fix, never their values.
+"""
+
+import re
+{% if telemetry == 'application-insights' -%}
+from dataclasses import dataclass, field
+{% endif -%}
+from enum import StrEnum, auto, unique
+from ipaddress import IPv6Address
+{%- if data == 'postgresql' or telemetry == 'application-insights' %}
+from uuid import UUID
+{%- endif %}
+
+from pydantic import {% if telemetry == 'application-insights' or data == 'postgresql' %}Field, {% endif %}SecretStr, ValidationError
+from pydantic_settings import BaseSettings, SettingsConfigDict, SettingsError
+
+# Django's deploy check (security.W009) rejects shorter or low-entropy keys.
+_SECRET_KEY_MIN_LENGTH = 50
+_SECRET_KEY_MIN_UNIQUE_CHARACTERS = 5
+_HOST_MAX_LENGTH = 253
+_HOST_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", re.IGNORECASE)
+{%- if data == 'postgresql' %}
+_POSTGRES_PORT = 5432
+_PORT_MAX = 65_535
+# Per-statement bound for requests; a migration job raises it or sets 0 (none).
+_STATEMENT_TIMEOUT_MS = 5_000
+# PostgreSQL rejects larger statement_timeout values at every login.
+_STATEMENT_TIMEOUT_MAX_MS = 2_147_483_647
+{%- endif %}
+
+
+@unique
+class Environment(StrEnum):
+    """Explicit deployment stages; unknown or missing stages are invalid."""
+
+    LOCAL = auto()
+    DEV = auto()
+    TEST = auto()
+    STAGING = auto()
+    PROD = auto()
+{%- if telemetry == 'application-insights' %}
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class AzureMonitorExport:
+    """Application Insights export through the runtime's managed identity.
+
+    Attributes:
+        connection_string (str): Application Insights connection string.
+        client_id (str): Client ID of the user-assigned runtime identity.
+    """
+
+    connection_string: str = field(repr=False)
+    client_id: str
+{%- endif %}
+
+
+class ConfigurationError(RuntimeError):
+    """Credential-free start-up failure that names variables, never values.
+
+    Attributes:
+        fields (tuple[str, ...]): Environment variable names to check.
+    """
+
+    def __init__(self, *fields: str) -> None:
+        """Keep only the environment variable names.
+
+        Args:
+            *fields (str): Environment variable names to check.
+        """
+        self.fields = fields or ("APP_*",)
+        message = (
+            f"Invalid configuration; check {', '.join(self.fields)}. See .env.example."
+        )
+        super().__init__(message)
+
+
+class Settings(BaseSettings):
+    """Environment-backed values that ``app.settings`` maps to Django settings.
+
+    Attributes:
+        environment (Environment): Required ``APP_ENVIRONMENT`` deployment stage;
+            only ``local`` enables ``DEBUG`` and plain HTTP.
+        secret_key (SecretStr | None): ``APP_SECRET_KEY``; required once an app
+            that signs data (sessions, auth, messages) is installed.
+        allowed_hosts (tuple[str, ...]): ``APP_ALLOWED_HOSTS`` as a JSON list;
+            required outside ``local``. A leading dot matches subdomains;
+            trailing dots are rejected.
+{%- if telemetry == 'application-insights' %}
+        applicationinsights_connection_string (SecretStr | None): Set by the
+            Azure deployment; it enables Azure Monitor trace export.
+        azure_client_id (UUID | None): Runtime identity client ID, set by the
+            Azure deployment and required with the connection string.
+{%- endif %}
+    """
+
+    # Docker Compose shares .env, so keys this class does not own are ignored.
+    model_config = SettingsConfigDict(
+        env_prefix="APP_",
+        env_file=".env",
+        extra="ignore",
+        frozen=True,
+        hide_input_in_errors=True,
+    )
+
+    environment: Environment
+    secret_key: SecretStr | None = None
+    allowed_hosts: tuple[str, ...] = ()
+{%- if telemetry == 'application-insights' %}
+    applicationinsights_connection_string: SecretStr | None = Field(
+        default=None,
+        min_length=1,
+        validation_alias="APPLICATIONINSIGHTS_CONNECTION_STRING",
+    )
+    azure_client_id: UUID | None = Field(
+        default=None, validation_alias="AZURE_CLIENT_ID"
+    )
+    otlp_endpoint: SecretStr | None = Field(
+        default=None, validation_alias="OTEL_EXPORTER_OTLP_ENDPOINT"
+    )
+    otlp_traces_endpoint: SecretStr | None = Field(
+        default=None, validation_alias="OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"
+    )
+{%- endif %}
+{%- if data == 'postgresql' %}
+    postgres_host: str = Field(min_length=1, pattern=r"\S")
+    postgres_database: str = Field(min_length=1, pattern=r"\S")
+    postgres_user: str = Field(min_length=1, pattern=r"\S")
+    postgres_password: SecretStr | None = Field(default=None, min_length=1)
+    postgres_port: int = Field(default=_POSTGRES_PORT, ge=1, le=_PORT_MAX)
+    postgres_statement_timeout_ms: int = Field(
+        default=_STATEMENT_TIMEOUT_MS, ge=0, le=_STATEMENT_TIMEOUT_MAX_MS
+    )
+    postgres_require_tls: bool = True
+    postgres_entra_authentication: bool = False
+    postgres_managed_identity_client_id: UUID | None = None
+{%- endif %}
+
+    def check(self) -> None:
+        """Raise ``ConfigurationError`` naming every unsafe value combination."""
+        invalid = self._web_errors()
+{%- if data == 'postgresql' %}
+        invalid += self._postgres_errors()
+{%- endif %}
+        if invalid:
+            raise ConfigurationError(*invalid)
+
+    def _web_errors(self) -> list[str]:
+        """Return variables whose signing, host, or telemetry values are unsafe."""
+        invalid: list[str] = []
+        if self.secret_key is not None and _weak_key(self.secret_key):
+            invalid.append("APP_SECRET_KEY")
+        if not all(_valid_host(host) for host in self.allowed_hosts) or (
+            self.environment is not Environment.LOCAL and not self.allowed_hosts
+        ):
+            invalid.append("APP_ALLOWED_HOSTS")
+{%- if telemetry == 'application-insights' %}
+        if self.applicationinsights_connection_string is not None and (
+            self.azure_client_id is None
+            or self.otlp_endpoint is not None
+            or self.otlp_traces_endpoint is not None
+        ):
+            invalid += [
+                "APPLICATIONINSIGHTS_CONNECTION_STRING",
+                "AZURE_CLIENT_ID",
+                "OTEL_EXPORTER_OTLP_ENDPOINT",
+                "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+            ]
+{%- endif %}
+        return invalid
+{%- if data == 'postgresql' %}
+
+    def _postgres_errors(self) -> list[str]:
+        """Return PostgreSQL variables that form an unsafe sign-in combination."""
+        invalid: list[str] = []
+        has_identity = self.postgres_managed_identity_client_id is not None
+        has_password = self.postgres_password is not None
+        if self.postgres_password is not None and not (
+            self.postgres_password.get_secret_value().strip()
+        ):
+            invalid.append("APP_POSTGRES_PASSWORD")
+        # Entra never falls back to a password when identity configuration is wrong.
+        if self.postgres_entra_authentication != has_identity or (
+            has_password == self.postgres_entra_authentication
+        ):
+            invalid += [
+                "APP_POSTGRES_ENTRA_AUTHENTICATION",
+                "APP_POSTGRES_MANAGED_IDENTITY_CLIENT_ID",
+                "APP_POSTGRES_PASSWORD",
+            ]
+        needs_tls = (
+            self.environment is not Environment.LOCAL
+            or self.postgres_entra_authentication
+        )
+        if needs_tls and not self.postgres_require_tls:
+            invalid.append("APP_POSTGRES_REQUIRE_TLS")
+        return invalid
+{%- endif %}
+{%- if telemetry == 'application-insights' %}
+
+    def azure_monitor(self) -> AzureMonitorExport | None:
+        """Return export settings, or ``None`` when no connection string is set."""
+        if (
+            self.applicationinsights_connection_string is None
+            or self.azure_client_id is None
+        ):
+            return None
+        return AzureMonitorExport(
+            connection_string=self.applicationinsights_connection_string.get_secret_value(),
+            client_id=str(self.azure_client_id),
+        )
+{%- endif %}
+
+
+def _weak_key(key: SecretStr) -> bool:
+    """Return whether ``key`` is too short or too repetitive for Django."""
+    value = key.get_secret_value()
+    return (
+        len(value) < _SECRET_KEY_MIN_LENGTH
+        or len(set(value)) < _SECRET_KEY_MIN_UNIQUE_CHARACTERS
+    )
+
+
+def _valid_host(host: str) -> bool:
+    """Return whether ``host`` is a DNS name, suffix or bracketed IPv6 address."""
+    # Django strips trailing dots from request hosts, not ALLOWED_HOSTS entries.
+    if host.endswith("."):
+        return False
+    if host.startswith("[") and host.endswith("]"):
+        try:
+            IPv6Address(host[1:-1])
+        except ValueError:
+            return False
+        return "%" not in host
+    domain = host.removeprefix(".")
+    valid_length = 0 < len(domain) <= _HOST_MAX_LENGTH
+    valid_labels = all(_HOST_LABEL.fullmatch(label) for label in domain.split("."))
+    return valid_length and valid_labels
+
+
+def _variable(name: str) -> str:
+    """Return the variable that sets field ``name``: its alias or ``APP_<NAME>``."""
+    alias = Settings.model_fields[name].validation_alias
+    return alias if isinstance(alias, str) else f"APP_{name.upper()}"
+
+
+def load_settings() -> Settings:
+    """Return validated settings or raise a value-free ``ConfigurationError``."""
+    try:
+        settings = Settings()
+    except ValidationError as error:
+        locations = (
+            item["loc"]
+            for item in error.errors(
+                include_input=False, include_context=False, include_url=False
+            )
+        )
+        # Aliased fields report the alias, in the case of the environment.
+        names = {str(location[0]).casefold() for location in locations if location}
+        failure = ConfigurationError(
+            *(
+                _variable(name)
+                for name in Settings.model_fields
+                if name in names or _variable(name).casefold() in names
+            )
+        )
+    except SettingsError as error:
+        # Malformed JSON values: the message names the field, never its value.
+        failure = ConfigurationError(
+            *(
+                _variable(name)
+                for name in Settings.model_fields
+                if f'"{name}"' in str(error)
+            )
+        )
+    else:
+        settings.check()
+        return settings
+    # Raise outside the handler: parser exception context can contain secrets.
+    raise failure

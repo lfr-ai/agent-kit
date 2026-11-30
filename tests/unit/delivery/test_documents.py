@@ -19,8 +19,6 @@ from delivery_tools.documents import (
 if TYPE_CHECKING:
     from pathlib import Path
 
-pytestmark = pytest.mark.unit
-
 
 @pytest.mark.parametrize(
     "text",

@@ -11,10 +11,11 @@ from unittest.mock import Mock
 import pytest
 from scripts.apm_smoke import (
     _SMOKE_SELECTIONS,
+    executable_failures,
     fixture_environment,
     resource_failures,
 )
-from scripts.checks.docs import _local_targets
+from scripts.checks.markdown import local_link_targets
 from scripts.checks.resources import check, inventory
 
 from agent_kit.application.catalog import CatalogService
@@ -105,6 +106,50 @@ def test_code_example_links_do_not_make_assets_discoverable(
     assert check(tmp_path) == []
 
 
+def test_resource_links_must_stay_inside_their_skill(tmp_path: Path) -> None:
+    path = _skill(tmp_path)
+    sibling = path.parent / "kit-other/references"
+    sibling.mkdir(parents=True)
+    (sibling / "loop.md").write_text("# Loop\n", encoding="utf-8")
+    with (path / "SKILL.md").open("a", encoding="utf-8") as stream:
+        stream.write("2. Use the [loop](../kit-other/references/loop.md).\n")
+
+    assert check(tmp_path) == [
+        "kit-example: SKILL.md links outside the skill: ../kit-other/references/loop.md"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("document", "target"),
+    [
+        ("references/guide.md", "../../kit-other/references/loop.md"),
+        ("references/guide.md", "/outside.md"),
+    ],
+)
+def test_nested_and_absolute_resource_links_cannot_escape(
+    tmp_path: Path, document: str, target: str
+) -> None:
+    path = _skill(tmp_path)
+    with (path / document).open("a", encoding="utf-8") as stream:
+        stream.write(f"\n[escape]({target})\n")
+
+    assert check(tmp_path) == [
+        f"kit-example: {document} links outside the skill: {target}"
+    ]
+
+
+def test_nonlocal_resource_links_are_not_escape_attempts(tmp_path: Path) -> None:
+    path = _skill(tmp_path)
+    guide = path / "references/guide.md"
+    with guide.open("a", encoding="utf-8") as stream:
+        stream.write(
+            "\n[website](https://example.com/doc) [email](mailto:team@example.com) "
+            "[anchor](#section) [query](?raw)\n"
+        )
+
+    assert check(tmp_path) == []
+
+
 def test_documentation_checker_ignores_fenced_code_not_actual_links() -> None:
     text = (
         "```python\n"
@@ -114,7 +159,7 @@ def test_documentation_checker_ignores_fenced_code_not_actual_links() -> None:
         "[actual](real.md)\n"
     )
 
-    assert list(_local_targets(text)) == ["real.md"]
+    assert list(local_link_targets(text)) == ["real.md"]
 
 
 @pytest.mark.parametrize(
@@ -173,6 +218,44 @@ def test_real_delivery_check_detects_missing_and_changed_resource_bytes(
     unexpected.write_bytes(b"unexpected always-on context")
     assert resource_failures(expected, destination=tmp_path) == [
         "kit-example/assets/AGENTS.md"
+    ]
+
+
+def test_hook_delivery_compares_the_composed_copy_not_the_live_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    checkout = tmp_path / "checkout"
+    source = checkout / "packages/shared/.apm/hooks/scripts"
+    source.mkdir(parents=True)
+    (source / "guard.policy").write_bytes(b"edited after composition")
+    monkeypatch.setattr(apm_smoke, "_ROOT", checkout)
+    package = tmp_path / "package"
+    (package / ".github/hooks").mkdir(parents=True)
+    (package / ".claude").mkdir()
+    (package / "apm.yml").write_text('{"name": "kit"}', encoding="utf-8")
+    (package / ".github/hooks/kit-git-guard.json").write_text(
+        "git_guard.py", encoding="utf-8"
+    )
+    (package / ".claude/settings.json").write_text("git_guard.py", encoding="utf-8")
+    composed = package / ".apm/hooks/scripts/guard.policy"
+    delivered = [
+        package / ".github/hooks/scripts/kit/scripts/guard.policy",
+        package / ".claude/hooks/kit/scripts/guard.policy",
+    ]
+    for path in (composed, *delivered):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"composed")
+
+    assert executable_failures(package, servers=set()) == []
+    delivered[1].write_bytes(b"altered")
+    assert executable_failures(package, servers=set()) == [
+        ".claude/hooks/kit/scripts: guard.policy is missing or altered"
+    ]
+    delivered[1].write_bytes(b"composed")
+    composed.unlink()
+    assert executable_failures(package, servers=set()) == [
+        ".github/hooks/scripts/kit/scripts: guard.policy is missing or altered",
+        ".claude/hooks/kit/scripts: guard.policy is missing or altered",
     ]
 
 

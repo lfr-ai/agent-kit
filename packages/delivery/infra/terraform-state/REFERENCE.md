@@ -13,7 +13,8 @@ because an unset value allows Shared Key. `allowBlobPublicAccess: false` is
 declared even though it matches the default, so a redeployment reverts anyone
 enabling anonymous blob access on the state account. `minimumTlsVersion:
 'TLS1_2'` is declared because an ARM or CLI deployment leaves it unset, which
-permits TLS 1.0 and fails the common Azure Policy check. Versioning and both
+fails the common Azure Policy check even though Blob Storage has refused TLS
+1.0/1.1 since 3 February 2026. Versioning and both
 soft-delete policies are off by default, and the retention period has no
 default, so they are declared; one named value (`softDeleteRetentionDays`,
 `soft_delete_retention_days` in Terraform, 30 days) sets both retention periods.
@@ -80,18 +81,18 @@ control plane changes such as key settings and role assignments.
 
 ## Offline checks and pins
 
-Checked tool baseline: **Bicep 0.39.26** and **Terraform 1.11.3**. Terraform
-pins **Azure/azapi 2.13.0**. API versions: `Microsoft.Storage` 2025-06-01,
+Checked tool pins: **Bicep 0.49.2** and **Terraform 1.17.2** (declared minimum **1.11.3**). Terraform
+allows **Azure/azapi 2.x from 2.13.0**. API versions: `Microsoft.Storage` 2025-06-01,
 `Microsoft.Network` private endpoints 2025-01-01, role assignments 2022-04-01
-and locks 2020-05-01. `Microsoft.Storage` 2025-06-01 is
-the newest version in the local Bicep 0.39.26 type index. Azure/azapi 2.13.0
-also knows 2025-08-01 and 2026-04-01, and the REST specifications publish newer
-versions. Adopt one in both sources in a later reviewed change once Bicep knows
-it.
+and locks 2020-05-01. `Microsoft.Storage` 2025-06-01
+was the newest version in the Bicep 0.39.26 type index. Bicep 0.49.2 and
+Azure/azapi 2.13.0 both know 2025-08-01 and 2026-04-01, and the REST
+specifications publish newer versions. Adopt one in both sources in a later
+reviewed change.
 
 The integration test relocates the exact source closure, then runs Bicep
 format, lint, `build`, and `build-params` for the dev and prod examples. It
-evaluates the exported guard with Bicep's parameter evaluator and runs the same
+evaluates the exported guard with `bicep snapshot` and runs the same
 cases against the **unchanged variables.tf alone** with `terraform test`. Full
 resource validation and the mocked plans in `terraform/tests` need the reviewed
 Azure/azapi 2.13.0 mirror. Set `CONTAINER_APPS_AZAPI_MIRROR`; tests then run
@@ -122,7 +123,8 @@ Checked on 2026-11-11:
   and [Store Terraform state in Azure Storage](https://learn.microsoft.com/en-us/azure/developer/terraform/store-state-in-azure-storage).
 - [Prevent Shared Key authorization](https://learn.microsoft.com/en-us/azure/storage/common/shared-key-authorization-prevent)
   and [enforce a minimum TLS version](https://learn.microsoft.com/en-us/azure/storage/common/transport-layer-security-configure-minimum-version)
-  (unset permits TLS 1.0).
+  (unset fails the policy audit), and the
+  [TLS 1.2 migration notice](https://learn.microsoft.com/en-us/azure/storage/common/transport-layer-security-configure-migrate-to-tls2).
 - [Blob versioning](https://learn.microsoft.com/en-us/azure/storage/blobs/versioning-overview),
   [blob soft delete](https://learn.microsoft.com/en-us/azure/storage/blobs/soft-delete-blob-overview)
   and [container soft delete](https://learn.microsoft.com/en-us/azure/storage/blobs/soft-delete-container-overview).
