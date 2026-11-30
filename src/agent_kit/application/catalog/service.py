@@ -58,6 +58,8 @@ from agent_kit.core.models import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from agent_kit.application.catalog.documents import SkillRecord
     from agent_kit.core.models import Catalog, CatalogSnapshot, Finding
 
@@ -78,6 +80,22 @@ class CatalogService:
         """
         report, _ = self._validated(snapshot)
         return report
+
+    def compose_profiles(
+        self, snapshot: CatalogSnapshot, runtimes: tuple[str, ...]
+    ) -> tuple[CheckReport, Iterator[CompositionPlan]]:
+        """Validate once and compose full profiles in report order on iteration.
+
+        Invalid source returns its report and no plans. Each valid-source
+        selection goes through the same plan builder and can still fail.
+        """
+        report, catalog = self._validated(snapshot)
+        if not report.valid or catalog is None:
+            return report, iter(())
+        return report, (
+            self._compose_validated(snapshot, catalog, summary.profile, (), runtimes)
+            for summary in report.profiles
+        )
 
     def compose(
         self,
@@ -116,6 +134,21 @@ class CatalogService:
             raise CompositionError(CompositionIssue.SOURCE_INVALID)
         if catalog is None:
             raise CompositionError(CompositionIssue.CATALOG_INVALID)
+        return self._compose_validated(
+            snapshot, catalog, profile, features, runtimes, skills=skills
+        )
+
+    def _compose_validated(
+        self,
+        snapshot: CatalogSnapshot,
+        catalog: Catalog,
+        profile: str,
+        features: tuple[str, ...],
+        runtimes: tuple[str, ...],
+        *,
+        skills: tuple[str, ...] = (),
+    ) -> CompositionPlan:
+        """Build one plan using the catalog from validation of this snapshot."""
         check_profile_selection(catalog, profile, features)
         runtime_targets = selected_runtimes(catalog, runtimes)
         selected = effective_bundles(catalog, (profile, *features))

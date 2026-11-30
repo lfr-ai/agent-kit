@@ -108,20 +108,18 @@ def _planned_profiles(root: Path) -> dict[str, bytes]:
     portable profiles raises ``ProfileBuildError``.
     """
     snapshot = FileCatalogAdapter().load(root)
-    service = CatalogService()
-    report = service.validate(snapshot)
+    report, plans = CatalogService().compose_profiles(snapshot, _RUNTIMES)
     if not report.valid or report.version is None:
         raise ProfileBuildError(_ProfileIssue.INVALID_SOURCE)
     bundle_kinds = {bundle.name: bundle.kind for bundle in snapshot.bundles}
     bundles = {bundle.name: bundle for bundle in snapshot.bundles}
     planned: dict[str, bytes] = {}
-    for summary in report.profiles:
-        plan = service.compose(snapshot, summary.profile, (), _RUNTIMES)
+    for plan in plans:
         if not _is_portable(plan.bundles, bundle_kinds):
             continue
         planned.update(
             _profile_file(
-                summary.profile,
+                plan.profile,
                 report.version,
                 plan.bundles,
                 bundles,

@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, TypedDict
 
 from agent_kit.core.guards import is_int, is_json_object
 from agent_kit.infrastructure.documents import load_json
-from scripts.checks.governance.ci import PR_TITLE_CHECK
+from scripts.checks.governance.ci import PR_TITLE_CHECK, REVIEW_CHECK
 from scripts.checks.governance.inputs import child_value
 
 if TYPE_CHECKING:
@@ -46,6 +46,7 @@ _RULESET_RULES = {
 _REQUIRED_CHECKS = [
     {"context": "Required toolkit checks"},
     {"context": PR_TITLE_CHECK},
+    {"context": REVIEW_CHECK, "integration_id": 15368},
 ]
 _REQUIRED_APPROVALS = 1
 # Squash-only merges keep one Conventional Commit per pull request on main.
@@ -167,7 +168,7 @@ def _main_ruleset_parameters(rules: dict[str, object]) -> list[str]:
     checks = child_value(status_parameters, "required_status_checks")
     if checks != _REQUIRED_CHECKS:
         findings.append(
-            "rulesets/main.json: required checks are the CI summary and the PR title"
+            "rulesets/main.json: require CI, PR title and the GitHub Actions dependency review"
         )
     if (
         not is_json_object(status_parameters)

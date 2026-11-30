@@ -565,6 +565,7 @@ pygrep
 pypirc
 pypistats
 pyrightconfig
+pytestconfig
 pytestmark
 PYTHONDONTWRITEBYTECODE
 pythonhttpsverify
@@ -684,6 +685,7 @@ SERVICEBUS
 serviceprincipalid
 sessionfinish
 sessionmaker
+sessionstart
 setenvironmentvariable
 setintersection
 SETUSER

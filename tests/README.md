@@ -84,6 +84,9 @@ also allows the 30-minute workload wait below), so the summary of every failure
 and the durations still print (exit code 2); the coverage report does not. Idle
 xdist workers take queued tests from busy ones (`--dist=worksteal`), because
 durations range from milliseconds to minutes.
+With compact progress, pytest prints the failing node ID and phase immediately;
+the traceback and coverage summary still follow at the end. Parallel static
+gates also print failures as they finish, without cancelling the other gates.
 
 `pytest.ini` owns discovery, markers, and strictness (`strict = true` for config,
 markers, unique parametrization ids, and xfail; warnings as errors). Only failed

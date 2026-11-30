@@ -1,5 +1,6 @@
-"""Fast-tier tests cannot silently grow past their time budget."""
+"""Test-controller progress and fast-tier deadlines stay visible."""
 
+import io
 from pathlib import Path
 
 import pytest
@@ -10,6 +11,26 @@ from scripts import workload
 
 _BUDGET = conftest_module._FAST_TIER_BUDGET_SECONDS
 _NODE = "tests/unit/test_example.py::test_example"
+
+
+def test_controller_names_a_failed_phase_immediately(
+    pytestconfig: pytest.Config,
+) -> None:
+    """Only failures add a line to the ordinary dot progress."""
+    console = io.StringIO()
+    reporter = pytest.TerminalReporter(pytestconfig, file=console)
+    live = conftest_module.LiveFailures(terminal=reporter)
+    success = pytest.TestReport(
+        _NODE, ("example.py", 0, "x"), {}, "passed", None, "call"
+    )
+    live.pytest_runtest_logreport(success)
+    assert console.getvalue() == ""
+
+    failed = pytest.TestReport(
+        _NODE, ("example.py", 0, "x"), {}, "failed", "error", "teardown"
+    )
+    live.pytest_runtest_logreport(failed)
+    assert f"FAILED (teardown): {_NODE}" in console.getvalue()
 
 
 def _budget(
