@@ -4,11 +4,15 @@ import json
 from pathlib import Path
 import re
 import sys
+from unittest.mock import patch
 
 import pytest
 from scripts.build_profiles import ProfileBuildError, check, main, write
 import yaml
 
+from agent_kit.application.catalog import CompositionCollisionError, CompositionError
+from agent_kit.application.catalog import service as catalog_service
+from agent_kit.infrastructure.catalog import FileCatalogAdapter
 from scripts import build_profiles
 
 _NATIVE_REFERENCES = [
@@ -83,6 +87,112 @@ def test_profile_generation_refuses_unowned_files(source_root: Path) -> None:
         write(source_root)
 
     assert marker.read_text(encoding="utf-8") == "keep"
+
+
+def test_profile_planning_validates_once_but_renders_every_profile(
+    source_root: Path,
+) -> None:
+    with (
+        patch.object(
+            catalog_service, "parse_catalog", wraps=catalog_service.parse_catalog
+        ) as parse,
+        patch.object(
+            catalog_service,
+            "render_native_agents",
+            wraps=catalog_service.render_native_agents,
+        ) as render,
+    ):
+        planned = build_profiles._planned_profiles(source_root)
+
+    assert "profiles/fullstack/apm.yml" in planned
+    parse.assert_called_once()
+    catalog = json.loads((source_root / "catalog.json").read_bytes())
+    assert render.call_count == len(catalog["profiles"])
+
+
+@pytest.mark.parametrize(
+    "relative",
+    ["instructions/KIT-SHARED.instructions.md", "Selection.JSON"],
+)
+def test_unpublished_profile_still_checks_composition_destinations(
+    source_root: Path, relative: str
+) -> None:
+    """Even a project-only profile must be composable before publishing anything."""
+    manifest_path = source_root / "apm.yml"
+    manifest = json.loads(manifest_path.read_bytes())
+    if relative == "Selection.JSON":
+        manifest["includes"].append(f".apm/{relative}")
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        content = b"{}"
+    else:
+        content = (
+            source_root / ".apm/instructions/kit-toolkit.instructions.md"
+        ).read_bytes()
+    (source_root / ".apm" / relative).write_bytes(content)
+
+    with pytest.raises(CompositionCollisionError, match="case-insensitive"):
+        write(source_root)
+
+    assert not (source_root / "profiles").exists()
+
+
+def test_unpublished_profile_still_rejects_conflicting_mcp(source_root: Path) -> None:
+    for package, url in (
+        (".", "https://one.test"),
+        ("packages/shared", "https://two.test"),
+    ):
+        path = source_root / package / "apm.yml"
+        manifest = json.loads(path.read_bytes())
+        manifest["dependencies"]["mcp"] = [
+            {"name": "postman", "registry": False, "transport": "http", "url": url}
+        ]
+        path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    with pytest.raises(CompositionError, match="one MCP server differently"):
+        write(source_root)
+
+    assert not (source_root / "profiles").exists()
+
+
+def test_profile_generation_preserves_composition_encoding_failure(
+    source_root: Path,
+) -> None:
+    """Escaped JSON can parse even when the composed manifest cannot encode it."""
+    path = source_root / "packages/backend/apm.yml"
+    manifest = json.loads(path.read_bytes())
+    manifest["dependencies"]["mcp"] = [
+        {
+            "name": "postman",
+            "registry": False,
+            "transport": "http",
+            "url": "https://example.test/\ud800",
+        }
+    ]
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    snapshot = FileCatalogAdapter().load(source_root)
+
+    with pytest.raises(UnicodeEncodeError) as single:
+        catalog_service.CatalogService().compose(snapshot, "backend", (), ())
+    with pytest.raises(UnicodeEncodeError) as batch:
+        write(source_root)
+
+    assert batch.value.args == single.value.args
+    assert not (source_root / "profiles").exists()
+    assert not (source_root / ".agents/agentic-setup/profile-lock.json").exists()
+
+
+def test_profile_generation_rejects_duplicate_bundle_declarations(
+    source_root: Path,
+) -> None:
+    path = source_root / "catalog.json"
+    catalog = json.loads(path.read_bytes())
+    catalog["profiles"]["backend"]["bundles"].append("backend")
+    path.write_text(json.dumps(catalog), encoding="utf-8")
+
+    with pytest.raises(ProfileBuildError, match="catalog source validation failed"):
+        write(source_root)
+
+    assert not (source_root / "profiles").exists()
 
 
 def test_profile_generation_refuses_independent_edits(source_root: Path) -> None:

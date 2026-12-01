@@ -1,6 +1,9 @@
-"""Fast-tier tests cannot silently grow past their time budget."""
+"""Test-controller progress and fast-tier deadlines stay visible."""
 
+from collections.abc import Mapping
+import io
 from pathlib import Path
+from typing import Literal
 
 import pytest
 import tests.conftest as conftest_module
@@ -12,8 +15,31 @@ _BUDGET = conftest_module._FAST_TIER_BUDGET_SECONDS
 _NODE = "tests/unit/test_example.py::test_example"
 
 
+def test_controller_names_a_failed_phase_immediately(
+    pytestconfig: pytest.Config,
+) -> None:
+    """Only failures add a line to the ordinary dot progress."""
+    console = io.StringIO()
+    reporter = pytest.TerminalReporter(pytestconfig, file=console)
+    live = conftest_module.LiveFailures(terminal=reporter)
+    success = pytest.TestReport(
+        _NODE, ("example.py", 0, "x"), {}, "passed", None, "call"
+    )
+    live.pytest_runtest_logreport(success)
+    assert console.getvalue() == ""
+
+    failed = pytest.TestReport(
+        _NODE, ("example.py", 0, "x"), {}, "failed", "error", "teardown"
+    )
+    live.pytest_runtest_logreport(failed)
+    assert f"FAILED (teardown): {_NODE}" in console.getvalue()
+
+
 def _budget(
-    keywords: dict[str, int], phases: tuple[float, ...], *, enforce: bool = True
+    keywords: Mapping[str, Literal[1]],
+    phases: tuple[float, ...],
+    *,
+    enforce: bool = True,
 ) -> FastTierBudget:
     """Return a budget that has seen one test's setup, call and teardown reports."""
     budget = FastTierBudget(enforce=enforce)
@@ -51,7 +77,7 @@ def test_enforcing_run_fails_on_a_fast_test_whose_phases_exceed_the_budget(
     ids=["slow", "integration", "unmarked"],
 )
 def test_slow_and_integration_tests_are_outside_the_budget(
-    keywords: dict[str, int],
+    keywords: Mapping[str, Literal[1]],
 ) -> None:
     budget = _budget(keywords, (_BUDGET * 2,))
 

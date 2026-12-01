@@ -1,7 +1,7 @@
 """Run repository-owned check commands without changing input files.
 
 ``all`` checks the lock first, then runs the read-only static gates in parallel and
-prints each gate's output in declaration order with a timing summary. Tests run last,
+prints results as gates finish, followed by a registry-order timing summary. Tests run last,
 only after every static gate passes, to avoid competing with those gates.
 ``static`` runs only the parallel static gates; the pre-push hook uses it so pushes
 and CI share one gate registry.
@@ -9,7 +9,7 @@ and CI share one gate registry.
 
 import argparse
 from collections.abc import Mapping
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import contextlib
 from dataclasses import dataclass
 import io
@@ -277,16 +277,20 @@ def _run_static(env: dict[str, str]) -> int:
     pool = ThreadPoolExecutor(max_workers=workers)
     try:
         futures = {
-            name: pool.submit(_captured, name, _CHECKS[name], env) for name in static
+            pool.submit(_captured, name, _CHECKS[name], env): name for name in static
         }
-        results = {name: future.result() for name, future in futures.items()}
+        results: dict[str, _GateResult] = {}
+        for future in as_completed(futures):
+            name = futures[future]
+            result = results[name] = future.result()
+            status = f"FAIL ({result.code}) - " if result.code else ""
+            sys.stdout.write(f"{status}Gate: {name}\n{result.output}")
+            sys.stdout.flush()
     except BaseException:
         pool.shutdown(wait=False, cancel_futures=True)
         _kill_running()
         raise
     pool.shutdown()
-    for name in static:
-        sys.stdout.write(f"Gate: {name}\n{results[name].output}")
     sys.stdout.write("\nSummary:\n")
     for name in static:
         sys.stdout.write(_summary_row(name, results[name]))

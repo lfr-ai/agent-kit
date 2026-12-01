@@ -1,5 +1,6 @@
 """Resource depth is a delivery contract, not a skill-name coverage claim."""
 
+from contextlib import nullcontext
 import importlib.metadata
 import json
 from pathlib import Path
@@ -42,6 +43,13 @@ _SELF_CHECKS = sorted(
         "__init__.py",
     }
 )
+
+
+@pytest.fixture(autouse=True)
+def _no_workload_lock(monkeypatch: pytest.MonkeyPatch) -> None:
+    # xdist workers share one child lock, so a contended wait would print into
+    # the exact stderr these tests assert. test_workload_budget covers locking.
+    monkeypatch.setattr(apm_smoke, "hold_workload", nullcontext)
 
 
 def _skill(root: Path) -> Path:

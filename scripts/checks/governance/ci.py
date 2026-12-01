@@ -17,6 +17,7 @@ PR_TITLE_WORKFLOW: Final[str] = "toolkit-pr-title.yml"
 PR_TITLE_CHECK: Final[str] = "Conventional pull request title"
 AUDIT_WORKFLOW: Final[str] = "security-dependency-audit.yml"
 REVIEW_WORKFLOW: Final[str] = "security-dependency-review.yml"
+REVIEW_CHECK: Final[str] = "Dependency changes"
 AUDIT_CALL: Final[str] = f"$/.github/workflows/{AUDIT_WORKFLOW}"
 
 _AUDIT_COMMAND = "uv run --no-project python scripts/audit_dependencies.py"
@@ -214,9 +215,9 @@ def dependency_audit(triggers: dict[str, object], jobs: dict[str, object]) -> li
 def _dependency_review(jobs: dict[str, object]) -> list[str]:
     """Require vulnerability and license review for every dependency scope."""
     job = jobs.get("review")
-    options = next(
+    review = next(
         (
-            step.get("with")
+            step
             for step in child_list(job, "steps")
             if is_json_object(step)
             and str(step.get("uses", "")).startswith(
@@ -225,6 +226,18 @@ def _dependency_review(jobs: dict[str, object]) -> list[str]:
         ),
         None,
     )
+    findings: list[str] = []
+    job_conditions = (*_SUCCESS_ONLY, "github.event.repository.visibility == 'public'")
+    if (
+        child_value(job, "if") not in job_conditions
+        or child_value(review, "if") not in _SUCCESS_ONLY
+        or child_value(job, "continue-on-error") is not None
+        or child_value(review, "continue-on-error") is not None
+    ):
+        findings.append(
+            f"{REVIEW_WORKFLOW}: {REVIEW_CHECK} must block on review failure"
+        )
+    options = child_value(review, "with")
     scopes = (
         {scope.strip() for scope in str(options.get("fail-on-scopes", "")).split(",")}
         if is_json_object(options)
@@ -239,10 +252,10 @@ def _dependency_review(jobs: dict[str, object]) -> list[str]:
         or not str(options.get("allow-licenses", "")).strip()
         or scopes != _REVIEW_SCOPES
     ):
-        return [
+        findings.append(
             f"{REVIEW_WORKFLOW}: vulnerability and license review must cover every dependency scope"
-        ]
-    return []
+        )
+    return findings
 
 
 def dependency_review_workflow(
@@ -258,8 +271,10 @@ def dependency_review_workflow(
         list[str]: Review-scope and trigger findings; empty when the workflow passes.
     """
     findings = _dependency_review(jobs)
-    if set(triggers) != {"pull_request"}:
+    if triggers != {"pull_request": {"branches": ["main"]}}:
         findings.append(
             f"{REVIEW_WORKFLOW}: dependency review is supported only for pull_request events"
         )
+    if child_value(jobs.get("review"), "name") != REVIEW_CHECK:
+        findings.append(f"{REVIEW_WORKFLOW}: required job must be named {REVIEW_CHECK}")
     return findings

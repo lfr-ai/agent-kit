@@ -26,10 +26,10 @@ That command checks ownership and reporting metadata only.
 | Default branch | `main` (confirmed 2026-10-21); update scanning filters if it changes |
 | Branch ruleset | [rulesets/main.json](../.github/rulesets/main.json); rules are listed in [main branch ruleset](#main-branch-ruleset). The admin PR bypass covers the whole ruleset, including status checks. Active since 2026-11-20 (`main protection`, id 27711697); the [remediation](#main-branch-ruleset) is still open |
 | Merge methods | Squash only, matching the ruleset; delete head branches on merge. Applied 2026-11-20 with the [settings commands](#repository-settings-and-metadata): squash only, PR title and commit list, auto-merge and branch deletion on |
-| Required checks | `Required toolkit checks` and `Conventional pull request title` for non-bypassed PRs; verify after applying |
-| Merge queue | Only `toolkit-ci.yml` and `toolkit-pr-title.yml` listen to `merge_group`; verify queue checks before enabling |
-| Dependency review | Runs on pull requests; merge queue is covered by the CI matrix |
-| Dependency graph | Disabled; dependency review fails until enabled. The required audit job does not need it |
+| Required checks | The committed ruleset requires `Required toolkit checks`, `Conventional pull request title` and `Dependency changes`; verify the active rules before relying on them |
+| Merge queue | Unavailable while this repository is user-owned: GitHub offers it only to organization-owned repositories. Only `toolkit-ci.yml` and `toolkit-pr-title.yml` listen to `merge_group`; verify queue checks before enabling |
+| Dependency review | Runs on PRs to `main`, not in a merge queue. Leave the queue off until every required check has a queue producer |
+| Dependency graph | Enabled for this repository; required for dependency review, not for the lockfile audit |
 | Force/deletion protection | In the branch ruleset; the PR-only bypass never permits direct or force pushes |
 | Release tags | [rulesets/release-tags.json](../.github/rulesets/release-tags.json) blocks update and deletion with no bypass, but not creation; a write collaborator can create a `v*` or `delivery-v*` tag |
 | Immutable releases | Enable; the workflow creates drafts, editable until publication |
@@ -38,7 +38,7 @@ That command checks ownership and reporting metadata only.
 | Discoverability | Description and topics set 2026-11-20 with the [settings commands](#repository-settings-and-metadata); the homepage stays empty |
 | Repository token | Default read-only; write permissions are job-scoped |
 | Vulnerability reporting | Private reporting, secret scanning and push protection enabled; verify before release |
-| Dependabot | Security updates on; versions in [dependabot.yml](../.github/dependabot.yml), labels in [labels.yml](../.github/labels.yml) (twelve applied 2026-10-21) |
+| Dependabot | Security updates on; versions in [dependabot.yml](../.github/dependabot.yml), labels in [labels.yml](../.github/labels.yml) (twelve applied 2026-10-21); [Dependabot auto-merge workflow](../.github/workflows/dependabot-auto-merge.yml) opts in eligible PRs |
 | Code scanning | CodeQL and Scorecard succeeded 2026-10-20. Dismiss Scorecard's false positives for `$/` calls and the template's `pip install --no-deps .` |
 | Supply-chain posture | Dependency review and Scorecard run only on public repositories |
 | Coverage, review apps | Install Codecov and CodeRabbit for this repository only; both advisory (below) |
@@ -127,7 +127,7 @@ the governance check pins these rules.
 | `deletion`, `non_fast_forward` | The branch cannot be deleted or force-pushed |
 | `required_linear_history` | No merge commits on `main` |
 | `pull_request` | Squash merge only; one approval, code-owner review, approval after the last push, stale approvals dismissed, every review thread resolved |
-| `required_status_checks` | `Required toolkit checks` and `Conventional pull request title` must pass on a branch that is up to date with `main` |
+| `required_status_checks` | CI, conventional PR title and the GitHub Actions `Dependency changes` check must pass on a branch that is up to date with `main` |
 | `code_scanning` | CodeQL results block on any error alert or a high or critical security alert |
 | `copilot_code_review` | Copilot reviews each push to a non-draft PR; a no-op without a Copilot license |
 
@@ -167,9 +167,9 @@ restriction and test allowed and denied identities. Configure and test the
    `.github/workflows` are rejected; an agent PR waits for approval and checks.
    Test admin PR checks and tag creation too, and record date and result.
 
-Daily flow: the agent pushes `fix/<capability>` and opens a PR with auto-merge;
-you approve; auto-merge completes once both required checks pass. Keep the
-hosted ruleset and the committed file in agreement.
+Daily flow: the agent opens a PR from `fix/<capability>`, you approve, and
+GitHub completes an opted-in merge once all required checks pass. The
+Dependabot workflow does not opt in these agent PRs.
 
 ## Repository settings and metadata
 
@@ -197,11 +197,57 @@ The last command checks the result. A squash merge commits the pull request
 title, which bypasses the local `commit-msg` hook, so CI checks the title with
 `cz check` too.
 
+## Dependabot auto-merge
+
+**Rollout (repository admin):**
+
+1. In *Settings > Rules > Rulesets*, edit the **existing** active `main protection`
+   ruleset. Add `Dependency changes` to its required checks, selecting **GitHub
+   Actions** as the source. Keep the existing checks, reviews and bypass policy.
+2. Verify the [active rules for `main`](https://api.github.com/repos/lfr-ai/agent-kit/rules/branches/main):
+   `required_status_checks` must include `Dependency changes` with
+   `integration_id: 15368`. A change to the checked-in JSON alone does not apply it.
+3. Keep *Settings > General > Allow auto-merge* enabled and merge the
+   [workflow](../.github/workflows/dependabot-auto-merge.yml) through normal
+   review. It does not backfill old CI completions. Re-run `Toolkit CI` for
+   a still-current Dependabot PR or wait for its next update.
+4. On that PR, confirm that auto-merge is requested for the tested commit and
+   that GitHub still waits for outstanding checks and owner approval. It does
+   not approve reviews, bypass protections, or resolve conflicts.
+
+**Several open Dependabot PRs:** the ruleset requires an up-to-date branch.
+Dependabot rebases on its weekly run or when a PR conflicts, not as soon as a
+branch falls behind `main`. To proceed sooner after one PR merges, comment
+`@dependabot rebase` on the next one. If the push cleared auto-merge, the new
+CI run requests it for the new head; otherwise the earlier request stays and
+waits for the new checks. Because stale approvals are dismissed, approve it
+again. A merge queue cannot serialize this here; see the merge-queue row.
+
+Only public repositories qualify: the dependency-review job does not run on
+private or internal repositories. After a successful `Toolkit CI` PR run, a
+read-only job verifies the live PR author, head repository and branch, target
+`main`, tested SHA and active dependency-review rule. Immediately before
+requesting squash auto-merge, the write job reads the target again. It skips
+the request if the base changed or the repository is no longer public.
+`--match-head-commit` enforces the tested **head** SHA; it does not lock the
+**base** between the final read and the request. Neither job checks out code
+or reads artifacts.
+The workflow opts in only Dependabot PRs; people with write access can still
+opt in other PRs manually.
+
+The workflow uses `workflow_run` rather than `pull_request_target` because
+Dependabot-triggered pull request workflows receive a read-only token. GitHub
+documents that `workflow_run` has access to write tokens, and warns not to check
+out untrusted code in a privileged follow-up.
+
 ## Fork contributions
 
-PR verification is read-only with no publishing credentials. Workflows do not
-use `pull_request_target`, interpolate untrusted event text into shell, or
-inherit caller secrets. Never run public PR code on a privileged self-hosted runner.
+PR verification remains read-only with no publishing credentials. Workflows do
+not use `pull_request_target`, interpolate untrusted event text into shell, or
+inherit caller secrets. The one privileged `workflow_run` follow-up above uses
+only the GitHub event and API after verifying the PR identity and tested SHA;
+it never checks out or executes PR content. Never run public PR code on a
+privileged self-hosted runner.
 
 ## Before the next release
 
@@ -213,4 +259,6 @@ inherit caller secrets. Never run public PR code on a privileged self-hosted run
 5. Test a sample PR, a merge queue entry if used, and a nonproduction draft release.
 
 References: [CODEOWNERS](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners),
+[workflow\_run events](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run),
+[GITHUB\_TOKEN permissions](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#permissions),
 [secure Actions use](https://docs.github.com/en/actions/reference/security/secure-use).

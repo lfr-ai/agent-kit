@@ -1,12 +1,18 @@
-"""A gate whose executable is missing fails visibly in the verification summary."""
+"""Static gate failures are visible without changing registry-order results."""
 
+from collections.abc import Buffer
+from contextlib import nullcontext
+import io
 import re
+import sys
+import threading
 
 import pytest
 import scripts.verify as verify_module
 
 _MISSING = "lint-imports"
 _MESSAGE = f"architecture: required executable {_MISSING} is missing"
+_DEADLOCK_GUARD_SECONDS = 10
 
 
 def _which(name: str) -> str | None:
@@ -62,6 +68,68 @@ def test_missing_executable_fails_static_run_even_when_others_pass(
 
     assert verify_module._run_static({}) == 1
     assert set(missing_architecture_tool) == static
+
+
+def test_static_reports_failure_before_slow_gate_finishes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Report the completed failure live, but choose the final code in registry order."""
+    static = [name for name in verify_module._CHECKS if name not in {"lock", "tests"}]
+    slow, fast = static[:2]
+    diagnostic = "settings.toml: unexpected closing bracket"
+    slow_started = threading.Event()
+    published = threading.Event()
+    reported_while_running = False
+    ran: list[str] = []
+
+    class Console(io.BytesIO):
+        def write(self, data: Buffer, /) -> int:
+            count = super().write(data)
+            text = self.getvalue().decode()
+            failed = "fail" in text.casefold() or re.search(r"\b23\b", text)
+            if failed and all(part in text for part in (fast, diagnostic)):
+                published.set()
+            return count
+
+    def run_gate(
+        name: str, resolved: list[str], env: dict[str, str], *, capture: bool
+    ) -> tuple[int, str]:
+        nonlocal reported_while_running
+        ran.append(name)
+        if name == slow:
+            slow_started.set()
+            # Only a published diagnostic releases this gate on the passing path.
+            reported_while_running = published.wait(timeout=_DEADLOCK_GUARD_SECONDS)
+            return 7, "earlier registry entry also failed\n"
+        if name == fast:
+            assert slow_started.wait(timeout=_DEADLOCK_GUARD_SECONDS), (
+                f"{slow} never started"
+            )
+            return 23, f"{diagnostic}\n"
+        return 0, ""
+
+    console = Console()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(console, encoding="utf-8"))
+    monkeypatch.setattr(
+        sys, "stderr", io.TextIOWrapper(console, encoding="utf-8", line_buffering=True)
+    )
+    monkeypatch.setattr(sys, "argv", ["verify.py", "static"])
+    monkeypatch.setattr(verify_module, "hold_workload", nullcontext)
+    monkeypatch.setattr(verify_module, "_WORKERS", 2)
+    monkeypatch.setattr(verify_module.shutil, "which", lambda name: name)
+    monkeypatch.setattr(verify_module, "_run_gate", run_gate)
+
+    assert verify_module.main() == 7, (
+        "registry order, not completion order, selects the exit code"
+    )
+    assert sorted(ran) == sorted(static), "every static gate must run exactly once"
+    summary = console.getvalue().decode().split("Summary:", 1)[1]
+    rows = re.findall(r"^  (\S+)\s+(pass|FAIL \(\d+\))", summary, re.MULTILINE)
+    statuses = {slow: "FAIL (7)", fast: "FAIL (23)"}
+    assert rows == [(name, statuses.get(name, "pass")) for name in static]
+    assert reported_while_running, (
+        f"{fast} failure and diagnostic {diagnostic!r} were not visible while {slow} was running"
+    )
 
 
 def test_captured_gate_records_missing_executable_as_error(

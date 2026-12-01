@@ -56,7 +56,7 @@ procedure instead of restating it.
 
 - [VS Code customization overview](https://code.visualstudio.com/docs/agent-customization/overview)
 - [VS Code prompt files](https://code.visualstudio.com/docs/agent-customization/prompt-files)
-- [VS Code custom instructions](https://code.visualstudio.com/docs/copilot/customization/custom-instructions)
+- [VS Code custom instructions](https://code.visualstudio.com/docs/agent-customization/custom-instructions)
 - [Claude Code memory and rules](https://code.claude.com/docs/en/memory)
 - [Claude Code skills](https://code.claude.com/docs/en/skills)
 - [Claude Code subagents](https://code.claude.com/docs/en/sub-agents)

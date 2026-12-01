@@ -26,7 +26,7 @@ from scripts.checks.governance.delivery import (
     delivery_workflow,
     deploy_findings,
 )
-from scripts.checks.governance.inputs import load_workflow
+from scripts.checks.governance.inputs import child_list, load_workflow
 from scripts.checks.governance.release import (
     RELEASE_WORKFLOW,
     VERIFY_CALL,
@@ -41,6 +41,8 @@ if TYPE_CHECKING:
 # delivery-* (reusable consumer interface).
 _CODEQL_WORKFLOW = "security-codeql.yml"
 _SCORECARD_WORKFLOW = "security-scorecard.yml"
+_DEPENDABOT_AUTOMERGE_WORKFLOW = "dependabot-auto-merge.yml"
+_CI_NAME = "Toolkit CI"
 _CONTRACTS = {
     CI_WORKFLOW: ci_findings,
     PR_TITLE_WORKFLOW: pr_title_findings,
@@ -56,6 +58,7 @@ _WORKFLOWS = {
     _CODEQL_WORKFLOW,
     _SCORECARD_WORKFLOW,
     PR_TITLE_WORKFLOW,
+    _DEPENDABOT_AUTOMERGE_WORKFLOW,
 } | DELIVERY_WORKFLOWS
 _REUSABLE = {
     CI_WORKFLOW: AUDIT_CALL,
@@ -78,6 +81,14 @@ _PERMISSIONS = {
         "actions": "read",
         "id-token": "write",
         "security-events": "write",
+    },
+    (_DEPENDABOT_AUTOMERGE_WORKFLOW, "enable"): {
+        "contents": "write",
+        "pull-requests": "write",
+    },
+    (_DEPENDABOT_AUTOMERGE_WORKFLOW, "inspect"): {
+        "contents": "read",
+        "pull-requests": "read",
     },
     # Preflight reads environment protection rules; preview and apply use Azure OIDC.
     (DEPLOY_WORKFLOW, "preflight"): {"contents": "read", "actions": "read"},
@@ -156,6 +167,8 @@ def _root_findings(
         findings.append(f"{name}: pull_request_target is not an approved trigger")
     if raw.get("permissions") != {"contents": "read"}:
         findings.append(f"{name}: root permissions must be contents: read only")
+    if name == CI_WORKFLOW and raw.get("name") != _CI_NAME:
+        findings.append(f"{name}: the Dependabot follow-up listens for {_CI_NAME}")
     return findings
 
 
@@ -174,8 +187,100 @@ def _workflow_specific(
     """
     if name in DELIVERY_WORKFLOWS:
         return delivery_workflow(name, triggers)
+    if name == _DEPENDABOT_AUTOMERGE_WORKFLOW:
+        return _dependabot_automerge_findings(triggers, jobs)
     contract = _CONTRACTS.get(name)
     return [] if contract is None else contract(triggers, jobs)
+
+
+_AUTOMERGE_JOB_IF = (
+    "github.event.repository.visibility == 'public' && "
+    "github.event.workflow_run.conclusion == 'success' && "
+    "github.event.workflow_run.event == 'pull_request' && "
+    "github.event.workflow_run.head_repository.full_name == github.repository && "
+    "startsWith(github.event.workflow_run.head_branch, 'dependabot/') && "
+    "github.event.workflow_run.pull_requests[0].number && "
+    "!github.event.workflow_run.pull_requests[1]"
+)
+_API_ENV = {
+    "GH_TOKEN": "${{ github.token }}",
+    "PR_NUMBER": "${{ github.event.workflow_run.pull_requests[0].number }}",
+}
+_TESTED_ENV = {"TESTED_SHA": "${{ github.event.workflow_run.head_sha }}"}
+_TARGET_STEP = {
+    "name": "Recheck the target after the runner wait",
+    "id": "target",
+    "env": _API_ENV,
+    "run": (
+        'gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" '
+        """--jq 'select(.base.ref == "main" and .base.repo.visibility == "public") | "eligible=true"' """
+        '>> "$GITHUB_OUTPUT"'
+    ),
+}
+_AUTOMERGE_STEP = {
+    "name": "Request squash auto-merge for the tested commit",
+    "if": "steps.target.outputs.eligible == 'true'",
+    "env": _API_ENV | _TESTED_ENV,
+    "run": 'gh pr merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --auto --squash --match-head-commit "$TESTED_SHA"',
+}
+
+
+def _inspection_steps(steps: list[object]) -> bool:
+    """Keep live PR metadata and the CI head bound to the tested decision step."""
+    match steps:
+        case [
+            {"name": _, "env": fetch_env, "run": str()} as fetch,
+            {
+                "id": "select",
+                "shell": "python",
+                "env": tested_env,
+                "run": str(),
+            } as select,
+        ]:
+            return (
+                set(fetch) == {"name", "env", "run"}
+                and set(select) == {"id", "shell", "env", "run"}
+                and fetch_env == _API_ENV
+                and tested_env == _TESTED_ENV
+            )
+        case _:
+            return False
+
+
+def _dependabot_automerge_findings(
+    triggers: dict[str, object], jobs: dict[str, object]
+) -> list[str]:
+    """Keep the privileged follow-up workflow narrowly scoped and code-free."""
+    inspect = jobs.get("inspect")
+    job = jobs.get("enable")
+    findings: list[str] = []
+    if triggers != {"workflow_run": {"workflows": [_CI_NAME], "types": ["completed"]}}:
+        findings.append(
+            f"{_DEPENDABOT_AUTOMERGE_WORKFLOW}: only completed Toolkit CI runs may trigger"
+        )
+    if (
+        set(jobs) != {"enable", "inspect"}
+        or not is_json_object(inspect)
+        or inspect.get("if") != _AUTOMERGE_JOB_IF
+        or inspect.get("outputs")
+        != {"eligible": "${{ steps.select.outputs.eligible }}"}
+        or inspect.get("runs-on") != "ubuntu-24.04"
+        or not _inspection_steps(child_list(inspect, "steps"))
+        or job
+        != {
+            "needs": "inspect",
+            "if": "needs.inspect.outputs.eligible == 'true'",
+            "runs-on": "ubuntu-24.04",
+            "timeout-minutes": "5",
+            "permissions": _PERMISSIONS[(_DEPENDABOT_AUTOMERGE_WORKFLOW, "enable")],
+            "steps": [_TARGET_STEP, _AUTOMERGE_STEP],
+        }
+    ):
+        findings.append(
+            f"{_DEPENDABOT_AUTOMERGE_WORKFLOW}: privileged auto-merge must verify "
+            "the successful CI head and Dependabot PR without checking out code"
+        )
+    return findings
 
 
 def _workflow(root: Path, name: str) -> list[str]:

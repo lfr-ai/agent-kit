@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import AbstractContextManager
+from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
@@ -29,6 +30,32 @@ _QUERY_OPTIONS = (
 # tests belong in the slow tier or need fewer process launches. CI fails over budget.
 _FAST_TIERS = ("unit", "property")
 _FAST_TIER_BUDGET_SECONDS = 60.0
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class LiveFailures:
+    """Name failed tests as they finish; pytest still owns the final traceback."""
+
+    terminal: pytest.TerminalReporter
+
+    def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
+        """Print the failing node and phase without expanding passing test output."""
+        if report.failed:
+            self.terminal.write_line(
+                f"FAILED ({report.when}): {report.nodeid}", red=True
+            )
+            self.terminal.flush()
+
+
+def pytest_sessionstart(session: pytest.Session) -> None:
+    """Add live failure names to the controller's compact progress display."""
+    config = session.config
+    terminal = config.pluginmanager.get_plugin("terminalreporter")
+    if hasattr(config, "workerinput"):
+        return
+    compact = config.get_verbosity(pytest.Config.VERBOSITY_TEST_CASES) <= 0
+    if compact and isinstance(terminal, pytest.TerminalReporter):
+        config.pluginmanager.register(LiveFailures(terminal=terminal))
 
 
 class FastTierBudget:

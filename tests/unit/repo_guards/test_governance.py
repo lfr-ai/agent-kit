@@ -20,6 +20,7 @@ _FILES = (
     ".github/workflows/security-dependency-audit.yml",
     ".github/workflows/security-dependency-review.yml",
     ".github/workflows/security-scorecard.yml",
+    ".github/workflows/dependabot-auto-merge.yml",
     ".github/workflows/delivery-python-ci.yml",
     ".github/workflows/delivery-bun-ci.yml",
     ".github/workflows/delivery-bicep-check.yml",
@@ -512,6 +513,7 @@ def test_release_upload_uses_the_verified_flat_stage(governed_root: Path) -> Non
         ),
         ("main.json", '{ "type": "required_linear_history" },', ""),
         ("main.json", '"Conventional pull request title"', '"title"'),
+        ("main.json", '"Dependency changes"', '"Optional dependency review"'),
         ("main.json", '"review_on_push": true', '"review_on_push": false'),
         (
             "main.json",
@@ -619,6 +621,29 @@ def test_dependency_review_runs_only_on_pull_requests(
     )
 
     assert any("dependency review" in item for item in check(governed_root))
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("name: Dependency changes", "name: Changes"),
+        ("if: github.event.repository.visibility == 'public'", "if: false"),
+        (
+            "      - uses: actions/dependency-review-action@",
+            "      - continue-on-error: true\n        uses: actions/dependency-review-action@",
+        ),
+    ],
+)
+def test_dependency_review_produces_the_required_check(
+    governed_root: Path, before: str, after: str
+) -> None:
+    """A missing, skipped or advisory producer cannot protect a required status."""
+    path = governed_root / ".github/workflows/security-dependency-review.yml"
+    text = path.read_text(encoding="utf-8")
+    assert before in text
+    path.write_text(text.replace(before, after), encoding="utf-8")
+
+    assert any("Dependency changes" in item for item in check(governed_root))
 
 
 _REVIEW_SCOPES = "fail-on-scopes: runtime, development, unknown"
@@ -1060,3 +1085,165 @@ def test_every_step_job_declares_a_timeout(governed_root: Path) -> None:
     path.write_text(text.replace(marker, "", 1), encoding="utf-8")
 
     assert any("explicit timeout" in item for item in check(governed_root))
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ('workflows: ["Toolkit CI"]', 'workflows: ["Other workflow"]'),
+        ("types: [completed]", "types: [requested]"),
+        (
+            "github.event.workflow_run.conclusion == 'success'",
+            "github.event.workflow_run.conclusion == 'failure'",
+        ),
+        ("if: needs.inspect.outputs.eligible == 'true'", "if: always()"),
+        ("TESTED_SHA: ${{ github.event.workflow_run.head_sha }}", "TESTED_SHA: latest"),
+        (
+            "PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}",
+            "PR_NUMBER: 1",
+        ),
+        (
+            "pull-requests: write",
+            "pull-requests: read",
+        ),
+        (
+            '--match-head-commit "$TESTED_SHA"',
+            "--admin",
+        ),
+    ],
+)
+def test_dependabot_auto_merge_stays_after_verified_ci_and_scoped(
+    governed_root: Path, before: str, after: str
+) -> None:
+    """Only verified Dependabot PRs may receive the narrowly-scoped write token."""
+    path = governed_root / ".github/workflows/dependabot-auto-merge.yml"
+    text = path.read_text(encoding="utf-8")
+    assert before in text
+    path.write_text(text.replace(before, after, 1), encoding="utf-8")
+
+    assert any("dependabot-auto-merge.yml:" in item for item in check(governed_root))
+
+
+def test_dependabot_auto_merge_must_not_checkout_or_run_pr_code(
+    governed_root: Path,
+) -> None:
+    """Privileged follow-up runs cannot execute an untrusted pull request."""
+    path = governed_root / ".github/workflows/dependabot-auto-merge.yml"
+    text = path.read_text(encoding="utf-8")
+    marker = "    steps:\n"
+    assert marker in text
+    path.write_text(
+        text.replace(
+            marker,
+            marker
+            + "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n",
+            1,
+        ),
+        encoding="utf-8",
+    )
+
+    assert any("without checking out code" in item for item in check(governed_root))
+
+
+def test_dependabot_trigger_requires_the_named_ci_producer(governed_root: Path) -> None:
+    """Renaming the upstream workflow must not silently disable the follow-up."""
+    path = governed_root / ".github/workflows/toolkit-ci.yml"
+    text = path.read_text(encoding="utf-8")
+    path.write_text(
+        text.replace("name: Toolkit CI\n", "name: Build\n", 1), encoding="utf-8"
+    )
+    assert any(
+        "Toolkit CI" in item and "toolkit-ci.yml" in item
+        for item in check(governed_root)
+    )
+
+
+def test_dependabot_merge_cannot_ignore_a_changed_target(governed_root: Path) -> None:
+    """The write job must not submit an unconditional request after the read job."""
+    path = governed_root / ".github/workflows/dependabot-auto-merge.yml"
+    text = path.read_text(encoding="utf-8")
+    path.write_text(
+        text.replace("        if: steps.target.outputs.eligible == 'true'\n", ""),
+        encoding="utf-8",
+    )
+    assert any("dependabot-auto-merge.yml:" in item for item in check(governed_root))
+
+
+@pytest.mark.parametrize(
+    ("case", "eligible", "configuration_error"),
+    [
+        ("ready", True, False),
+        ("human", False, False),
+        ("fork", False, False),
+        ("private", False, False),
+        ("wrong-base", False, False),
+        ("new-head", False, False),
+        ("draft", False, False),
+        ("already-enabled", False, False),
+        ("missing-review-rule", False, True),
+        ("unbound-review-rule", False, True),
+    ],
+)
+def test_dependabot_selection_against_live_metadata(
+    tmp_path: Path, case: str, *, eligible: bool, configuration_error: bool
+) -> None:
+    """Run the workflow decision with synthetic API responses, not a second implementation."""
+    path = _SOURCE / ".github/workflows/dependabot-auto-merge.yml"
+    steps = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]["inspect"]["steps"]
+    script = next(step["run"] for step in steps if step.get("id") == "select")
+    repository = "example/kit"
+    sha = "a" * 40
+    pull = {
+        "state": "open",
+        "draft": case == "draft",
+        "auto_merge": {} if case == "already-enabled" else None,
+        "user": {"login": "maintainer" if case == "human" else "dependabot[bot]"},
+        "head": {
+            "repo": {"full_name": "other/kit" if case == "fork" else repository},
+            "ref": "dependabot/uv/package",
+            "sha": "new" if case == "new-head" else sha,
+        },
+        "base": {
+            "repo": {
+                "full_name": repository,
+                "visibility": "private" if case == "private" else "public",
+            },
+            "ref": "dev" if case == "wrong-base" else "main",
+        },
+    }
+    checks = [
+        {
+            "context": "Dependency changes",
+            "integration_id": None if case == "unbound-review-rule" else 15368,
+        }
+    ]
+    rules = {
+        "type": "required_status_checks",
+        "parameters": {"required_status_checks": checks},
+    }
+    (tmp_path / "pr.json").write_text(json.dumps(pull), encoding="utf-8")
+    (tmp_path / "rules.json").write_text(
+        json.dumps([[], [] if case == "missing-review-rule" else [rules]]),
+        encoding="utf-8",
+    )
+    output = tmp_path / "github-output"
+    output.touch()
+    result = subprocess.run(  # noqa: S603 - fixed interpreter and checked-in decision step
+        [sys.executable, "-I", "-c", script],
+        env={
+            **{key: os.environ[key] for key in ("SYSTEMROOT",) if key in os.environ},
+            "GITHUB_REPOSITORY": repository,
+            "TESTED_SHA": sha,
+            "GITHUB_OUTPUT": str(output),
+            "RUNNER_TEMP": str(tmp_path),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == int(configuration_error), result.stderr
+    if configuration_error:
+        assert "Require the GitHub Actions 'Dependency changes' status" in result.stderr
+    assert output.read_text(encoding="utf-8").splitlines() == (
+        ["eligible=true"] if eligible else []
+    )

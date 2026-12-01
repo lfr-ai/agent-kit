@@ -1,0 +1,91 @@
+name: Dependabot auto-merge
+
+on:
+  workflow_run: # zizmor: ignore[dangerous-triggers] metadata only; neither job checks out code or reads artifacts.
+    workflows: ["Toolkit CI"]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    if: >-
+      github.event.repository.visibility == 'public' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      startsWith(github.event.workflow_run.head_branch, 'dependabot/') &&
+      github.event.workflow_run.pull_requests[0].number &&
+      !github.event.workflow_run.pull_requests[1]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      eligible: ${{ steps.select.outputs.eligible }}
+    steps:
+      - name: Read current pull request and active main rules
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" > "$RUNNER_TEMP/pr.json"
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/rules/branches/main" > "$RUNNER_TEMP/rules.json"
+      - id: select
+        shell: python
+        env:
+          TESTED_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          import json, os
+          from pathlib import Path
+
+          temp = Path(os.environ["RUNNER_TEMP"])
+          pr = json.loads((temp / "pr.json").read_bytes())
+          repository = os.environ["GITHUB_REPOSITORY"]
+          eligible = (
+              pr["user"]["login"] == "dependabot[bot]" and pr["state"] == "open"
+              and not pr["draft"] and pr["auto_merge"] is None
+              and pr["base"]["repo"]["visibility"] == "public"
+              and pr["base"]["repo"]["full_name"] == pr["head"]["repo"]["full_name"] == repository
+              and pr["base"]["ref"] == "main" and pr["head"]["ref"].startswith("dependabot/")
+              and pr["head"]["sha"] == os.environ["TESTED_SHA"]
+          )
+          if eligible:
+              pages = json.loads((temp / "rules.json").read_bytes())
+              protected = any(
+                  check["context"] == "Dependency changes" and check.get("integration_id") == 15368
+                  for page in pages for rule in page if rule["type"] == "required_status_checks"
+                  for check in rule["parameters"]["required_status_checks"]
+              )
+              if not protected:
+                  raise SystemExit("Require the GitHub Actions 'Dependency changes' status on main before auto-merge.")
+              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+                  print("eligible=true", file=output)
+
+  enable:
+    needs: inspect
+    if: needs.inspect.outputs.eligible == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Recheck the target after the runner wait
+        id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
+        run: >-
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER"
+          --jq 'select(.base.ref == "main" and .base.repo.visibility == "public") | "eligible=true"'
+          >> "$GITHUB_OUTPUT"
+      - name: Request squash auto-merge for the tested commit
+        if: steps.target.outputs.eligible == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
+          TESTED_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: gh pr merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --auto --squash --match-head-commit "$TESTED_SHA"

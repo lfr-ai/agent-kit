@@ -127,7 +127,7 @@ native agent files only.
 - [Anthropic: effective context engineering for AI agents](https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents)
 - [Agent Skills specification](https://agentskills.io/specification)
 - [VS Code customization overview](https://code.visualstudio.com/docs/agent-customization/overview)
-- [VS Code custom instructions](https://code.visualstudio.com/docs/copilot/customization/custom-instructions)
+- [VS Code custom instructions](https://code.visualstudio.com/docs/agent-customization/custom-instructions)
 - [VS Code agent skills](https://code.visualstudio.com/docs/agent-customization/agent-skills)
 - [Claude Code memory and rules](https://code.claude.com/docs/en/memory)
 - [Claude Code skills](https://code.claude.com/docs/en/skills)

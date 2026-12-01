@@ -32,7 +32,8 @@
         "strict_required_status_checks_policy": true,
         "required_status_checks": [
           { "context": "Required toolkit checks" },
-          { "context": "Conventional pull request title" }
+          { "context": "Conventional pull request title" },
+          { "context": "Dependency changes", "integration_id": 15368 }
         ]
       }
     },
