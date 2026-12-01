@@ -1,4 +1,10 @@
-"""Importable rulesets for the default branch and release tags."""
+"""Importable rulesets for the default branch and release tags.
+
+GitHub never counts an author's approval of their own pull request, so a sole
+maintainer splits ``main`` in two: ``main.json`` requires code-owner approval and
+lets the admin role bypass it by pull request, while ``main-checks.json`` holds
+checks and history rules that nobody bypasses.
+"""
 
 from __future__ import annotations
 
@@ -25,13 +31,16 @@ _RULESET_RULES = {
     "main.json": _RulesetContract(
         target="branch",
         include=["~DEFAULT_BRANCH"],
+        required=frozenset({"copilot_code_review", "pull_request"}),
+    ),
+    "main-checks.json": _RulesetContract(
+        target="branch",
+        include=["~DEFAULT_BRANCH"],
         required=frozenset(
             {
                 "code_scanning",
-                "copilot_code_review",
                 "deletion",
                 "non_fast_forward",
-                "pull_request",
                 "required_linear_history",
                 "required_status_checks",
             }
@@ -59,8 +68,8 @@ _CODE_SCANNING_TOOLS = [
     }
 ]
 _COPILOT_REVIEW = {"review_draft_pull_requests": False, "review_on_push": True}
-# Pull-request-only bypass covers the entire main ruleset, including status checks,
-# not just approval. It does not authorize direct pushes; agents use a write role.
+# The admin bypass merges the sole maintainer's own pull requests without approval.
+# It covers only the review ruleset, never checks, and never direct pushes.
 _ADMIN_ROLE_ID = 5
 _BYPASS_ACTORS = {
     "main.json": [
@@ -70,6 +79,7 @@ _BYPASS_ACTORS = {
             "bypass_mode": "pull_request",
         }
     ],
+    "main-checks.json": [],
     "release-tags.json": [],
 }
 _PULL_REQUEST_GUARDS = (
@@ -110,7 +120,9 @@ def _ruleset(root: Path, name: str) -> list[str]:
             f"rulesets/{name}: rule inventory must contain each reviewed type exactly once"
         )
     if name == "main.json":
-        findings.extend(_main_ruleset_parameters(typed))
+        findings.extend(_main_review_parameters(typed))
+    elif name == "main-checks.json":
+        findings.extend(_main_check_parameters(typed))
     return findings
 
 
@@ -159,30 +171,38 @@ def _review_parameter_findings(parameters: object) -> list[str]:
     return findings
 
 
-def _main_ruleset_parameters(rules: dict[str, object]) -> list[str]:
-    """Check review and status-check parameters of the default-branch ruleset."""
+def _main_review_parameters(rules: dict[str, object]) -> list[str]:
+    """Check review parameters of the default-branch review ruleset."""
     findings = _review_parameter_findings(
         child_value(rules.get("pull_request"), "parameters")
     )
+    if child_value(rules.get("copilot_code_review"), "parameters") != _COPILOT_REVIEW:
+        findings.append(
+            "rulesets/main.json: Copilot reviews every push to a ready pull request"
+        )
+    return findings
+
+
+def _main_check_parameters(rules: dict[str, object]) -> list[str]:
+    """Check status-check and code-scanning parameters of the no-bypass ruleset."""
+    findings: list[str] = []
     status_parameters = child_value(rules.get("required_status_checks"), "parameters")
     checks = child_value(status_parameters, "required_status_checks")
     if checks != _REQUIRED_CHECKS:
         findings.append(
-            "rulesets/main.json: require CI, PR title and the GitHub Actions dependency review"
+            "rulesets/main-checks.json: require CI, PR title and the GitHub Actions dependency review"
         )
     if (
         not is_json_object(status_parameters)
         or status_parameters.get("strict_required_status_checks_policy") is not True
     ):
-        findings.append("rulesets/main.json: required status checks must be strict")
+        findings.append(
+            "rulesets/main-checks.json: required status checks must be strict"
+        )
     scanning = child_value(rules.get("code_scanning"), "parameters")
     if child_value(scanning, "code_scanning_tools") != _CODE_SCANNING_TOOLS:
         findings.append(
-            "rulesets/main.json: CodeQL must block errors and high security alerts"
-        )
-    if child_value(rules.get("copilot_code_review"), "parameters") != _COPILOT_REVIEW:
-        findings.append(
-            "rulesets/main.json: Copilot reviews every push to a ready pull request"
+            "rulesets/main-checks.json: CodeQL must block errors and high security alerts"
         )
     return findings
 

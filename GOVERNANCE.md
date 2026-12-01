@@ -20,8 +20,11 @@ Maintainers decide unresolved technical questions and record durable decisions.
 - Require code-owner review for owned changes; protect CODEOWNERS itself.
 - Dismiss stale approvals after new changes and resolve review conversations.
 - Avoid approving and releasing one's own change without a second reviewer.
-- A sole-maintainer project cannot provide independent review until a second
-  trusted maintainer is added; document the temporary limitation.
+- A sole-maintainer project cannot provide independent review of its own
+  changes. Here the maintainer merges own PRs through a review-only admin
+  bypass and approves others' PRs instead of bypassing; non-admin merges need
+  code-owner approval and nobody bypasses required checks. Remove the bypass
+  once a second maintainer exists.
 
 ## Repository
 

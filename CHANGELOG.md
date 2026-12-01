@@ -134,6 +134,12 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Split `main` rulesets:** `main.json` keeps review rules and the admin
+  pull-request bypass; the new `main-checks.json` holds checks, CodeQL and
+  history rules with no bypass, so admin merges still wait for green checks.
+- **Rate-limit reset:** the in-memory store no longer reports `t=61` for a
+  60-second window at large monotonic clock values.
+
 - **Split CI identities (breaking):** deployment and image push use separate
   least-privilege identities everywhere. GitHub environments set
   `AZURE_DEPLOY_CLIENT_ID` and `AZURE_IMAGE_CLIENT_ID` (emitted by
@@ -184,8 +190,8 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   scans. Smoke tests cover every portable package in budget-compliant selections.
 - **Role models:** native roles inherit the caller's model instead of pinning
   models that a host may not provide.
-- **Solo-maintainer reviews:** the committed default-branch ruleset permits an
-  admin bypass through pull requests only. Applying it remains an operator step.
+- **Solo-maintainer reviews:** the committed default-branch review ruleset
+  permits an admin bypass through pull requests only; checks have no bypass. Applying it remains an operator step.
 - **Build backend:** both Python packages build with uv's dependency-free
   `uv_build` backend, pinned with the CI uv, instead of Hatchling plus a
   five-package build constraint. The root sdist now ships only its package
