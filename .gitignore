@@ -28,7 +28,6 @@ dist/
 # catch shards from runs that override that path or are interrupted.
 .coverage
 .coverage.*
-.lycheecache
 node_modules/
 *.log
 

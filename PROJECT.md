@@ -55,7 +55,7 @@ Development loop, cheapest first:
   with branch coverage. It does not update outputs or synchronize dependencies.
   With a current lock it needs no network (`uv lock --check --offline` passes);
   after a `pyproject.toml` change, uv may need the package index to resolve.
-  It does not run markdownlint, CSpell, yamllint or lychee: those are Git hooks,
+  It does not run markdownlint, CSpell or yamllint: those are Git hooks,
   run in CI through `pre-commit run --all-files`. Provision the reviewed
   environment with `task bootstrap` first.
 - `task verify -- dependencies`: network audit of the locked dependencies before
@@ -99,13 +99,13 @@ Development loop, cheapest first:
   [pytest.ini](pytest.ini), [.coveragerc](.coveragerc), [tox.ini](tox.ini),
   [.cz.toml](.cz.toml) (commitizen), [.yamllint.yaml](.yamllint.yaml),
   [.markdownlint-cli2.yaml](.markdownlint-cli2.yaml), [cspell.json](cspell.json),
-  [lychee.toml](lychee.toml), [.jscpd.json](.jscpd.json),
+  [.jscpd.json](.jscpd.json),
   [package.json](package.json) with [bun.lock](bun.lock) and
   [bunfig.toml](bunfig.toml) (locked JavaScript tooling), and
   [.secrets.baseline](.secrets.baseline) (detect-secrets).
 - `task precommit`: pre-commit-stage hooks on all files (requires a git repository
-  and Node.js for upstream Node hooks). Duplication (Bun) and link (Docker,
-  network) checks run at pre-push and in CI.
+  and Node.js for upstream Node hooks). The duplication check (Bun) runs at
+  pre-push and in CI.
 - `task commit`: Conventional Commits; `uv run --locked cz bump --dry-run --yes`
   previews the next version without changing files.
 - Versioning, release builds and operator publication (`task version:preview`,

@@ -388,8 +388,6 @@ loglevel
 logreport
 longpaths
 Lowenstein
-lycheecache
-lycheeverse
 MADR
 MAGLEV
 makespec

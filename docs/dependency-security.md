@@ -113,7 +113,7 @@ and compound license expression. A new finding requires fresh evidence.
 | New vulnerable or unlicensed package in a PR | Dependency review fails on any severity in runtime, development, and unknown scopes, with an SPDX allowlist | Public pull requests |
 | Advisory published after merge | Scheduled dependency audit; Dependabot security updates are grouped and never delayed by cooldowns | GitHub |
 | Freshly published malicious release | Dependabot cooldowns delay version updates by 14 days; zizmor enforces the minimum | GitHub, pre-commit and CI |
-| Moved tags | Actions pinned to full SHAs, hook repositories frozen to commits, the link-check image pinned by digest, and same-repository workflows called with `$/` | Governance and hook regressions |
+| Moved tags | Actions pinned to full SHAs, hook repositories frozen to commits, and same-repository workflows called with `$/` | Governance and hook regressions |
 | Unsafe workflow patterns | zizmor, actionlint, and the governance gate | Pre-commit and CI |
 | Hallucinated or malicious package installed by an agent | Claude Code denies literal installer and package-runner commands; VS Code Local rules ask for named commands, while Copilot requires User-level rules and can approve commands before evaluating them; the shared policy forbids ad-hoc installs | Native agent settings and active shared hook |
 
@@ -189,7 +189,6 @@ is the shared [check_pins.py](../packages/shared/.apm/skills/kit-verify-change/a
 | GitHub Actions | Full commit SHA with version comment; same-repository calls use `$/` | Dependabot `github-actions` |
 | pre-commit hooks | Full commit SHA with `# frozen:` comment | Dependabot `pre-commit` |
 | Hook toolchains | Exact `language_version` (Go `1.27.3` for actionlint) | Manual review |
-| Link-check image | Tag plus `@sha256` digest | Manual review |
 | Dev container base image | Digest in [.devcontainer/Dockerfile](../.devcontainer/Dockerfile) | Dependabot `docker` |
 | Dev container features | Digest and integrity in `devcontainer-lock.json`; exact tool versions | Dependabot `devcontainers` |
 | CI tool installers | Exact uv, Bun and Codecov CLI versions; fixed runner images | Manual review |
