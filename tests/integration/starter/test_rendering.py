@@ -14,7 +14,7 @@ from tests.integration.starter.rendering import Renders, build_once
 import yaml
 
 _COMMIT = "1234567890abcdef1234567890abcdef12345678"
-_REVIEWED_TYPECHECKER = "ty==0.0.85"
+_REVIEWED_TYPECHECKER = "ty==0.0.104"
 
 type _Change = Callable[[Path], None]
 
