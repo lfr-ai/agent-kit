@@ -45,7 +45,6 @@ _ROOT_CONFIGURATION_FILES = frozenset(
         "catalog.json",
         "cspell.json",
         "license-allowlist.json",
-        "lychee.toml",
         "package.json",
         "pyproject.toml",
         "ruff.toml",

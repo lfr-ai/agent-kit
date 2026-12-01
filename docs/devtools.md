@@ -92,7 +92,7 @@ Notes:
 SHAs, image digests and stages: **pre-commit** by default for fast
 file-scoped checks, **pre-push** for one `toolkit-static` hook running
 `scripts/verify.py static` (every read-only gate, including ty, import
-contracts and pins; as many at once as test workers) plus duplication and links,
+contracts and pins; as many at once as test workers) plus duplication,
 **commit-msg** for Commitizen, no manual stage. CI runs both stages on every
 file. Its pre-commit stage skips `no-commit-to-branch`, `uv-lock`,
 `dependency-audit` and `dependency-licenses`, which guard local commits or run
@@ -115,8 +115,7 @@ install the pre-push hook. Local hooks reuse the bootstrapped environment
 | --- | --- |
 | Node.js | Needed for upstream Node hooks managed by pre-commit |
 | Bun | Runs locked jscpd with `bun run --bun jscpd`; bootstrap uses `bun install --frozen-lockfile`; [bunfig.toml](../bunfig.toml) disables lifecycle scripts; CI's pin is in [toolkit-ci.yml](../.github/workflows/toolkit-ci.yml) |
-| Docker engine | Needed by the `lychee-docker` link hook; Container Tools does not provide it. When the daemon is stopped, run `docker desktop start` (then `docker info`) instead of skipping the hook |
-| Network | Link checks |
+| Network | Dependency audit and package resolution |
 
 On Windows, `task bootstrap` refuses a `uv` that resolves to a `.bat`/`.cmd`
 version-manager shim (for example pyenv-win's, left by `pip install uv`): each
@@ -137,8 +136,7 @@ canonical source and regenerate with its owner; never edit attested output.
 - yamllint, Import Linter and CSpell use native discovery. Hook `args` replace
   upstream arguments: a CSpell override of only `--cache` would drop
   `--gitignore --files`.
-- jscpd reads [.jscpd.json](../.jscpd.json); lychee reads [lychee.toml](../lychee.toml).
-  Lychee's hook manifest names an older image; review both on updates.
+- jscpd reads [.jscpd.json](../.jscpd.json); review it on updates.
 - [ruff.toml](../ruff.toml) owns formatter, complexity and lint limits; Ruff and
   ty infer the Python target from `requires-python`. Use postponed annotations, stream writes instead of `print`, and
   stdlib-only PEP 723 asset scripts (`dependencies = []`). `T201` and `INP001`
@@ -148,8 +146,9 @@ canonical source and regenerate with its owner; never edit attested output.
   baselines, stage restrictions, pins and least-privilege permissions are
   policy; do not remove them to shorten a command.
 
-Lychee accepts HTTP 403/429, so success does not prove content. The offline docs
-gate checks local files, not external links or anchors.
+The offline docs gate checks local files, not external links or anchors, and no
+tool checks external links automatically: third-party hosts time out at random
+and made CI unreliable. Check an external link by hand when you add one.
 
 ### Lint policy versus audit discovery
 
@@ -247,13 +246,12 @@ a failed required acceptance check. Ruff checks unused `noqa` directives too.
 
 Configuration exclusions follow the same rule. Strict JSON cannot carry
 comments, so the rationale for these settings is recorded here.
-CSpell, jscpd, lychee, markdownlint-cli2, Ruff and ty honor `.gitignore`, so
+CSpell, jscpd, markdownlint-cli2, Ruff and ty honor `.gitignore`, so
 their exclusions list only tracked paths.
 
 | Configuration | Exception and reason |
 | --- | --- |
 | [cspell.json](../cspell.json) | `useGitignore` skips ignored dependencies, caches and reports. CSpell's default dictionaries (including companies, softwareTerms, public-licenses and filetypes) stay active; the file adds bash, django, powershell, python and the project word list. Word lists, generated projections and locks are not authored prose. Regexes skip literal newline/tab escapes before a word, Unicode and URL percent escapes, color codes and regex character classes such as `[Ss]ecret`. Only in `git-guard.policy`, skip the `pattern` values because they are executable regex syntax; descriptions and reasons stay checked. |
-| [lychee.toml](../lychee.toml) | Lychee defaults apply except: a result cache, `accept` (which replaces the default, so it restates `100..=103` and `200..=299` and adds 403/429), skipped loopback URLs, template placeholders, generated projections and the historical changelog. |
 | [.jscpd.json](../.jscpd.json) | Generated adapters and projections duplicate canonical code; check authored Python, TypeScript/JavaScript, HCL and Bicep instead. `minLines` filters trivial syntax. No `threshold` is set (jscpd has none by default), so the pre-push `jscpd` hook never fails, and pre-commit prints a hook's output only when it fails, so its report is not shown either. Run `bun run --bun jscpd` to see the report. |
 | [ty.toml](../ty.toml) | Only include roots are configured; ty's default exclusions and `.gitignore` skip caches, environments and build output. `src`, tests, scripts, guards and portable package Python remain checked. |
 | [.coveragerc](../.coveragerc) | coverage.py's default exclusions already skip `if TYPE_CHECKING:` blocks, `...` placeholders and `pragma: no cover`; the file adds only the `__main__` launch guard. Executable implementations and CLI behavior remain test obligations. `[paths]` maps the runtime installed in a temporary directory back to its source. Data goes to `build/coverage/.coverage` and the XML report to `build/coverage/coverage.xml`, which CI uploads. |
@@ -335,8 +333,7 @@ in disposable projects.
 - [pre-commit](https://pre-commit.com/), [hooks v6.0.0](https://github.com/pre-commit/pre-commit-hooks/tree/v6.0.0), [identify](https://github.com/pre-commit/identify)
 - [CSpell hook manifest v10.4.0](https://github.com/streetsidesoftware/cspell-cli/blob/v10.4.0/.pre-commit-hooks.yaml)
 - [Bun run](https://bun.sh/docs/runtime), [Bun lockfile](https://bun.sh/docs/pm/lockfile), [setup-bun](https://github.com/oven-sh/setup-bun/tree/v2.2.0)
-- [jscpd](https://github.com/kucherenko/jscpd/tree/v5.4.1), [lychee
-  configuration](https://github.com/lycheeverse/lychee/blob/lychee-v0.24.2/lychee.example.toml),
+- [jscpd](https://github.com/kucherenko/jscpd/tree/v5.4.1),
   [yamllint](https://yamllint.readthedocs.io/en/stable/configuration.html)
 - [VS Code settings](https://code.visualstudio.com/docs/configure/settings), [JSON and JSONC](https://code.visualstudio.com/docs/languages/json)
 - [Task style guide](https://taskfile.dev/docs/styleguide)

@@ -36,7 +36,7 @@ changes, and regenerate the lock through Dev Containers tooling rather than
 editing digests by hand. Rebuild the container to pick up either kind of change.
 
 The Docker-outside-of-Docker Feature gives container processes access to the
-host's Docker engine for checks such as Lychee. Treat this as a trusted
+host's Docker engine for container-based tooling. Treat this as a trusted
 development environment, not a sandbox for untrusted code.
 
 ## Workspace contract
