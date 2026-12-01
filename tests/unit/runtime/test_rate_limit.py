@@ -209,6 +209,17 @@ def test_memory_store_counts_within_a_window_and_resets_after_it() -> None:
     ]
 
 
+def test_memory_store_reports_the_full_window_at_a_large_clock_value() -> None:
+    clock = Clock()
+    clock.now = 4_194_251.528_590_624_7
+    store = InMemoryRateLimitStore(clock=clock)
+
+    count = asyncio.run(store.hit(key="a", window_seconds=60))
+
+    assert (clock.now + 60) - clock.now > 60
+    assert count == WindowCount(count=1, reset_seconds=60)
+
+
 def test_memory_store_evicts_expired_then_oldest_windows_at_capacity() -> None:
     clock = Clock()
     store = InMemoryRateLimitStore(max_keys=2, clock=clock)
