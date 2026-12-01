@@ -74,7 +74,8 @@ def test_windows_registration_whatif_never_runs_the_registry_write() -> None:
         capture_output=True,
         check=False,
         text=True,
-        timeout=30,
+        # Windows PowerShell startup exceeded 30 s on a loaded xdist CI runner.
+        timeout=120,
     )
 
     assert result.returncode == 0, result.stderr

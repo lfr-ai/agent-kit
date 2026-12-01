@@ -194,10 +194,11 @@ def _main_check_parameters(rules: dict[str, object]) -> list[str]:
         )
     if (
         not is_json_object(status_parameters)
-        or status_parameters.get("strict_required_status_checks_policy") is not True
+        or status_parameters.get("strict_required_status_checks_policy") is not False
     ):
+        # Strict mode re-runs CI after every merge; push CI on main catches skew instead.
         findings.append(
-            "rulesets/main-checks.json: required status checks must be strict"
+            "rulesets/main-checks.json: required status checks must set strict to false"
         )
     scanning = child_value(rules.get("code_scanning"), "parameters")
     if child_value(scanning, "code_scanning_tools") != _CODE_SCANNING_TOOLS:

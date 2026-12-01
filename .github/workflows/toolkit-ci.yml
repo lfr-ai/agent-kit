@@ -32,6 +32,11 @@ jobs:
       matrix:
         os: [ubuntu-24.04, windows-2025]
         python: ["3.13", "3.14"]
+        # PRs run each OS and Python once; main pushes run the full matrix.
+        exclude: >-
+          ${{ fromJSON(github.event_name == 'pull_request'
+          && '[{"os":"ubuntu-24.04","python":"3.14"},{"os":"windows-2025","python":"3.13"}]'
+          || '[]') }}
         # One leg builds, validates and uploads the release and coverage artifacts.
         include:
           - os: ubuntu-24.04
@@ -195,6 +200,11 @@ jobs:
       matrix:
         os: [ubuntu-24.04, windows-2025]
         python: ["3.13", "3.14"]
+        # Opposite pairing to verify, so a PR still smokes each OS and Python.
+        exclude: >-
+          ${{ fromJSON(github.event_name == 'pull_request'
+          && '[{"os":"ubuntu-24.04","python":"3.13"},{"os":"windows-2025","python":"3.14"}]'
+          || '[]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     env:

@@ -125,15 +125,17 @@ merge. Two rulesets target the default branch, and the governance check pins
 both. [rulesets/main.json](../.github/rulesets/main.json) holds review rules
 with the admin role as a pull-request-only bypass.
 [rulesets/main-checks.json](../.github/rulesets/main-checks.json) holds checks
-and history rules with no bypass, so an admin merge still waits for green,
-up-to-date checks.
+and history rules with no bypass, so an admin merge still waits for green
+checks. Checks are not strict: a green PR merges without first re-running CI on
+the latest `main`, because each merge would otherwise restart CI on every open
+PR. Push CI on `main` still runs the full matrix after every merge.
 
 | Rule | Effect |
 | --- | --- |
 | `deletion`, `non_fast_forward` | The branch cannot be deleted or force-pushed |
 | `required_linear_history` | No merge commits on `main` |
 | `pull_request` (review) | Squash merge only; one approval, code-owner review, approval after the last push, stale approvals dismissed, every review thread resolved |
-| `required_status_checks` | CI, conventional PR title and the GitHub Actions `Dependency changes` check must pass on a branch that is up to date with `main` |
+| `required_status_checks` | CI, conventional PR title and the GitHub Actions `Dependency changes` check must pass; the branch need not be up to date with `main` |
 | `code_scanning` | CodeQL results block on any error alert or a high or critical security alert |
 | `copilot_code_review` (review) | Copilot reviews each push to a non-draft PR; a no-op without a Copilot license |
 
@@ -230,13 +232,10 @@ title, which bypasses the local `commit-msg` hook, so CI checks the title with
    that GitHub still waits for outstanding checks and owner approval. It does
    not approve reviews, bypass protections, or resolve conflicts.
 
-**Several open Dependabot PRs:** the ruleset requires an up-to-date branch.
-Dependabot rebases on its weekly run or when a PR conflicts, not as soon as a
-branch falls behind `main`. To proceed sooner after one PR merges, comment
-`@dependabot rebase` on the next one. If the push cleared auto-merge, the new
-CI run requests it for the new head; otherwise the earlier request stays and
-waits for the new checks. Because stale approvals are dismissed, approve it
-again. A merge queue cannot serialize this here; see the merge-queue row.
+**Several open Dependabot PRs:** checks are not strict, so each green, approved
+PR merges without a rebase. Dependabot rebases a PR itself only when it
+conflicts; comment `@dependabot rebase` to force one. Because stale approvals
+are dismissed, approve again after any new push.
 
 Only public repositories qualify: the dependency-review job does not run on
 private or internal repositories. After a successful `Toolkit CI` PR run, a
