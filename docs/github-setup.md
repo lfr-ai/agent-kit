@@ -24,9 +24,9 @@ That command checks ownership and reporting metadata only.
 | Control | Operator action |
 | --- | --- |
 | Default branch | `main` (confirmed 2026-10-21); update scanning filters if it changes |
-| Branch ruleset | [rulesets/main.json](../.github/rulesets/main.json); rules are listed in [main branch ruleset](#main-branch-ruleset). The admin PR bypass covers the whole ruleset, including status checks. Active since 2026-11-20 (`main protection`, id 27711697); the [remediation](#main-branch-ruleset) is still open |
+| Branch rulesets | [rulesets/main.json](../.github/rulesets/main.json) (review, admin PR bypass) and [rulesets/main-checks.json](../.github/rulesets/main-checks.json) (checks and history, no bypass); rules are listed in [main branch rulesets](#main-branch-rulesets). `main protection` (id 27711697) active since 2026-11-20; apply the split with the commands there |
 | Merge methods | Squash only, matching the ruleset; delete head branches on merge. Applied 2026-11-20 with the [settings commands](#repository-settings-and-metadata): squash only, PR title and commit list, auto-merge and branch deletion on |
-| Required checks | The committed ruleset requires `Required toolkit checks`, `Conventional pull request title` and `Dependency changes`; verify the active rules before relying on them |
+| Required checks | [main-checks.json](../.github/rulesets/main-checks.json) requires `Required toolkit checks`, `Conventional pull request title` and `Dependency changes`; verify the active rules before relying on them |
 | Merge queue | Unavailable while this repository is user-owned: GitHub offers it only to organization-owned repositories. Only `toolkit-ci.yml` and `toolkit-pr-title.yml` listen to `merge_group`; verify queue checks before enabling |
 | Dependency review | Runs on PRs to `main`, not in a merge queue. Leave the queue off until every required check has a queue producer |
 | Dependency graph | Enabled for this repository; required for dependency review, not for the lockfile audit |
@@ -42,7 +42,7 @@ That command checks ownership and reporting metadata only.
 | Code scanning | CodeQL and Scorecard succeeded 2026-10-20. Dismiss Scorecard's false positives for `$/` calls and the template's `pip install --no-deps .` |
 | Supply-chain posture | Dependency review and Scorecard run only on public repositories |
 | Coverage, review apps | Install Codecov and CodeRabbit for this repository only; both advisory (below) |
-| Review independence | Non-bypassed agent PRs need owner approval; admin bypass also skips checks (see remediation) |
+| Review independence | Non-admin merges, including Dependabot auto-merge, need your code-owner approval. The admin bypass skips only review and works on any PR, so approve others' PRs instead of using `--admin` |
 | Issue intake | Blank issues disabled; security contact links to the private advisory form |
 | Linked issues | Not enforced. GitHub rulesets have no linked-issue rule; reference issues with a closing keyword such as `Closes #123` in the pull request description. Enforcement would need an extra required check; a solo agent-assisted loop gains little traceability from it. Azure Repos consumers get native work-item-linking and comment-resolution policies in the [branch policy baseline](../packages/delivery/docs/consuming.md#azure-pipelines) |
 
@@ -114,33 +114,38 @@ only once those controls are applied and tested.
 
 | Identity | Role | Can | Cannot |
 | --- | --- | --- | --- |
-| You (`@lfr-ai`) | Admin, code owner | Approve agent PRs; bypass the whole main ruleset via PR, including checks | Directly push to `main` |
+| You (`@lfr-ai`) | Admin, code owner | Approve others' PRs; merge your own PRs through the review bypass | Skip required checks; directly push to `main` |
 | Agent machine account | Write collaborator | Push branches, open PRs, enable auto-merge; create tags unless restricted | Bypass the applied ruleset, change settings, edit workflows without `workflow` scope |
 
-### Main branch ruleset
+### Main branch rulesets
 
-[rulesets/main.json](../.github/rulesets/main.json) targets the default branch;
-the governance check pins these rules.
+GitHub never counts an author's approval of their own pull request, so a single
+ruleset cannot both require approval for others and let the sole maintainer
+merge. Two rulesets target the default branch, and the governance check pins
+both. [rulesets/main.json](../.github/rulesets/main.json) holds review rules
+with the admin role as a pull-request-only bypass.
+[rulesets/main-checks.json](../.github/rulesets/main-checks.json) holds checks
+and history rules with no bypass, so an admin merge still waits for green,
+up-to-date checks.
 
 | Rule | Effect |
 | --- | --- |
 | `deletion`, `non_fast_forward` | The branch cannot be deleted or force-pushed |
 | `required_linear_history` | No merge commits on `main` |
-| `pull_request` | Squash merge only; one approval, code-owner review, approval after the last push, stale approvals dismissed, every review thread resolved |
+| `pull_request` (review) | Squash merge only; one approval, code-owner review, approval after the last push, stale approvals dismissed, every review thread resolved |
 | `required_status_checks` | CI, conventional PR title and the GitHub Actions `Dependency changes` check must pass on a branch that is up to date with `main` |
 | `code_scanning` | CodeQL results block on any error alert or a high or critical security alert |
-| `copilot_code_review` | Copilot reviews each push to a non-draft PR; a no-op without a Copilot license |
+| `copilot_code_review` (review) | Copilot reviews each push to a non-draft PR; a no-op without a Copilot license |
 
-The only bypass is the admin role in `pull_request` mode; the governance check
-rejects any other. Local validation cannot prove server enforcement.
+The only bypass is the admin role in `pull_request` mode on the review ruleset;
+the governance check rejects any other. Local validation cannot prove server
+enforcement.
 [CodeQL](../.github/workflows/security-codeql.yml) has no `merge_group` trigger;
 it runs on pushes and pull requests to `main`, weekly and on demand. Check how
 the code-scanning rule behaves in a merge queue before enabling one.
 
-**Remediation (operator approval needed):** move status checks into a separate
-ruleset with no bypass, or add an independent maintainer and remove the admin
-bypass. Until then, wait for successful checks manually even on admin merges.
-To stop the machine account creating release tags, approve a separate creation
+When a second maintainer joins, remove the admin bypass so your own PRs need
+their approval too. To stop the machine account creating release tags, approve a separate creation
 restriction and test allowed and denied identities. Configure and test the
 `release` environment independently.
 
@@ -151,10 +156,14 @@ restriction and test allowed and denied identities. Configure and test the
 2. On it, create a classic token with only `public_repo` (fine-grained tokens
    cannot contribute as a collaborator) and no `workflow` scope. Set an expiry
    and store it as `GH_TOKEN` in the agent's environment only.
-3. After approving the remediation above, apply the ruleset and PR settings:
+3. Apply both rulesets and the PR settings. Create the checks ruleset first so
+   `main` never loses its checks; on a fresh repository POST `main.json` too
+   instead of the PUT, which renames `main protection` to `main review`:
 
    ```powershell
-   gh api --method POST repos/lfr-ai/agent-kit/rulesets --input .github/rulesets/main.json
+   gh api --method POST repos/lfr-ai/agent-kit/rulesets --input .github/rulesets/main-checks.json
+   gh api --method PUT repos/lfr-ai/agent-kit/rulesets/27711697 --input .github/rulesets/main.json
+   gh api repos/lfr-ai/agent-kit/rules/branches/main --jq '.[].type'
    gh repo edit lfr-ai/agent-kit `
      --enable-squash-merge --squash-merge-commit-message pr-title-commits `
      --enable-merge-commit=false --enable-rebase-merge=false `
@@ -165,10 +174,13 @@ restriction and test allowed and denied identities. Configure and test the
 4. Enable the dependency graph under *Settings > Code security*.
 5. Prove it with the machine token: a push to `main` and a change under
    `.github/workflows` are rejected; an agent PR waits for approval and checks.
-   Test admin PR checks and tag creation too, and record date and result.
+   Confirm an admin merge of your own PR fails while checks are pending, test
+   tag creation, and record date and result.
 
-Daily flow: the agent opens a PR from `fix/<capability>`, you approve, and
-GitHub completes an opted-in merge once all required checks pass. The
+Daily flow: the agent's machine account opens a PR from `fix/<capability>`,
+you approve, and GitHub completes an opted-in merge once all required checks
+pass. For a PR you author, run `gh pr merge <n> --squash --admin` once checks
+are green; the checks ruleset rejects it earlier. The
 Dependabot workflow does not opt in these agent PRs.
 
 ## Repository settings and metadata
@@ -201,9 +213,8 @@ title, which bypasses the local `commit-msg` hook, so CI checks the title with
 
 **Rollout (repository admin):**
 
-1. In *Settings > Rules > Rulesets*, edit the **existing** active `main protection`
-   ruleset. Add `Dependency changes` to its required checks, selecting **GitHub
-   Actions** as the source. Keep the existing checks, reviews and bypass policy.
+1. In *Settings > Rules > Rulesets*, confirm the `main checks` ruleset (no
+   bypass) requires `Dependency changes` with **GitHub Actions** as the source.
 2. Verify the [active rules for `main`](https://api.github.com/repos/lfr-ai/agent-kit/rules/branches/main):
    `required_status_checks` must include `Dependency changes` with
    `integration_id: 15368`. A change to the checked-in JSON alone does not apply it.
