@@ -37,7 +37,7 @@ Development loop, cheapest first:
 | While iterating | One test file or node | `task test -- <path>` |
 | Before committing | Format and lint fixes, ty, import contracts, unit and property tests not marked `slow` | `task check` |
 | `git commit` | File-scoped hygiene, secrets, Ruff, commit message | pre-commit hooks |
-| `git push` | Every static gate (ty, imports, contracts, pins, drift, docs; as many at once as test workers), duplication report (never fails), links | pre-push hooks (`task verify -- static`) |
+| `git push` | Every static gate (ty, imports, contracts, pins, drift, docs; as many at once as test workers), duplication report (never fails) | pre-push hooks (`task verify -- static`) |
 | Before handoff and in CI | Lock check, every static gate, every test tier including `slow`, coverage | `task verify` |
 
 - `task check`: the fast inner loop; it may rewrite formatting and skips

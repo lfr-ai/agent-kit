@@ -92,7 +92,7 @@ Notes:
 SHAs, image digests and stages: **pre-commit** by default for fast
 file-scoped checks, **pre-push** for one `toolkit-static` hook running
 `scripts/verify.py static` (every read-only gate, including ty, import
-contracts and pins; as many at once as test workers) plus duplication and links,
+contracts and pins; as many at once as test workers) plus duplication,
 **commit-msg** for Commitizen, no manual stage. CI runs both stages on every
 file. Its pre-commit stage skips `no-commit-to-branch`, `uv-lock`,
 `dependency-audit` and `dependency-licenses`, which guard local commits or run
