@@ -24,7 +24,7 @@ That command checks ownership and reporting metadata only.
 | Control | Operator action |
 | --- | --- |
 | Default branch | `main` (confirmed 2026-10-21); update scanning filters if it changes |
-| Branch rulesets | [rulesets/main.json](../.github/rulesets/main.json) (review, admin PR bypass) and [rulesets/main-checks.json](../.github/rulesets/main-checks.json) (checks and history, no bypass); rules are listed in [main branch rulesets](#main-branch-rulesets). `main protection` (id 27711697) active since 2026-11-20; apply the split with the commands there |
+| Branch rulesets | [rulesets/main.json](../.github/rulesets/main.json) (review, admin PR bypass) and [rulesets/main-checks.json](../.github/rulesets/main-checks.json) (checks and history, no bypass); rules are listed in [main branch rulesets](#main-branch-rulesets). Applied 2026-12-01: `main review` (id 27711697) and `main checks` (id 28481620), both active and matching the committed files |
 | Merge methods | Squash only, matching the ruleset; delete head branches on merge. Applied 2026-11-20 with the [settings commands](#repository-settings-and-metadata): squash only, PR title and commit list, auto-merge and branch deletion on |
 | Required checks | [main-checks.json](../.github/rulesets/main-checks.json) requires `Required toolkit checks`, `Conventional pull request title` and `Dependency changes`; verify the active rules before relying on them |
 | Merge queue | Unavailable while this repository is user-owned: GitHub offers it only to organization-owned repositories. Only `toolkit-ci.yml` and `toolkit-pr-title.yml` listen to `merge_group`; verify queue checks before enabling |
@@ -143,6 +143,10 @@ enforcement.
 [CodeQL](../.github/workflows/security-codeql.yml) has no `merge_group` trigger;
 it runs on pushes and pull requests to `main`, weekly and on demand. Check how
 the code-scanning rule behaves in a merge queue before enabling one.
+If the PR's `CodeQL` check reports "configuration not found", `main` still holds
+analyses from a renamed workflow and `code_scanning` blocks every merge. Delete
+that category's `main` analyses newest first with
+`gh api --method DELETE "repos/<owner>/<repo>/code-scanning/analyses/<id>?confirm_delete"`.
 
 When a second maintainer joins, remove the admin bypass so your own PRs need
 their approval too. To stop the machine account creating release tags, approve a separate creation
@@ -156,12 +160,12 @@ restriction and test allowed and denied identities. Configure and test the
 2. On it, create a classic token with only `public_repo` (fine-grained tokens
    cannot contribute as a collaborator) and no `workflow` scope. Set an expiry
    and store it as `GH_TOKEN` in the agent's environment only.
-3. Apply both rulesets and the PR settings. Create the checks ruleset first so
-   `main` never loses its checks; on a fresh repository POST `main.json` too
-   instead of the PUT, which renames `main protection` to `main review`:
+3. Apply both rulesets and the PR settings. On a fresh repository, POST each
+   file to `repos/<owner>/<repo>/rulesets`, checks first so `main` never lacks
+   checks. Here both exist, so update them in place:
 
    ```powershell
-   gh api --method POST repos/lfr-ai/agent-kit/rulesets --input .github/rulesets/main-checks.json
+   gh api --method PUT repos/lfr-ai/agent-kit/rulesets/28481620 --input .github/rulesets/main-checks.json
    gh api --method PUT repos/lfr-ai/agent-kit/rulesets/27711697 --input .github/rulesets/main.json
    gh api repos/lfr-ai/agent-kit/rules/branches/main --jq '.[].type'
    gh repo edit lfr-ai/agent-kit `
