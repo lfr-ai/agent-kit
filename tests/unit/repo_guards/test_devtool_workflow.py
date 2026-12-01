@@ -290,9 +290,6 @@ def test_hooks_use_commit_stages_and_bun_without_redundant_defaults() -> None:
     assert "args" not in hooks["no-commit-to-branch"]
     assert "args" not in hooks["yamllint"]
     assert "args" not in hooks["cspell"]
-    assert hooks["lychee-docker"]["entry"].startswith(
-        "lycheeverse/lychee:0.24.2@sha256:"
-    )
     assert hooks["dependency-audit"]["entry"] == (
         "uv run --no-project python scripts/audit_dependencies.py"
     )
@@ -307,7 +304,7 @@ def test_hooks_use_commit_stages_and_bun_without_redundant_defaults() -> None:
     assert static["always_run"] is True
     assert static["pass_filenames"] is False
     assert "pre-push" in config["default_install_hook_types"]
-    repository_wide = {"toolkit-static", "jscpd", "lychee-docker"}
+    repository_wide = {"toolkit-static", "jscpd"}
     assert {
         name for name, hook in hooks.items() if hook.get("stages") == ["pre-push"]
     } == repository_wide

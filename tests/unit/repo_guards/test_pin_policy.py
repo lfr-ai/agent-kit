@@ -109,7 +109,7 @@ def test_isolation_does_not_excuse_dependency_resolution(
         (
             {
                 ".pre-commit-config.yaml": "repos:\n  - repo: local\n    hooks:\n"
-                "      - id: x\n        entry: lycheeverse/lychee:0.24.2\n"
+                "      - id: x\n        entry: example/tool:1.0.0\n"
             },
             "digest",
         ),
