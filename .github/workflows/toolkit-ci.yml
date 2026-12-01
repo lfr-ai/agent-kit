@@ -6,6 +6,9 @@ on:
     branches: [main]
   pull_request:
   merge_group:
+  # Auto-merges use GITHUB_TOKEN, whose pushes start no workflow; test main daily.
+  schedule:
+    - cron: "17 4 * * *"
   workflow_dispatch:
   workflow_call:
     inputs:
