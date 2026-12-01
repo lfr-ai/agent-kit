@@ -143,6 +143,10 @@ enforcement.
 [CodeQL](../.github/workflows/security-codeql.yml) has no `merge_group` trigger;
 it runs on pushes and pull requests to `main`, weekly and on demand. Check how
 the code-scanning rule behaves in a merge queue before enabling one.
+If the PR's `CodeQL` check reports "configuration not found", `main` still holds
+analyses from a renamed workflow and `code_scanning` blocks every merge. Delete
+that category's `main` analyses newest first with
+`gh api --method DELETE "repos/<owner>/<repo>/code-scanning/analyses/<id>?confirm_delete"`.
 
 When a second maintainer joins, remove the admin bypass so your own PRs need
 their approval too. To stop the machine account creating release tags, approve a separate creation
