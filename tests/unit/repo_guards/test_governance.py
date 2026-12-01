@@ -790,11 +790,11 @@ def test_ruleset_review_count_is_the_reviewed_positive_integer(
     assert any("review count" in item for item in check(governed_root))
 
 
-@pytest.mark.parametrize("strict", [None, False, 0, "true"])
-def test_ruleset_status_checks_require_strictness(
+@pytest.mark.parametrize("strict", [None, True, 0, "false"])
+def test_ruleset_status_checks_pin_the_reviewed_strictness(
     governed_root: Path, strict: object
 ) -> None:
-    """The required summary must be checked against the current protected branch."""
+    """Strictness is an explicit reviewed boolean, not a missing or truthy value."""
     path = governed_root / ".github/rulesets/main-checks.json"
     value = json.loads(path.read_text(encoding="utf-8"))
     status = next(
