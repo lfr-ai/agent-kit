@@ -41,7 +41,9 @@ class InMemoryRateLimitStore:
         # Insertion order equals window start order, so eviction scans only the
         # front. With mixed window lengths an expired window behind a live one
         # stays until it reaches the front or its key is hit again.
-        self._windows: dict[str, tuple[float, int]] = {}
+        # Each window keeps its start and length: ``(now + w) - now`` can round
+        # above ``w`` for a large clock value, but ``w - (now - start)`` cannot.
+        self._windows: dict[str, tuple[float, int, int]] = {}
 
     async def hit(self, *, key: str, window_seconds: int) -> WindowCount:
         """Count one request for ``key`` without awaiting, so it is atomic.
@@ -54,19 +56,21 @@ class InMemoryRateLimitStore:
             WindowCount: The updated count and the time until the window resets.
         """
         now = self._clock()
-        expires, count = self._windows.get(key, (now, 0))
-        if expires <= now:
+        start, length, count = self._windows.get(key, (now, 0, 0))
+        if now - start >= length:
             self._windows.pop(key, None)
             self._evict(now=now)
-            expires, count = now + window_seconds, 0
+            start, length, count = now, window_seconds, 0
         count += 1
-        self._windows[key] = (expires, count)
-        return WindowCount(count=count, reset_seconds=max(math.ceil(expires - now), 1))
+        self._windows[key] = (start, length, count)
+        remaining = length - (now - start)
+        return WindowCount(count=count, reset_seconds=max(math.ceil(remaining), 1))
 
     def _evict(self, *, now: float) -> None:
         while self._windows:
             oldest = next(iter(self._windows))
-            expired = self._windows[oldest][0] <= now
+            start, length, _ = self._windows[oldest]
+            expired = now - start >= length
             if not expired and len(self._windows) < self._max_keys:
                 return
             del self._windows[oldest]

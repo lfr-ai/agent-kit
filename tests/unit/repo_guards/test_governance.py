@@ -29,6 +29,7 @@ _FILES = (
     ".github/workflows/delivery-existing-container-app.yml",
     "packages/delivery/actions/python-check/action.yml",
     ".github/rulesets/main.json",
+    ".github/rulesets/main-checks.json",
     ".github/rulesets/release-tags.json",
     ".github/ISSUE_TEMPLATE/bug.yml",
     ".github/ISSUE_TEMPLATE/capability-change.yml",
@@ -499,21 +500,25 @@ def test_release_upload_uses_the_verified_flat_stage(governed_root: Path) -> Non
             '"bypass_actors": []',
             '"bypass_actors": [{"actor_id": 5}]',
         ),
-        ("main.json", '"Required toolkit checks"', '"verify"'),
+        ("main-checks.json", '"Required toolkit checks"', '"verify"'),
         (
             "main.json",
             '"allowed_merge_methods": ["squash"]',
             '"allowed_merge_methods": ["merge", "squash"]',
         ),
-        ("main.json", '"alerts_threshold": "errors"', '"alerts_threshold": "none"'),
         (
-            "main.json",
+            "main-checks.json",
+            '"alerts_threshold": "errors"',
+            '"alerts_threshold": "none"',
+        ),
+        (
+            "main-checks.json",
             '"security_alerts_threshold": "high_or_higher"',
             '"security_alerts_threshold": "critical"',
         ),
-        ("main.json", '{ "type": "required_linear_history" },', ""),
-        ("main.json", '"Conventional pull request title"', '"title"'),
-        ("main.json", '"Dependency changes"', '"Optional dependency review"'),
+        ("main-checks.json", '{ "type": "required_linear_history" },', ""),
+        ("main-checks.json", '"Conventional pull request title"', '"title"'),
+        ("main-checks.json", '"Dependency changes"', '"Optional dependency review"'),
         ("main.json", '"review_on_push": true', '"review_on_push": false'),
         (
             "main.json",
@@ -521,7 +526,12 @@ def test_release_upload_uses_the_verified_flat_stage(governed_root: Path) -> Non
             '"review_draft_pull_requests": true',
         ),
         ("main.json", '"type": "copilot_code_review"', '"type": "removed_review"'),
-        ("main.json", '"type": "code_scanning"', '"type": "removed_scanning"'),
+        ("main-checks.json", '"type": "code_scanning"', '"type": "removed_scanning"'),
+        (
+            "main-checks.json",
+            '"bypass_actors": []',
+            '"bypass_actors": [{"actor_id": 5}]',
+        ),
         ("release-tags.json", '{ "type": "update" }', '{ "type": "creation" }'),
         ("release-tags.json", ', "refs/tags/delivery-v*"', ""),
     ],
@@ -745,7 +755,7 @@ def test_ci_audit_dependencies_accept_list_syntax(governed_root: Path) -> None:
     assert check(governed_root) == []
 
 
-@pytest.mark.parametrize("name", ["main.json", "release-tags.json"])
+@pytest.mark.parametrize("name", ["main.json", "main-checks.json", "release-tags.json"])
 @pytest.mark.parametrize("exclude", [None, ["~DEFAULT_BRANCH"], ["refs/tags/v*"]])
 def test_ruleset_exclusions_require_review(
     governed_root: Path, name: str, exclude: list[str] | None
@@ -785,7 +795,7 @@ def test_ruleset_status_checks_require_strictness(
     governed_root: Path, strict: object
 ) -> None:
     """The required summary must be checked against the current protected branch."""
-    path = governed_root / ".github/rulesets/main.json"
+    path = governed_root / ".github/rulesets/main-checks.json"
     value = json.loads(path.read_text(encoding="utf-8"))
     status = next(
         rule for rule in value["rules"] if rule["type"] == "required_status_checks"
@@ -799,7 +809,7 @@ def test_ruleset_status_checks_require_strictness(
     assert any("strict" in item for item in check(governed_root))
 
 
-@pytest.mark.parametrize("name", ["main.json", "release-tags.json"])
+@pytest.mark.parametrize("name", ["main.json", "main-checks.json", "release-tags.json"])
 @pytest.mark.parametrize("change", ["duplicate", "unknown", "malformed"])
 def test_ruleset_rule_inventory_is_closed_and_unique(
     governed_root: Path, name: str, change: str
