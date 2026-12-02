@@ -137,7 +137,8 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Faster PR feedback:** `main-checks.json` no longer requires an up-to-date
   branch, so one merge no longer restarts CI on every open PR. PR CI runs each
   OS and Python once (two verify and two smoke legs), and push CI on `main` keeps
-  the full matrix. The Windows PowerShell registration test allows 120 s.
+  the full matrix, as do Dependabot PRs, which merge unattended. The Windows
+  PowerShell registration test allows 120 s.
 - **Split `main` rulesets:** `main.json` keeps review rules and the admin
   pull-request bypass; the new `main-checks.json` holds checks, CodeQL and
   history rules with no bypass, so admin merges still wait for green checks.

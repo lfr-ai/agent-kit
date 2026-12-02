@@ -35,9 +35,11 @@ jobs:
       matrix:
         os: [ubuntu-24.04, windows-2025]
         python: ["3.13", "3.14"]
-        # PRs run each OS and Python once; main pushes run the full matrix.
+        # Human PRs run each OS and Python once for fast feedback. Dependabot PRs,
+        # which merge unattended, and main pushes and daily runs use the full matrix.
         exclude: >-
           ${{ fromJSON(github.event_name == 'pull_request'
+          && github.event.pull_request.user.login != 'dependabot[bot]'
           && '[{"os":"ubuntu-24.04","python":"3.14"},{"os":"windows-2025","python":"3.13"}]'
           || '[]') }}
         # One leg builds, validates and uploads the release and coverage artifacts.
@@ -206,6 +208,7 @@ jobs:
         # Opposite pairing to verify, so a PR still smokes each OS and Python.
         exclude: >-
           ${{ fromJSON(github.event_name == 'pull_request'
+          && github.event.pull_request.user.login != 'dependabot[bot]'
           && '[{"os":"ubuntu-24.04","python":"3.13"},{"os":"windows-2025","python":"3.14"}]'
           || '[]') }}
     runs-on: ${{ matrix.os }}
