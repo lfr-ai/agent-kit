@@ -128,9 +128,9 @@ with the admin role as a pull-request-only bypass.
 and history rules with no bypass, so an admin merge still waits for green
 checks. Checks are not strict: a green PR merges without first re-running CI on
 the latest `main`, because each merge would otherwise restart CI on every open
-PR. Your PRs test each OS and Python version once for fast feedback; Dependabot
-PRs, which merge unattended, run the full OS and Python matrix. Push CI on `main`
-still runs the full matrix after every merge you make.
+PR. Every PR runs the full OS and Python matrix before merge; the legs run in
+parallel, so the slowest leg, not the leg count, sets the wait. Push CI on
+`main` runs it again after every merge you make.
 Auto-merges use `GITHUB_TOKEN`, whose pushes start no workflow, so a daily
 scheduled run tests `main` too.
 
