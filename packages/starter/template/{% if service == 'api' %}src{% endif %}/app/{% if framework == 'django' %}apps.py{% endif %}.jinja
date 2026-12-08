@@ -1,4 +1,14 @@
-"""Application registration and the service's own system checks."""
+"""Application registration and the service's own system checks.
+
+``manage.py check`` (and ``check --deploy`` in CI) runs the registered check,
+so a signing app added without a stable key fails the build. ``ready``
+enforces the same guard at worker startup.
+
+Extend:
+    Add a check as one more ``@register`` function returning ``CheckMessage``
+    items with the next ``app.E00N`` id; call it from ``ready`` only when a
+    worker must refuse to start.
+"""
 
 from django.apps import AppConfig, apps
 from django.conf import settings

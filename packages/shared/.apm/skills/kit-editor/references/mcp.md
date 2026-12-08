@@ -32,7 +32,7 @@ to Node to make a server start.
 | context7 | [Upstash source](https://github.com/upstash/context7): public remote documentation; review query disclosure, optional authentication and rate limits |
 | microsoft-learn | [Microsoft source](https://github.com/MicrosoftDocs/mcp): public documentation endpoint, network approval and tool roster |
 | github | [GitHub source](https://github.com/github/github-mcp-server): hosted OAuth/account availability, repository scopes and read-only tool selection |
-| gitnexus | [Project source](https://github.com/abhigyanpatwari/GitNexus): local consumer index, pinned CLI and current license; do not assume commercial permission or source-upload approval |
+| gitnexus | [Project source](https://github.com/abhigyanpatwari/GitNexus): opt-in graph backend for `kit-graph-analysis`; [PolyForm Noncommercial 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0/), so commercial use needs a separate license. Operator-built local index (`gitnexus analyze --index-only`; plain `analyze` also writes skills, hooks and context files); pinned CLI; no source-upload approval assumed |
 | chrome-devtools | [Chrome source](https://github.com/ChromeDevTools/chrome-devtools-mcp): isolated browser profile; no personal sessions or broad debugging endpoint |
 | playwright | [Microsoft source](https://github.com/microsoft/playwright-mcp): isolated browser context, test identities and downloads; browser automation can mutate external services |
 | shadcn | [Registry docs](https://ui.shadcn.com/docs/mcp): actual registry, dependency/script review and generated-code ownership |
@@ -67,6 +67,11 @@ Not shipped, so keep them consumer-owned: `azure-devops` (organization-specific)
 `gitnexus` (non-commercial license), a Temporal server MCP and database servers
 (they need your endpoint and credentials). Add one through the templates below
 and extend `mcp.allow` in your own policy.
+
+[OpenSpec](https://github.com/Fission-AI/OpenSpec) (MIT) is an opt-in spec
+workflow CLI, not an MCP server, so it has no template entry. An operator, never
+an agent, installs a pinned release and generates its prompt files; see
+`kit-spec-workflow` for how it coexists with the kit's lifecycle.
 
 Delivered servers never carry credentials. Hosted ones use OAuth through the host;
 `X-MCP-*` headers only restrict tools. Pins are exact and reviewed manually, because

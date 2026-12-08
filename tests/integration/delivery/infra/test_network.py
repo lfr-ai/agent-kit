@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 from pathlib import Path
 import re
-import shutil
 from typing import TYPE_CHECKING, Final
 
 import pytest
@@ -89,28 +87,10 @@ def _run(name: str, folder: Path, *arguments: str) -> subprocess.CompletedProces
     return iac.run_isolated(name, folder, *arguments, timeout=TIMEOUT_SECONDS)
 
 
-def _ok(result: subprocess.CompletedProcess[str]) -> str:
-    assert result.returncode == 0, f"{result.stdout}\n{result.stderr}"
-    return result.stdout
-
-
 @pytest.fixture
 def relocated(tmp_path: Path) -> Path:
     """Relocate the byte-identical source closure without borrowing sibling modules."""
-    target = tmp_path / "consumer/network"
-    shutil.copytree(SOURCE, target)
-
-    def digests(root: Path) -> dict[str, str]:
-        return {
-            path.relative_to(root).as_posix(): hashlib.sha256(
-                path.read_bytes()
-            ).hexdigest()
-            for path in root.rglob("*")
-            if path.is_file()
-        }
-
-    assert digests(target) == digests(SOURCE)
-    return target
+    return iac.relocate(SOURCE, tmp_path / "consumer/network")
 
 
 def test_prefix_length_bounds_are_named_in_both_flavours(relocated: Path) -> None:
@@ -165,16 +145,7 @@ def test_sources_are_complete_pinned_and_equivalent(relocated: Path) -> None:
 
 def test_bicep_format_lint_build_and_examples(relocated: Path) -> None:
     folder = relocated / "bicep"
-    for source in sorted([*folder.rglob("*.bicep"), *folder.rglob("*.bicepparam")]):
-        assert _ok(_run("bicep", folder, "format", str(source), "--stdout")) == (
-            source.read_text(encoding="utf-8")
-        )
-    lint = _run("bicep", folder, "lint", "main.bicep", "--no-restore")
-    assert _ok(lint) == ""
-    assert lint.stderr == ""
-    template = json.loads(
-        _ok(_run("bicep", folder, "build", "main.bicep", "--no-restore", "--stdout"))
-    )
+    template = json.loads(iac.clean_build(folder, _run))
     resources = template["resources"]
     assert len(resources) == 11
     security_group = "[resourceId('Microsoft.Network/networkSecurityGroups', format('{0}-{1}-nsg', parameters('name')))]"
@@ -289,7 +260,7 @@ def test_bicep_format_lint_build_and_examples(relocated: Path) -> None:
 def test_bicep_egress_and_nat_gateway(relocated: Path) -> None:
     folder = relocated / "bicep"
     template = json.loads(
-        _ok(_run("bicep", folder, "build", "main.bicep", "--no-restore", "--stdout"))
+        iac.ok(_run("bicep", folder, "build", "main.bicep", "--no-restore", "--stdout"))
     )
     resources = template["resources"]
     parameters = template["parameters"]
@@ -355,7 +326,7 @@ def test_bicep_subnet_math_matches_terraform(relocated: Path) -> None:
             )
     (folder / "subnets.bicepparam").write_text("".join(lines), encoding="utf-8")
     result = json.loads(
-        _ok(
+        iac.ok(
             _run(
                 "bicep",
                 folder,
@@ -501,7 +472,6 @@ def _terraform_cases() -> list[tuple[dict[str, object], str | None]]:
 
 
 def test_terraform_variable_contract_without_provider(tmp_path: Path) -> None:
-    shutil.copyfile(SOURCE / "terraform/variables.tf", tmp_path / "variables.tf")
     baseline = {
         "resource_group_id": RESOURCE_GROUP,
         "location": "westeurope",
@@ -509,28 +479,14 @@ def test_terraform_variable_contract_without_provider(tmp_path: Path) -> None:
         "stage": "dev",
         "address_prefix": "10.20.0.0/22",
     }
-    (tmp_path / "inputs.auto.tfvars.json").write_text(
-        json.dumps(baseline), encoding="utf-8"
+    variables = SOURCE / "terraform/variables.tf"
+    iac.assert_variable_contract(
+        tmp_path, variables, _run, baseline, _terraform_cases()
     )
-    blocks = []
-    cases = _terraform_cases()
-    for index, (overrides, failure) in enumerate(cases):
-        assignments = "".join(
-            f"    {key} = {json.dumps(value)}\n" for key, value in overrides.items()
-        )
-        expected = f"  expect_failures = [var.{failure}]\n" if failure else ""
-        blocks.append(
-            f'run "case{index}" {{\n  command = plan\n  variables {{\n{assignments}  }}\n{expected}}}\n'
-        )
-    (tmp_path / "contract.tftest.hcl").write_text("".join(blocks), encoding="utf-8")
-    _ok(_run("terraform", tmp_path, "validate", "-json"))
-    output = _ok(_run("terraform", tmp_path, "test", "-no-color"))
-    assert f"Success! {len(cases)} passed, 0 failed." in output
-    assert not list(tmp_path.glob("*.tfstate*"))
 
 
 def test_terraform_sources_are_canonically_formatted(relocated: Path) -> None:
-    _ok(_run("terraform", relocated / "terraform", "fmt", "-check", "-recursive"))
+    iac.ok(_run("terraform", relocated / "terraform", "fmt", "-check", "-recursive"))
 
 
 @pytest.fixture
@@ -547,33 +503,16 @@ def test_terraform_locks_depend_on_what_they_protect(
     initialized_terraform: Path,
 ) -> None:
     # Native configuration graph: reverse destroy removes each lock first.
-    graph = _ok(_run("terraform", initialized_terraform, "graph"))
-    edges: dict[str, set[str]] = {}
-    for dependent, prerequisite in re.findall(r'"([^"]+)" -> "([^"]+)"', graph):
-        edges.setdefault(dependent, set()).add(prerequisite)
-
-    def reachable(start: str) -> set[str]:
-        found: set[str] = set()
-        pending = [start]
-        while pending:
-            resource = pending.pop()
-            if resource not in found:
-                found.add(resource)
-                pending.extend(edges.get(resource, ()))
-        return found
-
-    assert "azapi_resource.network" in reachable("azapi_resource.protection"), graph
-    assert {"azapi_resource.zone", "azapi_resource.zone_link"} <= reachable(
-        "azapi_resource.zone_protection"
-    ), graph
+    graph = iac.ok(_run("terraform", initialized_terraform, "graph"))
+    network = iac.dependencies(graph, "azapi_resource.protection")
+    assert "azapi_resource.network" in network, graph
+    zone = iac.dependencies(graph, "azapi_resource.zone_protection")
+    assert {"azapi_resource.zone", "azapi_resource.zone_link"} <= zone, graph
 
 
 def test_terraform_full_validation_and_mock_plans(
     initialized_terraform: Path,
 ) -> None:
-    folder = initialized_terraform
     # validate also runs AzAPI's embedded schema check on every request body.
-    _ok(_run("terraform", folder, "validate", "-json"))
-    output = _ok(_run("terraform", folder, "test", "-no-color"))
+    output = iac.mock_plans(initialized_terraform, _run)
     assert "Success! 14 passed, 0 failed." in output, output
-    assert not list(folder.glob("*.tfstate*"))

@@ -125,6 +125,7 @@ clickjacking
 CLIENTID
 clientlib
 clientspecified
+clis
 clsx
 cmdclass
 Cockburn
@@ -154,9 +155,11 @@ CONTROLPLANE
 cooldowns
 coro
 coveragerc
+cprs
 cpus
 CREAT
 creds
+crewai
 cumcount
 currsize
 customise
@@ -169,6 +172,7 @@ datastructures
 datetimes
 datetimez
 davidanson
+DDMMYYXXXX
 Decrypter
 deepseek
 defaultdict
@@ -187,6 +191,7 @@ Descr
 describedby
 devacr
 devset
+devtunnel
 DFSG
 Diataxis
 diffable
@@ -284,9 +289,11 @@ getpid
 getsizeof
 getuid
 gitdir
+Gitea
 Gitless
 gitnexus
 gitsign
+glab
 gmtime
 GOMAXPROCS
 Goodhart
@@ -359,9 +366,11 @@ keepalive
 keepends
 ketama
 kexalgorithms
+keygen
 keyspace
 kgateway
 killpg
+kucherenko
 Kustomization
 kwonlyargs
 labelledby
@@ -397,6 +406,7 @@ maxage
 maxfail
 maxmemory
 maxprocesses
+mdelete
 MEIPASS
 metacharacters
 metaclasses
@@ -416,6 +426,9 @@ moby
 modifyitems
 modtm
 monkeypatch
+mpatch
+mpost
+mput
 msalhttp
 mset
 multiedit
@@ -430,6 +443,7 @@ ndcg
 ndcgs
 networkidle
 nextline
+ngrok
 noarchive
 noauth
 noconfirm
@@ -480,13 +494,16 @@ Ollama
 onchange
 ondelete
 onedir
+onedrive
 onefile
 oneline
 opencontainers
+openspec
 openssf
 operationalinsights
 opinsights
 opsx
+oras
 ördér
 Ørdérs
 orelse
@@ -566,6 +583,7 @@ pyrightconfig
 pytestconfig
 pytestmark
 PYTHONDONTWRITEBYTECODE
+PYTHONFAULTHANDLER
 pythonhttpsverify
 PYTHONIOENCODING
 PYTHONUNBUFFERED
@@ -608,6 +626,7 @@ relocking
 relogin
 renameat
 renderable
+renovatebot
 reparented
 replayable
 replayer
@@ -624,6 +643,7 @@ rerank
 reranked
 reranker
 reranking
+rescan
 rescores
 resourcegroups
 restmethod
@@ -667,6 +687,7 @@ savepoints
 scaleb
 schemafile
 schemathesis
+schemeless
 scriv
 sdists
 SDKSTATS
@@ -695,6 +716,7 @@ shortlog
 showcerts
 showfixtures
 SIGIR
+signalr
 signtool
 signum
 SIGPIPE
@@ -702,6 +724,7 @@ Sigstore
 simplifiable
 skillsets
 skipcertificatecheck
+skopeo
 skus
 slnx
 slopsquatting
@@ -881,6 +904,7 @@ winget
 wipefs
 withitem
 workerinput
+workitems
 worksteal
 worktree
 worktrees
@@ -894,9 +918,13 @@ XAUTOCLAIM
 xcaddy
 xcopy
 xcrun
+xdelete
 xdist
 xffphoto
+xpatch
 XPENDING
+xpost
+xput
 XREADGROUP
 yarnrc
 ZADD

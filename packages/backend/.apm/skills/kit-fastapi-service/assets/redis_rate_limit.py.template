@@ -29,6 +29,10 @@ Create the client in the lifespan, never at import, and bind it::
 
 
     app = create_app(..., rate_limit_store=store)
+
+Extend:
+    Change the algorithm only in ``GCRA_SCRIPT`` and ``_decision_from``
+    together; keep keys hashed and expiring.
 """
 
 import asyncio

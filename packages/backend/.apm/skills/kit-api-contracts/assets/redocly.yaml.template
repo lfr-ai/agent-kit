@@ -1,0 +1,17 @@
+# Redocly CLI configuration. Copy to redocly.yaml beside openapi.yml.
+# Run: redocly lint   (lints every API below; pin the runner per SKILL.md)
+extends: [recommended] # Keep the standard rules when adding exceptions.
+
+# Give the OpenAPI file a name (`orders@v1`) so lint and docs use the same file.
+apis:
+  orders@v1:
+    root: ./openapi.yml
+
+# Add an override only for an intentional difference, with its reason.
+rules:
+  # The acceptance gates require an operationId and documented success and error responses.
+  operation-operationId: error
+  operation-2xx-response: error
+  operation-4xx-response: error
+
+telemetry: "off" # Disable telemetry in the CLI and generated docs.

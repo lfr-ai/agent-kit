@@ -1,0 +1,110 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Unattended updates: Renovate sets Azure DevOps auto-complete on each pull request, which completes only after every required branch policy, including the ci.yml build validation, passes.",
+  "extends": [
+    "config:best-practices",
+    ":semanticCommits",
+    ":semanticCommitTypeAll(build)",
+    ":disableDependencyDashboard"
+  ],
+  "semanticCommitType": "build",
+  "labels": ["dependencies"],
+  "minimumReleaseAge": "14 days",
+  "osvVulnerabilityAlerts": true,
+  "vulnerabilityAlerts": {
+    "description": "Security fixes from OSV skip the 14-day release-age wait (Renovate's default for vulnerability alerts).",
+    "minimumReleaseAge": null,
+    "labels": ["dependencies", "security"]
+  },
+  "automerge": true,
+  "platformAutomerge": true,
+  "automergeStrategy": "squash",
+  "lockFileMaintenance": {
+    "description": "Lock refreshes pull every transitive update at once and skip minimumReleaseAge, so they wait for review.",
+    "enabled": true,
+    "automerge": false,
+    "schedule": ["on monday"]
+  },
+{%- if deploys %}
+  "azure-pipelines": { "enabled": true },
+{%- endif %}
+  "packageRules": [
+    {
+      "description": "config:best-practices lowers npm to 3 days; keep the 14-day gate.",
+      "matchDatasources": ["npm"],
+      "minimumReleaseAge": "14 days"
+    },
+    {
+      "description": "One pull request for Python minor and patch updates; pyproject.toml and uv.lock change together.",
+      "matchManagers": ["pep621"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "python-dependencies"
+    },
+    {
+      "description": "uv_build moves with the Dockerfile's uv pin and required-version, not on its own.",
+      "matchPackageNames": ["uv-build", "uv_build"],
+      "enabled": false
+    },
+{%- if framework == 'fastapi' %}
+    {
+      "description": "The runtime's Git revision moves with kit_commit through copier update.",
+      "matchPackageNames": ["platform-kit-runtime"],
+      "enabled": false
+    },
+{%- endif %}
+{%- if web == 'react' %}
+    {
+      "description": "One pull request for web minor and patch updates; web/package.json and web/bun.lock change together.",
+      "matchManagers": ["bun", "npm"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "web-dependencies"
+    },
+    {
+      "description": "Node type definitions follow the engines floor in web/package.json.",
+      "matchPackageNames": ["@types/node"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
+    },
+{%- endif %}
+    {
+      "description": "Refreshes the @sha256 digests in the Dockerfile.",
+      "matchManagers": ["dockerfile"],
+      "groupName": "base-images"
+    },
+{%- if data == 'postgresql' or cache == 'redis' %}
+    {
+      "description": "Refreshes the @sha256 digests of the local service images in compose.yaml.",
+      "matchManagers": ["docker-compose"],
+      "groupName": "compose-images"
+    },
+{%- endif %}
+{%- if deploys %}
+    {
+      "description": "Azure Pipelines tasks are referenced by major version, for example AzureCLI@2.",
+      "matchDatasources": ["azure-pipelines-tasks"],
+      "extractVersion": "^(?<version>\\d+)"
+    },
+{%- endif %}
+    {
+      "description": "Pipeline tasks and the Renovate image are CI changes.",
+      "matchManagers": ["azure-pipelines", "custom.regex"],
+      "semanticCommitType": "ci"
+    },
+    {
+      "description": "No pull request check builds the image, starts Compose services or runs these pipelines, so these updates wait for review.",
+      "matchManagers": ["dockerfile", "docker-compose", "azure-pipelines", "custom.regex"],
+      "automerge": false
+    }
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "The digest-pinned Renovate image that runs this configuration.",
+      "managerFilePatterns": ["/^\\.azuredevops/pipelines/renovate\\.yml$/"],
+      "matchStrings": [
+        "(?<depName>ghcr\\.io/renovatebot/renovate):(?<currentValue>[\\w.-]+)@(?<currentDigest>sha256:[0-9a-f]{64})"
+      ],
+      "datasourceTemplate": "docker"
+    }
+  ]
+}

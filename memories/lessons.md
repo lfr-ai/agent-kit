@@ -326,6 +326,23 @@ unmarked unit or property tests over 60 s and reports them locally. A
 Evidence: the container-apps tests dropped from 534 launches and 4826 s to 34
 launches and 264 s; the starter suite from 75 to 33 minutes.
 
+## A slow pre-tool hook halts every agent in VS Code
+
+The Git guard took 13-14 s per call on an overloaded, Defender-scanned OneDrive
+checkout (bare Python start 3.6 s), but the hooks had a 10 s timeout. The VS Code
+Copilot harness reports a timed-out `preToolUse` hook as "hook errored" and
+denies the call, so every tool, including reads and `task_complete`, failed for
+all sessions. Every hook now uses 30 s (Copilot's `timeoutSec` maximum; Claude
+`timeout` matches), enforced by `scripts/checks/native.py` and
+`test_hook_registrations.py`. On a quieter host the same call measured 3.2-3.7 s.
+Keep hooks standard-library-only and time one call after each guard change.
+
+## Pushes ran every static gate and duplicated CI
+
+The pre-push stage ran all 15 static gates plus a threshold-free jscpd report,
+taking minutes per push while the CI verify matrix ran the same registry. It was
+removed; see `decisions.md`.
+
 ## A completion tool's summary is the whole visible answer
 
 VS Code Autopilot renders only the `task_complete` summary and collapses the

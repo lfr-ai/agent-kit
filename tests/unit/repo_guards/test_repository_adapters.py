@@ -3,14 +3,19 @@
 import json
 from pathlib import Path
 import re
+import runpy
 
 import pytest
 import scripts.checks.native as native_checker
 from scripts.checks.native import check
 
 _ROOT = Path(__file__).resolve().parents[3]
+_GUARD_SCRIPTS = _ROOT / "packages/shared/.apm/hooks/scripts"
+_GUARD = runpy.run_path(str(_GUARD_SCRIPTS / "tool_guard.py"))
+_GUARD_POLICY = _GUARD_SCRIPTS / "git-guard.policy"
 _FILES = (
     ".github/hooks/answer-guard.json",
+    ".github/hooks/git-guard.json",
     ".github/hooks/session-context.json",
     ".github/hooks/edit-feedback.json",
     ".claude/settings.json",
@@ -18,6 +23,7 @@ _FILES = (
     "scripts/answer_guard.py",
     "scripts/session_context.py",
     "scripts/edit_feedback.py",
+    "packages/shared/.apm/hooks/scripts/git_guard.py",
 )
 
 
@@ -342,56 +348,48 @@ def test_irreversible_publication_is_refused(command: str) -> None:
         "git push",
         "git push -u origin fix/kit-skill",
         "git -C ../agent-kit push origin fix/kit-skill",
-        # Claude reads a final ``:*`` as a trailing wildcard, so no rule can
-        # isolate colon-refspec deletes; they prompt like any other push.
-        "git push origin :feature",
+        "git add -A",
+        "git commit -m tag",
+        "git stash",
+        "git stash push -m wip",
+        "git switch -c fix/x",
+        "git checkout -b fix/x",
+        "git branch fix/x",
+        "git restore README.md",
+        "git fetch origin",
+        "git pull --ff-only",
+        "git merge main",
+        "git cherry-pick abc123",
+        "git worktree add ../x",
         "gh pr create --fill",
         "gh pr merge 3 --auto --squash",
-        "gh api repos/lfr-ai/agent-kit/pulls",
+        "gh api -X POST repos/lfr-ai/agent-kit/pulls",
     ],
 )
-def test_pushes_and_pull_requests_require_approval_but_are_not_denied(
-    command: str,
-) -> None:
-    """An approved branch push and pull request stay possible, never silent."""
+def test_git_and_github_mutations_are_denied(command: str) -> None:
+    """Claude denies common Git and GitHub write spellings; the git guard hook is authoritative."""
+    assert any(_matches(rule, command) for rule in _claude_rules()["deny"])
+
+
+@pytest.mark.parametrize(
+    "command", ["git status", "git diff", "git log --oneline", "git show HEAD"]
+)
+def test_git_inspection_is_never_blocked_or_prompted(command: str) -> None:
     rules = _claude_rules()
-    assert any(_matches(rule, command) for rule in rules["ask"])
+    assert "ask" not in rules
     assert not any(_matches(rule, command) for rule in rules["deny"])
 
 
 @pytest.mark.parametrize(
-    "command",
+    "rule",
     [
-        "git status",
-        "git diff",
-        "git log --oneline",
-        "git switch -c fix/x",
-        "git commit -m tag",
+        "Bash(git tag *)",
+        "Bash(*git*push*--force*)",
+        "Bash(gh release create *)",
+        "Bash(git commit *)",
+        "Bash(git stash *)",
+        "Bash(gh pr create *)",
     ],
-)
-def test_local_git_work_is_never_blocked_or_prompted(command: str) -> None:
-    """Branching and committing on request must stay frictionless."""
-    rules = _claude_rules()
-    assert not any(_matches(rule, command) for rule in (*rules["ask"], *rules["deny"]))
-
-
-@pytest.mark.parametrize(
-    "rule", ["Bash(git push *)", "Bash(gh pr create *)", "Bash(gh pr merge *)"]
-)
-def test_publication_approval_rules_cannot_be_dropped(
-    native_root: Path, rule: str
-) -> None:
-    """Pushing and opening a pull request cannot silently stop asking."""
-    path = native_root / ".claude/settings.json"
-    settings = json.loads(path.read_text(encoding="utf-8"))
-    settings["permissions"]["ask"].remove(rule)
-    path.write_text(json.dumps(settings), encoding="utf-8")
-
-    assert any("permission" in finding for finding in check(native_root))
-
-
-@pytest.mark.parametrize(
-    "rule", ["Bash(git tag *)", "Bash(*git*push*--force*)", "Bash(gh release *)"]
 )
 def test_publication_denials_cannot_be_dropped(native_root: Path, rule: str) -> None:
     """Tags, force pushes and releases cannot be re-enabled by editing settings."""
@@ -403,12 +401,212 @@ def test_publication_denials_cannot_be_dropped(native_root: Path, rule: str) -> 
     assert any("permission" in finding for finding in check(native_root))
 
 
-def test_vscode_push_approval_cannot_be_relaxed(native_root: Path) -> None:
-    """A workspace auto-approval cannot cover git push or pull-request creation."""
+def test_vscode_git_approval_cannot_be_relaxed(native_root: Path) -> None:
+    """A workspace auto-approval cannot cover a Git mutation such as push."""
     path = native_root / ".vscode/settings.json"
     settings = json.loads(path.read_text(encoding="utf-8"))
     rules = settings["chat.tools.terminal.autoApprove"]
-    rules["/^git\\b.*\\bpush\\b/"] = True
+    rules[next(key for key in rules if key.startswith("/^git"))] = True
     path.write_text(json.dumps(settings), encoding="utf-8")
 
     assert any("VS Code" in finding for finding in check(native_root))
+
+
+def test_vscode_rules_are_the_guard_inspection_expressions() -> None:
+    """VS Code prompts for exactly what the guard's read-only rules deny."""
+    policy = json.loads(_GUARD_POLICY.read_text("utf-8"))
+    patterns = {rule["id"]: rule["pattern"] for rule in policy["rules"]}
+
+    assert patterns["git-readonly"] == "\\b" + native_checker._GIT_OUTSIDE_INSPECTION
+    assert patterns["github-readonly"].startswith(
+        "\\b" + native_checker._GH_OUTSIDE_INSPECTION + "|"
+    )
+    assert f"(?!{native_checker._SSH_LOCAL_READS})" in patterns["remote-access"]
+
+
+def _guard_decision(command: str) -> str:
+    call = _GUARD["ToolCall"](tool_name="Bash", commands=(command,), paths=())
+    return _GUARD["evaluate"](_GUARD["load_policy"](_GUARD_POLICY), call).decision
+
+
+def _vscode_prompts(command: str) -> bool:
+    settings = json.loads((_ROOT / ".vscode/settings.json").read_text("utf-8"))
+    rules = settings["chat.tools.terminal.autoApprove"]
+    return any(
+        re.search(rule[1:-1], command) for rule, approve in rules.items() if not approve
+    )
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git status",
+        "git diff",
+        "git log --oneline",
+        "git show HEAD",
+        "git blame README.md",
+        "git ls-files",
+        "git rev-parse HEAD",
+        "git --no-pager log -1",
+        "git log --grep push -n 1",
+        "git.exe status",
+        "gh pr view 1",
+        "gh.exe pr view 1",
+        "gh pr checks 1",
+        "gh issue list",
+        "gh run list",
+        "gh release view v1",
+        "gh repo view",
+        "az group list",
+        "az repos pr list --status completed",
+        "az pipelines runs list",
+        "az account show",
+        "terraform plan",
+        "kubectl get pods",
+        "helm list",
+        "docker build .",
+        "docker ps",
+        "npm run check",
+        "glab mr view 1",
+        "tea pr list",
+        "rsync -av src/ dst/",
+        "kubectl get deploy",
+        "kubectl get pods -n create",
+        "az storage queue list --account-name a",
+        "az monitor activity-log list --offset 6h",
+        "az rest --url https://management.azure.com/subscriptions",
+        "az rest --method get --url https://management.azure.com/x",
+        "az devops invoke --area wit --resource workitems",
+        "az storage blob download -c c -n b -f out --account-name a",
+        "az bicep build -f main.bicep",
+        "ssh-keygen -lf key.pub",
+        "ssh-add -l",
+        "gh api repos/example/project/pulls --jq .[].title",
+        "gh api -X GET repos/example/project",
+        "gh search issues flaky",
+        "gh auth status",
+        "gh workflow view ci.yml",
+        "gh label list",
+        "gh run watch 1",
+        "gh auth status --hostname github.com",
+        "az rest -m get --url https://management.azure.com/x",
+    ],
+)
+def test_hosts_agree_inspection_is_allowed(command: str) -> None:
+    """The guard, Claude and VS Code all leave read-only inspection alone."""
+    assert _guard_decision(command) == "allow"
+    assert not any(_matches(rule, command) for rule in _claude_rules()["deny"])
+    assert not _vscode_prompts(command)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git add -A",
+        "git commit -m fix",
+        "git push",
+        "git -C ../other push",
+        "git stash",
+        "git switch -c fix/x",
+        "git fetch origin",
+        "git reset --hard",
+        "git tag v1",
+        "git config user.name x",
+        "git init",
+        "git remote add origin https://example.com/x",
+        "git submodule update",
+        "git worktree add ../x",
+        "git bisect start",
+        "gh pr create --fill",
+        "gh pr checkout 3",
+        "gh pr update-branch 3",
+        "gh pr merge 3 --squash",
+        "gh pr comment 3 --body x",
+        "gh issue create",
+        "gh api --method DELETE repos/example/project",
+        "gh api -X POST repos/example/project/issues",
+        "gh api repos/example/project/issues -f title=x",
+        "gh api graphql -f query=x",
+        "gh auth login",
+        "gh auth status --show-token",
+        "gh label create bug",
+        "gh repo create example",
+        "gh repo fork",
+        "gh release create v1",
+        "gh workflow run ci",
+        "gh extension install example/ext",
+        "gh secret set TOKEN",
+        "gh auth token",
+        "ssh deploy@example.com",
+        "scp dist.zip deploy@example.com:/tmp",
+        "ssh-keygen -t ed25519",
+        "ssh-keygen -y -f id",
+        "ssh-add ~/.ssh/id_ed25519",
+        "ssh-add -D",
+        "rsync -a dist/ deploy@web:/srv",
+        "az login",
+        "az group delete --name rg",
+        "az repos pr create --title x",
+        "az pipelines run --name ci",
+        "az boards work-item update --id 1",
+        "az rest --method post --url https://dev.azure.com/x",
+        "az rest --method put --url https://management.azure.com/x",
+        "az rest --url https://management.azure.com/x --body x",
+        "az devops invoke --area wit --resource x --http-method POST",
+        "az devops invoke --area wit --resource x --in-file body.json",
+        "az aks command invoke -g rg -n aks --command ls",
+        "az keyvault secret download --vault-name v -n s -f out",
+        "az account get-access-token",
+        "az vm deallocate -g rg -n vm",
+        "az aks get-credentials -g rg -n aks",
+        "terraform apply",
+        "azd up",
+        "kubectl apply -f app.yaml",
+        "kubectl exec -it pod -- sh",
+        "helm upgrade app ./chart",
+        "docker push example/app",
+        "docker login",
+        "docker buildx build --push .",
+        "podman push example/app",
+        "npm publish",
+        "uv publish",
+        "twine upload dist/example.whl",
+        "dotnet nuget push example.nupkg",
+        "glab mr create",
+        "glab api projects",
+        "tea pr merge 1",
+    ],
+)
+def test_hosts_agree_mutations_are_blocked(command: str) -> None:
+    """The guard denies, Claude denies and VS Code prompts for the same mutations."""
+    assert _guard_decision(command) == "deny"
+    assert any(_matches(rule, command) for rule in _claude_rules()["deny"])
+    assert _vscode_prompts(command)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "gh api -iX DELETE repos/example/project/labels/bug",
+        "gh api repos/example/project/issues -if title=x",
+        "gh api repos/example/project/issues -t 'gh pr view ' -f title=x",
+        "gh api repos/example/project/issues -t 'gh api x' -f title=x",
+        "gh auth status -at",
+        "az rest -mput --url https://management.azure.com/x -b@rg.json",
+        "az rest --meth delete --url https://management.azure.com/x",
+        "az devops invoke --area wit --resource x --http post",
+    ],
+)
+def test_guard_denies_bundled_and_abbreviated_writes(command: str) -> None:
+    """Claude lists the usual spellings; the hook and VS Code catch the rest."""
+    assert _guard_decision(command) == "deny"
+    assert _vscode_prompts(command)
+
+
+def test_guard_denies_sovereign_key_vault_reads() -> None:
+    assert (
+        _guard_decision(
+            "az rest --url https://v.vault.usgovcloudapi.net/secrets/s?api-version=7.4"
+        )
+        == "deny"
+    )

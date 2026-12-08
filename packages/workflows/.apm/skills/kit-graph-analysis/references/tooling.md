@@ -78,6 +78,25 @@ picture stays readable; diagrams are evidence for people, not gates.
 Both need the project's module resolution settings (TypeScript paths, bundler
 aliases) to avoid false "missing" edges.
 
+## Optional GitNexus backend
+
+[GitNexus](https://github.com/abhigyanpatwari/GitNexus) indexes a repository
+into a knowledge graph and serves impact, context and query tools over MCP.
+It is off by default and never required: every procedure in this skill works
+with the tools above. Use it only when the consumer has opted in:
+
+- Its [PolyForm Noncommercial 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0/)
+  license excludes commercial use without a separate license; the consumer
+  decides.
+- An operator installs a pinned CLI and builds the index with
+  `gitnexus analyze --index-only`; plain `analyze` also writes agent skills,
+  hooks and `AGENTS.md`/`CLAUDE.md` files. Agents never install it, build or
+  refresh the index.
+- The MCP server comes from the inactive `gitnexus` entry in the `kit-editor`
+  templates (same definition for VS Code and Claude), not from `gitnexus setup`.
+- Treat a stale index like any other: an empty result is not proof of no usage;
+  cross-check with text search.
+
 ## ripgrep patterns
 
 Fast, read-only, and the best cross-check for string references:
@@ -115,3 +134,4 @@ static graph misses.
 - [madge](https://github.com/pahen/madge)
 - [ripgrep user guide](https://github.com/BurntSushi/ripgrep/blob/master/GUIDE.md)
 - [git log documentation](https://git-scm.com/docs/git-log)
+- [GitNexus source, usage and license](https://github.com/abhigyanpatwari/GitNexus)

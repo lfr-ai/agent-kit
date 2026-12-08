@@ -1,9 +1,16 @@
-"""Identity-only RFC 9457 mapping and a single redacted handling-boundary log."""
+"""Identity-only RFC 9457 mapping and a single redacted handling-boundary log.
+
+Responses are built by the shared ``problem_response``; this module owns only the
+identity codes, their status mapping, its headers and its log destination.
+
+Extend:
+    Add the next code to ``IdentityProblemCode`` and one ``_ERRORS`` row mapping
+    its exact ``IdentityError`` subclass to ``(status, code)``.
+"""
 
 from enum import StrEnum, auto, unique
 from http import HTTPStatus
 import logging
-from uuid import uuid4
 
 from fastapi import FastAPI, Request
 from starlette.responses import JSONResponse
@@ -17,15 +24,15 @@ from platform_kit_runtime.core.identity.models import (
     PermissionDeniedError,
     UpstreamFailureError,
 )
-from platform_kit_runtime.presentation.problems import (
-    BLANK_PROBLEM_TYPE,
-    CACHE_CONTROL,
-    NO_STORE,
-    PROBLEM_MEDIA_TYPE,
-)
+from platform_kit_runtime.presentation.problems import ProblemLog, problem_response
 
 # Retain the diagnostic logger name across internal module relocation.
-_LOGGER = logging.getLogger("platform_kit_runtime.presentation.identity_problems")
+_PROBLEM_LOG = ProblemLog(
+    logger=logging.getLogger("platform_kit_runtime.presentation.identity_problems"),
+    event="runtime.identity.problem",
+    message="Identity request failed",
+)
+_DETAIL = "The identity request could not be completed."
 _HANDLER_REGISTRATION_ERROR = (
     "Identity handlers must be registered before startup with "
     "install_identity_handlers(app=app)."
@@ -78,31 +85,11 @@ def identity_problem(error: Exception) -> JSONResponse:
     status, code = _ERRORS.get(
         type(error), (HTTPStatus.INTERNAL_SERVER_ERROR, IdentityProblemCode.INTERNAL)
     )
-    instance = f"urn:uuid:{uuid4()}"
-    _LOGGER.warning(
-        "Identity request failed",
-        extra={
-            "event": "runtime.identity.problem",
-            "http_status": status.value,
-            "problem_code": code.value,
-            "instance": instance,
-        },
-    )
-    headers = {CACHE_CONTROL: NO_STORE, "Referrer-Policy": "no-referrer"}
+    headers = {"Referrer-Policy": "no-referrer"}
     if status == HTTPStatus.UNAUTHORIZED:
         headers["WWW-Authenticate"] = "Bearer"
-    return JSONResponse(
-        content={
-            "type": BLANK_PROBLEM_TYPE,
-            "title": status.phrase,
-            "status": status.value,
-            "detail": "The identity request could not be completed.",
-            "code": code.value,
-            "instance": instance,
-        },
-        status_code=status.value,
-        headers=headers,
-        media_type=PROBLEM_MEDIA_TYPE,
+    return problem_response(
+        status=status, code=code, detail=_DETAIL, headers=headers, log=_PROBLEM_LOG
     )
 
 

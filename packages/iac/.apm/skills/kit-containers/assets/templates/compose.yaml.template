@@ -15,14 +15,14 @@ services:
       context: .
       dockerfile: Dockerfile
     image: orders-api:dev
-    init: true
-    read_only: true
-    tmpfs:
+    init: true # Forward shutdown signals and reap child processes.
+    read_only: true # Block writes outside explicitly mounted paths.
+    tmpfs: # Keep temporary files writable without changing the image.
       - /tmp:size=64m
     cap_drop:
       - ALL
     security_opt:
-      - no-new-privileges:true
+      - no-new-privileges:true # Prevent processes from gaining extra privileges.
     environment:
       DATABASE_HOST: db
       DATABASE_NAME: orders

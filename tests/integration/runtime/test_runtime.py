@@ -44,12 +44,38 @@ def request(*, app: FastAPI, path: str, method: str = "GET") -> Response:
     return asyncio.run(send())
 
 
+class BlockingProbe:
+    def __init__(self) -> None:
+        self.started = asyncio.Event()
+        self.stopped = asyncio.Event()
+
+    async def check(self) -> bool:
+        self.started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            self.stopped.set()
+        return True
+
+
+def http_error_response(
+    *, status_code: int, detail: str | None = None, headers: dict[str, str] | None
+) -> Response:
+    app = create_app(config=RuntimeConfig(), probes=())
+
+    @app.get("/synthetic")
+    async def synthetic() -> None:
+        raise HTTPException(status_code=status_code, detail=detail, headers=headers)
+
+    return request(app=app, path="/synthetic")
+
+
 def assert_problem(*, response: Response, status: int, code: str) -> None:
     assert response.status_code == status
     assert response.headers["content-type"] == "application/problem+json"
     assert response.headers["cache-control"] == "no-store"
     body = response.json()
-    assert set(body) == {"type", "title", "status", "detail", "code", "instance"}
+    assert list(body) == ["type", "title", "status", "detail", "instance", "code"]
     assert body["type"] == "about:blank"
     assert body["status"] == status
     assert body["code"] == code
@@ -219,6 +245,7 @@ def test_unexpected_probe_error_is_private_and_logged_once(
     assert len(caplog.records) == 1
     record = caplog.records[0]
     assert record.__dict__["instance"] == response.json()["instance"]
+    assert "failure_reason" not in record.__dict__
     assert record.exc_info is None
     assert _PRIVATE not in repr(record.__dict__)
 
@@ -348,57 +375,36 @@ def test_factory_requires_explicit_keyword_dependencies() -> None:
 
 
 def test_unexpected_error_cancels_and_awaits_sibling_probe() -> None:
-    started = asyncio.Event()
-    stopped = asyncio.Event()
-
-    class WaitingProbe:
-        async def check(self) -> bool:
-            started.set()
-            try:
-                await asyncio.Event().wait()
-            finally:
-                stopped.set()
-            return True
+    waiting = BlockingProbe()
 
     class CrashingProbe:
         async def check(self) -> bool:
-            await started.wait()
+            await waiting.started.wait()
             raise RuntimeError(_PRIVATE)
 
-    app = create_app(config=RuntimeConfig(), probes=(WaitingProbe(), CrashingProbe()))
+    app = create_app(config=RuntimeConfig(), probes=(waiting, CrashingProbe()))
 
     response = request(app=app, path="/health/ready")
 
     assert_problem(response=response, status=500, code="internal_error")
-    assert stopped.is_set()
+    assert waiting.stopped.is_set()
 
 
 def test_request_cancellation_propagates_and_cleans_up(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     async def scenario() -> None:
-        started = asyncio.Event()
-        stopped = asyncio.Event()
-
-        class WaitingProbe:
-            async def check(self) -> bool:
-                started.set()
-                try:
-                    await asyncio.Event().wait()
-                finally:
-                    stopped.set()
-                return True
-
-        app = create_app(config=RuntimeConfig(), probes=(WaitingProbe(),))
+        waiting = BlockingProbe()
+        app = create_app(config=RuntimeConfig(), probes=(waiting,))
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://runtime.test"
         ) as client:
             task = asyncio.create_task(client.get("/health/ready"))
-            await started.wait()
+            await waiting.started.wait()
             task.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await task
-        assert stopped.is_set()
+        assert waiting.stopped.is_set()
 
     asyncio.run(scenario())
 
@@ -432,15 +438,9 @@ def test_readiness_recovers_without_rebuilding_app() -> None:
 def test_only_valid_method_names_survive_allow_header(
     header_name: str, allow: str
 ) -> None:
-    app = create_app(config=RuntimeConfig(), probes=())
-
-    @app.get("/synthetic")
-    async def synthetic() -> None:
-        raise HTTPException(
-            status_code=405, headers={header_name: allow, "X-Secret": _PRIVATE}
-        )
-
-    response = request(app=app, path="/synthetic")
+    response = http_error_response(
+        status_code=405, headers={header_name: allow, "X-Secret": _PRIVATE}
+    )
 
     assert_problem(response=response, status=405, code="method_not_allowed")
     assert "x-secret" not in response.headers
@@ -474,17 +474,11 @@ def test_unauthorized_uses_protocol_valid_private_challenge_replacement(
     expected: str,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    app = create_app(config=RuntimeConfig(), probes=())
-
-    @app.get("/synthetic")
-    async def synthetic() -> None:
-        raise HTTPException(
-            status_code=401,
-            detail=_PRIVATE,
-            headers={header_name: challenge, "X-Secret": _PRIVATE},
-        )
-
-    response = request(app=app, path="/synthetic")
+    response = http_error_response(
+        status_code=401,
+        detail=_PRIVATE,
+        headers={header_name: challenge, "X-Secret": _PRIVATE},
+    )
 
     assert_problem(response=response, status=401, code="http_error")
     assert response.headers["www-authenticate"] == expected
@@ -513,17 +507,11 @@ def test_unauthorized_uses_protocol_valid_private_challenge_replacement(
 def test_invalid_challenge_becomes_private_server_error(
     challenge: str, caplog: pytest.LogCaptureFixture
 ) -> None:
-    app = create_app(config=RuntimeConfig(), probes=())
-
-    @app.get("/synthetic")
-    async def synthetic() -> None:
-        raise HTTPException(
-            status_code=401,
-            detail=_PRIVATE,
-            headers={"www-authenticate": challenge, "X-Secret": _PRIVATE},
-        )
-
-    response = request(app=app, path="/synthetic")
+    response = http_error_response(
+        status_code=401,
+        detail=_PRIVATE,
+        headers={"www-authenticate": challenge, "X-Secret": _PRIVATE},
+    )
 
     assert_problem(response=response, status=500, code="http_error")
     assert "www-authenticate" not in response.headers
@@ -536,13 +524,7 @@ def test_invalid_challenge_becomes_private_server_error(
 def test_missing_challenge_never_returns_unauthorized(
     headers: dict[str, str] | None,
 ) -> None:
-    app = create_app(config=RuntimeConfig(), probes=())
-
-    @app.get("/synthetic")
-    async def synthetic() -> None:
-        raise HTTPException(status_code=401, detail=_PRIVATE, headers=headers)
-
-    response = request(app=app, path="/synthetic")
+    response = http_error_response(status_code=401, detail=_PRIVATE, headers=headers)
 
     assert_problem(response=response, status=500, code="http_error")
     assert "www-authenticate" not in response.headers

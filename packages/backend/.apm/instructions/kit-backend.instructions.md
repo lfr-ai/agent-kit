@@ -9,12 +9,11 @@ applyTo: "**/src/**/*.py,**/app/**/*.py,**/domain/**/*.py,**/application/**/*.py
 - Sequence use cases in application services, not routes or repositories; repositories only persist.
 - Keep route and command handlers thin: parse input, call one use case, and map its result and errors to the transport.
 - Place provider clients behind a narrow adapter that owns timeout, retry, and error mapping; inject collaborators.
-- Validate configuration at the boundary and pass only the fields a consumer reads.
-- Do not add layers that only forward arguments.
-- Define domain-specific exception types and map them to transport status codes in one place.
+- Validate configuration at the boundary; pass only the fields a consumer reads. Add no forwarding-only layers.
+- Map domain exception types to transport errors in one place; where `errors.PROBLEMS` exists, add one row.
+  Log via `getLogger(__name__)` with `extra={"event": ...}`; add no extra handler or formatter.
 - Never turn invalid input into a success-shaped result.
-- Make async I/O nonblocking; do not wrap synchronous work in an async signature or call blocking clients from the
-  event loop. Keep retries bounded and idempotent; propagate cancellation.
+- Keep async I/O nonblocking, retries bounded and idempotent, and propagate cancellation.
 - Close clients, sessions, and files through context managers or lifespan hooks owned by the composition root.
-- Paginate or stream unbounded collections; never load a whole table or file set into memory by default.
+- Paginate or stream unbounded collections; never load a whole table or file set into memory.
 - Use the `kit-python-service` skill for new services and adapters.

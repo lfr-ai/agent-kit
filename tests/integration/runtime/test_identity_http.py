@@ -1,10 +1,11 @@
 """Opt-in HTTP identity contracts over ASGI without real upstream services."""
 
 import asyncio
+from http import HTTPStatus
 import json
 import logging
 
-from fastapi import Depends, Request
+from fastapi import Depends, FastAPI, Request
 from httpx import ASGITransport, AsyncClient
 import pytest
 from tests.unit.runtime.test_identity import (
@@ -28,7 +29,15 @@ from platform_kit_runtime.core.identity.models import (
     Principal,
     UpstreamFailureError,
 )
-from platform_kit_runtime.identity import BearerGuard, SessionGuard, create_identity
+from platform_kit_runtime.identity import (
+    BearerGuard,
+    IdentityConfig,
+    IdentityRuntime,
+    SessionGuard,
+    create_identity,
+)
+
+_ORIGIN = "https://app.test"
 
 
 class Validator:
@@ -44,22 +53,31 @@ class Validator:
         )
 
 
+def _identity_app(
+    *, store: MemoryStore | None = None, settings: IdentityConfig | None = None
+) -> tuple[FastAPI, IdentityRuntime]:
+    app = create_app(config=RuntimeConfig(), probes=())
+    identity = create_identity(
+        config=config() if settings is None else settings,
+        store=MemoryStore() if store is None else store,
+        provider=Provider(),
+        graph=Graph(),
+        validator=Validator(),
+    )
+    identity.install(app=app)
+    return app, identity
+
+
+def _client(app: FastAPI, base_url: str = _ORIGIN) -> AsyncClient:
+    return AsyncClient(transport=ASGITransport(app=app), base_url=base_url)
+
+
 def test_browser_routes_cookies_redaction_csrf_and_replay(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     async def verify() -> None:
-        app = create_app(config=RuntimeConfig(), probes=())
-        identity = create_identity(
-            config=config(),
-            store=MemoryStore(),
-            provider=Provider(),
-            graph=Graph(),
-            validator=Validator(),
-        )
-        identity.install(app=app)
-        async with AsyncClient(
-            transport=ASGITransport(app=app), base_url="https://app.test"
-        ) as client:
+        app, _identity = _identity_app()
+        async with _client(app) as client:
             login = await client.get(
                 "/auth/login?return_to=/home",
                 headers={"X-Forwarded-Host": "evil.test", "X-Forwarded-Proto": "http"},
@@ -122,15 +140,7 @@ def test_browser_routes_cookies_redaction_csrf_and_replay(
 
 def test_api_requires_valid_bearer_and_all_scopes_roles() -> None:
     async def verify() -> None:
-        app = create_app(config=RuntimeConfig(), probes=())
-        identity = create_identity(
-            config=config(),
-            store=MemoryStore(),
-            provider=Provider(),
-            graph=Graph(),
-            validator=Validator(),
-        )
-        identity.install(app=app)
+        app, _identity = _identity_app()
         allowed = BearerGuard(
             config=config(),
             validator=Validator(),
@@ -150,9 +160,7 @@ def test_api_requires_valid_bearer_and_all_scopes_roles() -> None:
 
         app.add_api_route("/protected", endpoint, dependencies=[Depends(allowed)])
         app.add_api_route("/forbidden", endpoint, dependencies=[Depends(forbidden)])
-        async with AsyncClient(
-            transport=ASGITransport(app=app), base_url="https://app.test"
-        ) as client:
+        async with _client(app) as client:
             for headers in (
                 {},
                 {"Authorization": "Bearer wrong"},
@@ -179,18 +187,8 @@ def test_redis_outage_is_sanitized_503(caplog: pytest.LogCaptureFixture) -> None
             raise DependencyUnavailableError
 
     async def verify() -> None:
-        app = create_app(config=RuntimeConfig(), probes=())
-        identity = create_identity(
-            config=config(),
-            store=BrokenStore(),
-            provider=Provider(),
-            graph=Graph(),
-            validator=Validator(),
-        )
-        identity.install(app=app)
-        async with AsyncClient(
-            transport=ASGITransport(app=app), base_url="https://app.test"
-        ) as client:
+        app, _identity = _identity_app(store=BrokenStore())
+        async with _client(app) as client:
             response = await client.get("/auth/login")
             assert response.status_code == 503
             assert response.headers["Content-Type"] == "application/problem+json"
@@ -220,31 +218,41 @@ def test_each_identity_error_is_logged_once_without_details(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     async def verify() -> None:
-        app = create_app(config=RuntimeConfig(), probes=())
-        identity = create_identity(
-            config=config(),
-            store=MemoryStore(),
-            provider=Provider(),
-            graph=Graph(),
-            validator=Validator(),
-        )
-        identity.install(app=app)
+        app, _identity = _identity_app()
 
         async def failing() -> None:
             message = "private-token-and-personal-data"
             raise error_type(message)
 
         app.add_api_route("/failure", failing)
-        async with AsyncClient(
-            transport=ASGITransport(app=app), base_url="https://app.test"
-        ) as client:
+        async with _client(app) as client:
             response = await client.get("/failure")
         assert response.status_code == status
-        assert response.json()["code"] == code
+        body = response.json()
+        expected = {
+            "type": "about:blank",
+            "title": HTTPStatus(status).phrase,
+            "status": status,
+            "detail": "The identity request could not be completed.",
+            "instance": body["instance"],
+            "code": code,
+        }
+        assert list(body.items()) == list(expected.items())
+        assert response.headers["Cache-Control"] == "no-store"
+        assert response.headers["Referrer-Policy"] == "no-referrer"
+        assert response.headers["Content-Type"] == "application/problem+json"
+        assert ("WWW-Authenticate" in response.headers) is (status == 401)
         assert response.json()["instance"].startswith("urn:uuid:")
         assert "private" not in response.text
         assert "private" not in caplog.text
         assert len(caplog.records) == 1
+        [record] = caplog.records
+        assert record.name == "platform_kit_runtime.presentation.identity_problems"
+        assert vars(record)["event"] == "runtime.identity.problem"
+        server_error = status >= HTTPStatus.INTERNAL_SERVER_ERROR
+        assert record.levelno == (logging.ERROR if server_error else logging.WARNING)
+        assert vars(record)["instance"] == response.json()["instance"]
+        assert "failure_reason" not in vars(record)
 
     asyncio.run(verify())
 
@@ -258,17 +266,8 @@ def test_malformed_callback_consumes_binding_even_if_cookie_is_reused(
 ) -> None:
     async def verify() -> None:
         store = MemoryStore()
-        app = create_app(config=RuntimeConfig(), probes=())
-        create_identity(
-            config=config(),
-            store=store,
-            provider=Provider(),
-            graph=Graph(),
-            validator=Validator(),
-        ).install(app=app)
-        async with AsyncClient(
-            transport=ASGITransport(app=app), base_url="https://app.test"
-        ) as client:
+        app, _identity = _identity_app(store=store)
+        async with _client(app) as client:
             await client.get("/auth/login")
             binding = client.cookies.get("__Host-pk-login")
             assert (await client.get(f"/auth/callback?{query}")).status_code == 400
@@ -285,15 +284,7 @@ def test_malformed_callback_consumes_binding_even_if_cookie_is_reused(
 def test_localhost_cookie_mode_and_mutation_guard() -> None:
     async def verify() -> None:
         local = config(origin="http://localhost:8000", allow_insecure_loopback=True)
-        app = create_app(config=RuntimeConfig(), probes=())
-        identity = create_identity(
-            config=local,
-            store=MemoryStore(),
-            provider=Provider(),
-            graph=Graph(),
-            validator=Validator(),
-        )
-        identity.install(app=app)
+        app, identity = _identity_app(settings=local)
         guard = SessionGuard(config=local, service=identity.service)
 
         async def mutate(request: Request) -> dict[str, str]:
@@ -302,9 +293,7 @@ def test_localhost_cookie_mode_and_mutation_guard() -> None:
             return {"status": "ok"}
 
         app.add_api_route("/mutation", mutate, methods=["POST"])
-        async with AsyncClient(
-            transport=ASGITransport(app=app), base_url=local.origin
-        ) as client:
+        async with _client(app, local.origin) as client:
             login = await client.get("/auth/login")
             assert "pk-local-login=" in login.headers["set-cookie"]
             assert "Secure" not in login.headers["set-cookie"]
@@ -331,17 +320,8 @@ def test_logout_delete_outage_clears_cookies_but_does_not_claim_revocation() -> 
 
     async def verify() -> None:
         store = BrokenDeleteStore()
-        app = create_app(config=RuntimeConfig(), probes=())
-        create_identity(
-            config=config(),
-            store=store,
-            provider=Provider(),
-            graph=Graph(),
-            validator=Validator(),
-        ).install(app=app)
-        async with AsyncClient(
-            transport=ASGITransport(app=app), base_url="https://app.test"
-        ) as browser:
+        app, _identity = _identity_app(store=store)
+        async with _client(app) as browser:
             await browser.get("/auth/login")
             await browser.get("/auth/callback?state=valid-state&code=valid-code")
             me = await browser.get("/auth/me")

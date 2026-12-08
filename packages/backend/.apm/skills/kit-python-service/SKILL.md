@@ -111,6 +111,7 @@ for comment prose and review its exceptions in context.
 | [settings.py.template](assets/settings.py.template) | [test_settings.py.template](assets/test_settings.py.template) |
 | [composition_root.py.template](assets/composition_root.py.template) | [test_composition_root.py.template](assets/test_composition_root.py.template) |
 | [logging_setup.py.template](assets/logging_setup.py.template) | [test_logging_setup.py.template](assets/test_logging_setup.py.template) |
+| [personal_data.py.template](assets/personal_data.py.template) | [test_personal_data.py.template](assets/test_personal_data.py.template) |
 | [resilience.py.template](assets/resilience.py.template) | [test_resilience.py.template](assets/test_resilience.py.template) |
 
 Templates use the placeholder package `shop`; rename imports when copying.

@@ -3,6 +3,11 @@
 Copy into ``src/shop/api/items.py``. ``create_app`` mounts this router under the
 versioned prefix. The return annotation is the response model; error statuses
 come from the service error mapping in ``errors.py``.
+
+Extend:
+    Add an endpoint as a thin handler that calls one port method and returns a
+    response model; add a resource as its own router module mounted in
+    ``create_app``.
 """
 
 from typing import Annotated, Self

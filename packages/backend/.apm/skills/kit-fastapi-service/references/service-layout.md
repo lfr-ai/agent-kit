@@ -10,6 +10,7 @@ still applies.
 src/shop/
   __init__.py            # public package API only; export nothing from api/
   main.py                # entry point and HTTP composition root (build_app)
+  logging_setup.py       # JSON logging and the request id context (kit-python-service)
   core/
     exceptions.py        # ServiceError hierarchy, no framework imports
     models.py            # domain records and invariants
@@ -22,7 +23,7 @@ src/shop/
     app.py               # create_app factory and lifespan
     dependencies.py      # Container and Depends aliases
     settings.py          # HTTPSettings facet
-    problems.py          # request id context and problem builder
+    problems.py          # the one problem details builder
     errors.py            # exception handlers and problem mapping
     middleware.py        # pure ASGI middleware
     rate_limit.py        # rate limiter and store port

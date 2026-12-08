@@ -196,7 +196,9 @@ registry:
 
 ci:
   type: str
-  help: CI/CD system for the API; web-only projects get GitHub CI. Azure DevOps requires service=api.
+  help: >-
+    CI/CD system. github (every kind) adds CI, Dependabot and auto-merge gated by required checks;
+    azure-devops requires service=api.
   choices: [github, azure-devops]
   default: github
   when: "{{ service == 'api' }}"
@@ -205,6 +207,20 @@ ci:
     ci=azure-devops requires service=api.
     {% elif ci == 'azure-devops' and iac != 'none' and registry != 'acr' %}
     Azure DevOps IaC deployment pushes to ACR only; select registry=acr.
+    {% endif %}
+
+renovate:
+  type: bool
+  help: >-
+    Add a scheduled Renovate pipeline whose dependency pull requests auto-complete once the
+    branch policies, including the CI build validation, pass.
+  default: false
+  # GitHub projects always get Dependabot, a ruleset with the required CI checks and
+  # auto-merge instead; the validator re-checks answers hidden by `when`.
+  when: "{{ ci == 'azure-devops' }}"
+  validator: >-
+    {% if renovate and ci != 'azure-devops' %}
+    renovate requires ci=azure-devops; GitHub projects use Dependabot.
     {% endif %}
 
 kit_commit:

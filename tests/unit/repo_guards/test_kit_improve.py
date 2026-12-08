@@ -33,13 +33,13 @@ def test_skill_boundaries_keep_every_publication_prohibition() -> None:
         assert phrase in boundaries
 
 
-def test_skill_requires_approval_before_every_remote_action() -> None:
-    """Push, pull request and merge happen only after the user approves."""
+def test_skill_hands_every_git_mutation_to_the_operator() -> None:
+    """Commit, push, pull request and merge are operator commands, never the agent's."""
     body = _text(_SKILL / "SKILL.md")
 
-    assert "only\n   after approval" in body
-    assert "once the user also approves merging" in body
-    assert "asked for in this session" in body
+    assert "This skill never runs Git mutations" in body
+    assert "Hand back the unstaged diff" in body
+    assert "once\n   the user approves merging" in body
 
 
 def test_skill_verifies_the_checkout_before_editing() -> None:
@@ -79,20 +79,17 @@ def test_skill_links_resolve_inside_the_skill() -> None:
             assert (path.parent / target).exists(), f"{path.name}: {target}"
 
 
-def test_prompt_loads_the_skill_and_keeps_the_approval_gate() -> None:
-    """The prompt delegates to the skill and never allows an unapproved push."""
+def test_prompt_loads_the_skill_and_leaves_git_to_the_operator() -> None:
+    """The prompt delegates to the skill and never runs a Git mutation itself."""
     text = _text(_PROMPT)
 
     assert "(../skills/kit-improve/SKILL.md)" in text
-    assert "wait for approval" in text
-    assert "Never push or merge to the default branch" in text
+    assert "Git is read-only for\n   agents; never run them yourself" in text
 
 
-def test_repository_policy_scopes_git_to_this_repository_with_approval() -> None:
-    """The kit's own policy narrows, not removes, the version-control rule."""
+def test_repository_policy_keeps_git_read_only_for_agents() -> None:
+    """The kit's own policy keeps agents read-only in Git, this repository included."""
     policy = _text(_ROOT / "AGENTS.md")
 
-    assert "In this repository only" in policy
-    assert "only after the\n  user approves the exact command" in policy
-    assert "Never push or merge to the default branch" in policy
-    assert "Version control in any other repository" in policy
+    assert "Git is read-only for agents in every repository" in policy
+    assert "belong to\n  the operator" in policy

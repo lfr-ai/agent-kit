@@ -298,17 +298,45 @@ def terraform_network(network: Network | None) -> dict[str, str] | None:
 
 def assert_bicep_clean(folder: Path, run: Run) -> None:
     """Assert every Bicep source is formatted and main.bicep lints without output."""
-    for source in sorted([*folder.rglob("*.bicep"), *folder.rglob("*.bicepparam")]):
-        rendered = ok(run("bicep", folder, "format", str(source), "--stdout"))
-        assert rendered == source.read_text(encoding="utf-8"), source.name
-    lint = run("bicep", folder, "lint", "main.bicep", "--no-restore")
-    assert ok(lint) == ""
-    assert lint.stderr == ""
+    clean_build(folder, run, build=False)
 
 
 def build_bicep(folder: Path, run: Run) -> str:
     """Return the ARM JSON compiled from main.bicep without restoring modules."""
     return ok(run("bicep", folder, "build", "main.bicep", "--no-restore", "--stdout"))
+
+
+def clean_build(folder: Path, run: Run, *, build: bool = True) -> str:
+    """Assert the Bicep sources are clean and return main.bicep's ARM JSON.
+
+    Every format, lint and build call is a separate read-only process, so they
+    overlap; process startup dominates their cost.
+
+    Args:
+        folder (Path): Folder that holds main.bicep.
+        run (Run): The test module's tool runner.
+        build (bool): Whether to compile main.bicep as well.
+
+    Returns:
+        str: The compiled ARM JSON, or an empty string when build is False.
+    """
+    sources = sorted([*folder.rglob("*.bicep"), *folder.rglob("*.bicepparam")])
+
+    def formatted(source: Path) -> str:
+        return ok(run("bicep", folder, "format", str(source), "--stdout"))
+
+    with ThreadPoolExecutor(max_workers=SNAPSHOT_WORKERS) as pool:
+        lint_call = pool.submit(
+            run, "bicep", folder, "lint", "main.bicep", "--no-restore"
+        )
+        build_call = pool.submit(build_bicep, folder, run) if build else None
+        for source, rendered in zip(sources, pool.map(formatted, sources), strict=True):
+            assert rendered == source.read_text(encoding="utf-8"), source.name
+        lint = lint_call.result()
+        template = "" if build_call is None else build_call.result()
+    assert ok(lint) == ""
+    assert lint.stderr == ""
+    return template
 
 
 def snapshot(
@@ -421,9 +449,14 @@ def rejections(
 
 def build_examples(folder: Path, run: Run) -> None:
     """Assert both examples compile and pass the template's guards offline."""
-    for example in ("tests/dev.bicepparam", "tests/prod.bicepparam"):
+
+    def check(example: str) -> None:
         ok(run("bicep", folder, "build-params", example, "--no-restore", "--stdout"))
         ok(snapshot(folder, run, example)[0])
+
+    # Each example writes only its own snapshot file, so they overlap safely.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(check, ("tests/dev.bicepparam", "tests/prod.bicepparam")))
 
 
 def guarded(variables: Mapping[str, object]) -> set[str]:
@@ -496,16 +529,19 @@ def assert_bicep_guards(
         for index, (expression, error) in enumerate(cases)
         if error is None
     }
-    result, values = evaluate(
-        folder, run, header, accepted | dict(extra or {}), "accepted"
-    )
-    ok(result)
     rejected = {
         f"case{index}": expression
         for index, (expression, error) in enumerate(cases)
         if error is not None
     }
-    stderr = rejections(folder, run, header, rejected)
+    # Accepted and rejected cases use distinct files, so they evaluate together.
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        accepted_call = pool.submit(
+            evaluate, folder, run, header, accepted | dict(extra or {}), "accepted"
+        )
+        stderr = rejections(folder, run, header, rejected)
+        result, values = accepted_call.result()
+    ok(result)
     for index, (_, error) in enumerate(cases):
         if error is not None:
             expected = rejection(f"case{index}") + messages[error]

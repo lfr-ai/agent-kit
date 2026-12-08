@@ -125,7 +125,10 @@ def test_selected_web_only_github_ci_has_no_api_delivery(
         }
     )
     directory = project / ".github/workflows"
-    assert {path.name for path in directory.glob("*.yml")} == {"ci.yml"}
+    assert {path.name for path in directory.glob("*.yml")} == {
+        "ci.yml",
+        "dependabot-auto-merge.yml",
+    }
     workflow = yaml.load(
         (directory / "ci.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader
     )

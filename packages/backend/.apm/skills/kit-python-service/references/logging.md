@@ -1,7 +1,7 @@
 # Structured logging
 
 Logs are an operational interface. Make them structured, low-volume,
-correlation-friendly, and free of secrets and personal data.
+request-correlated, and free of secrets and personal data.
 
 ## Rules
 
@@ -31,36 +31,57 @@ correlation-friendly, and free of secrets and personal data.
 
 ## Event shape
 
-Use a stable, lowercase event message and put variable data in fields:
+Pass a stable, dotted, lowercase `event` and put variable data in fields; the
+event defaults to `application.log`:
 
 ```python
 logger.info(
     "invoice issued",
-    extra={"invoice_id": invoice.id, "amount_minor": invoice.total.minor_units},
+    extra={"event": "invoice.issued", "invoice_id": invoice.id},
 )
 ```
 
-A JSON formatter then emits one object per line:
+The JSON formatter emits one object per line with the fields in this order:
+`timestamp` (ISO 8601 UTC), `level`, `logger`, `event`, `request_id`,
+`trace_id`, `message`, the event fields, then `exception_type` and
+`exception_frames` (module, function and line; never exception text):
 
 ```json
-{"ts": "2026-01-02T10:00:00+00:00", "level": "INFO", "logger": "billing.service",
- "event": "invoice issued", "invoice_id": "inv-42", "amount_minor": 1250,
- "correlation_id": "req-42"}
+{"timestamp": "2026-01-02T10:00:00+00:00", "level": "INFO",
+ "logger": "billing.service", "event": "invoice.issued", "request_id": "req-42",
+ "trace_id": null, "message": "invoice issued", "invoice_id": "inv-42"}
 ```
 
-## Correlation
+Use these names everywhere; never add variants such as `correlation_id`, `ts`
+or `msg`. HTTP problem records add `http_status`, `problem_code` and
+`instance`.
 
-Store a request or job correlation identifier in a `contextvars.ContextVar` set
-by the transport middleware, and add it to every record with a
-`logging.Filter`. Context variables are task-local in `asyncio`, so concurrent
-requests do not leak identifiers into each other.
+## Request context
+
+The logging module is the one owner of the request `ContextVar`. Transport
+middleware wraps each request or job in `bind_request_id(value)` (the HTTP
+header is `X-Request-ID`); other modules read `current_request_id()` from the
+logging module and never define their own. `RequestContextFilter` adds
+`request_id` and `trace_id` (the active OpenTelemetry trace when installed,
+otherwise `None`) to every record. Context variables are task-local in
+`asyncio`, so concurrent requests do not leak identifiers into each other.
 
 ## Template
 
-[logging_setup.py.template](../assets/logging_setup.py.template) provides a JSON
-formatter, a correlation filter, and an idempotent `configure_logging` function;
+[logging_setup.py.template](../assets/logging_setup.py.template) builds the
+configuration with `logging.config.dictConfig`: one handler, one
+`JSONFormatter` with one frozenset of redacted field names, one
+`RequestContextFilter`, one `PersonalDataFilter`, and an idempotent
+`configure_logging(*, level, stream)`. `PersonalDataFilter` masks CPR numbers
+in the message and in top-level string fields with `mask_cprs` from
+[personal_data.py.template](../assets/personal_data.py.template), which also
+holds the `CPR` value object (masked `str` and `repr`). `_ROUTED_LOGGERS`
+strips Uvicorn's own handlers so server records reach the JSON handler, and
+holds `uvicorn.access`, `httpx` and the Azure HTTP logging policy at
+`WARNING`. Its `Extend:` section names where the next field goes.
 [test_logging_setup.py.template](../assets/test_logging_setup.py.template)
-verifies the emitted fields with `caplog`-independent handler capture.
+verifies field order, context binding, redaction, CPR masking, logger routing
+and exception diagnostics with an in-memory stream.
 
 ## Testing logs
 

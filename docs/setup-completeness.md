@@ -147,6 +147,18 @@ Registry listings are not security vetting. Review GitNexus licensing, browser
 isolation, cloud identity and Postman region/workspace requirements; do not enable
 every example merely to match names.
 
+Two external tools stay opt-in and off by default; no profile, starter, hook or
+gate needs them, and agents never install them:
+
+- [GitNexus](https://github.com/abhigyanpatwari/GitNexus) (PolyForm
+  Noncommercial 1.0.0; commercial use needs a separate license): an optional
+  code-graph backend for `kit-graph-analysis`, connected through its inactive
+  `gitnexus` editor template after an operator builds the index.
+- [OpenSpec](https://github.com/Fission-AI/OpenSpec) (MIT): a spec workflow
+  CLI, not an MCP server. An operator installs a pinned release and runs
+  `openspec init`; `kit-spec-workflow` then maps its stages onto OpenSpec's
+  folders instead of running a second process.
+
 ## 7. Validate and refresh owned output
 
 ```powershell

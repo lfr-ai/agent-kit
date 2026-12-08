@@ -2,6 +2,11 @@
 
 This module is the only reader of the environment. The process environment
 overrides ``.env``, which overrides the runtime's own defaults.
+
+Extend:
+    Add an ``APP_*`` field to ``Settings`` and to ``.env.example``; map a group
+    of fields to a runtime config in a ``*_config`` method and validate it in
+    ``load_settings`` with ``_validated``.
 """
 
 import re

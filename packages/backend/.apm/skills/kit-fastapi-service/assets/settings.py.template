@@ -4,6 +4,10 @@ Copy into ``src/shop/api/settings.py``. Nest ``HTTPSettings`` in the project's
 settings class (see the ``kit-config`` skill) so environment variables such as
 ``SHOP_HTTP__CORS_ORIGINS`` load it once at start-up; the app factory receives
 the validated facet and never reads the environment.
+
+Extend:
+    Add a transport option as an ``HTTPSettings`` field with a secure default
+    and a named constant; reject unsafe combinations in its model validator.
 """
 
 import re

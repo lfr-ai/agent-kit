@@ -1,6 +1,6 @@
 # Patterns and framework selection
 
-Reviewed 2026-10-23.
+Reviewed 2026-12-03.
 
 ## Start with the simplest shape
 
@@ -36,7 +36,7 @@ Rules that hold for every shape:
 ## Framework selection
 
 Primary framework documentation rechecked 2026-11-02 (Microsoft Agent Framework
-2026-11-24). Select the existing
+2026-11-24; CrewAI 2026-12-03). Select the existing
 consumer stack first. No toolkit installs, popularity ranking or universal
 framework set is implied.
 
@@ -48,6 +48,7 @@ framework set is implied.
 | LangChain | Existing model/tool integrations or a standard agent loop | Provider policy, tool authorization and hidden retries |
 | LangGraph | Explicit state, checkpoints, durable interrupts and approval | Non-idempotent effects inside replayed nodes |
 | Microsoft Agent Framework (`agent-framework` 1.x, GA) | Azure/Foundry agents, typed graph workflows, checkpoints and human approval | Provider policy, tool authorization and domain records |
+| CrewAI (`crewai` 1.x; Python >=3.10,<3.14) | Existing role-based crews or event-driven Flows | Tool authorization, durable state, provider policy and domain records |
 | Temporal | Durable business operations across workers and long waits | Model/network calls in deterministic Workflow code |
 | MCP | Tool interoperability across hosts | Control flow, authorization and durability |
 
@@ -61,6 +62,11 @@ Decision rules:
   not decide control flow, budgets or approvals. Apply the same guardrails to
   MCP tools as to local ones, and treat tool descriptions from third-party
   servers as untrusted.
+- A framework's supported Python range bounds the consumer's interpreter.
+  CrewAI 1.15.48 (2026-12-02) declares `requires-python >=3.10,<3.14`, so a
+  project that adopts it stays on Python 3.13; check `Requires-Python` on
+  PyPI before moving to 3.14, and keep the agent runtime in its own
+  deployable rather than holding back unrelated services.
 - Pin framework versions, wrap them in an adapter, and keep the evaluation
   suite framework-independent so a migration can be measured.
 - Start from the baseline dataset in the existing `kit-llm-evaluation` owner
@@ -97,6 +103,9 @@ Decision rules:
 - [LlamaIndex framework](https://developers.llamaindex.ai/python/framework/)
 - [Temporal durable AI](https://docs.temporal.io/ai)
 - [LangChain multi-agent patterns](https://docs.langchain.com/oss/python/langchain/multi-agent)
-- [CrewAI documentation](https://docs.crewai.com/) and [flows](https://docs.crewai.com/en/concepts/flows)
+- [CrewAI documentation](https://docs.crewai.com/),
+  [installation and Python support](https://docs.crewai.com/en/installation),
+  [flows](https://docs.crewai.com/en/concepts/flows) and
+  [PyPI release metadata](https://pypi.org/project/crewai/)
 - [LlamaIndex agents](https://developers.llamaindex.ai/python/framework/use_cases/agents/)
 - [Model Context Protocol specification 2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28)

@@ -12,6 +12,29 @@ _COMMAND = "uv run --locked --no-sync python scripts/session_context.py"
 _FEEDBACK_COMMAND = "uv run --locked --no-sync python -m scripts.edit_feedback"
 # The answer guard returns a turn whose final message lacks the full answer.
 _ANSWER_COMMAND = "uv run --locked --no-sync python -m scripts.answer_guard"
+# The repository declares no APM packages, so it registers the shared git guard
+# itself; the launcher reads either host's payload and fails closed.
+_GIT_GUARD = "packages/shared/.apm/hooks/scripts/git_guard.py"
+# Every tool call pays this startup, so the stdlib-only guard runs on the project
+# interpreter directly; `uv run` adds seconds per call on synced or slow disks.
+# The `uv run` fallback keeps a fresh clone without .venv from blocking every call.
+_GUARD_FALLBACK = "uv run --no-project --offline --no-config python -I"
+_GIT_GUARD_BASH = (
+    f"if [ -x .venv/bin/python ]; then .venv/bin/python -I {_GIT_GUARD}; "
+    f"else {_GUARD_FALLBACK} {_GIT_GUARD}; fi"
+)
+_GIT_GUARD_POWERSHELL = (
+    "if (Test-Path .venv/Scripts/python.exe) "
+    f"{{ .venv/Scripts/python.exe -I {_GIT_GUARD} }} "
+    f"else {{ {_GUARD_FALLBACK} {_GIT_GUARD} }}"
+)
+# A blocking Claude hook must not depend on the session's working directory.
+_CLAUDE_GIT_GUARD_COMMAND = (
+    'py="$CLAUDE_PROJECT_DIR/.venv/Scripts/python.exe"; '
+    '[ -x "$py" ] || py="$CLAUDE_PROJECT_DIR/.venv/bin/python"; '
+    f'if [ -x "$py" ]; then "$py" -I "$CLAUDE_PROJECT_DIR/{_GIT_GUARD}"; '
+    f'else {_GUARD_FALLBACK} "$CLAUDE_PROJECT_DIR/{_GIT_GUARD}"; fi'
+)
 # Autonomous Copilot modes render only this tool's summary as the final message.
 _COPILOT_COMPLETION_MATCHER = "task_complete"
 # Hosts spawn post-tool hooks after every tool unless a matcher limits them to the
@@ -19,7 +42,7 @@ _COPILOT_COMPLETION_MATCHER = "task_complete"
 _COPILOT_EDIT_MATCHER = "|".join(COPILOT_EDIT_TOOLS)
 _CLAUDE_EDIT_MATCHER = "|".join(CLAUDE_EDIT_TOOLS)
 _SESSION_PYTHON = (".venv/Scripts/python.exe", ".venv/bin/python")
-_HOOK_TIMEOUT_SECONDS = 10
+_HOOK_TIMEOUT_SECONDS = 30
 _FEEDBACK_TIMEOUT_SECONDS = 30
 # Dependencies change through a reviewed, audited lock; agents never install ad hoc.
 _PACKAGE_INSTALL_DENY = [
@@ -44,43 +67,195 @@ _PACKAGE_INSTALL_DENY = [
     "Bash(bun add *)",
     "Bash(bunx *)",
 ]
-# Publishing is human-approved. Pushes and pull requests prompt; force, tags, releases,
-# repository settings and credentials are refused. Rules match the usual command
-# spelling only: the ruleset and repository-scoped token are the real boundary.
-_VERSION_CONTROL_ASK = [
-    "Bash(git push *)",
-    "Bash(git * push *)",
-    "Bash(git reset --hard *)",
-    "Bash(git clean *)",
-    "Bash(git rebase *)",
-    "Bash(git branch -D *)",
-    "Bash(gh pr create *)",
-    "Bash(gh pr merge *)",
-    "Bash(gh pr close *)",
-    "Bash(gh pr edit *)",
-    "Bash(gh issue create *)",
-    "Bash(gh api *)",
-]
+# Git is read-only for agents. VS Code mirrors the guard's inspection allowlist
+# exactly; the hook, the ruleset and the repository-scoped token remain the real
+# boundary.
+_GIT_READ_COMMANDS = ("diff", "status", "log", "show", "blame", "ls-files", "rev-parse")
+_GH_READ_RESOURCES = (
+    *("pr", "issue", "run", "release", "repo", "workflow", "label", "cache"),
+    "ruleset",
+)
+_GH_READ_ACTIONS = ("view", "list", "diff", "checks", "status", "watch")
+_GH_SEARCHES = ("repos", "issues", "prs", "code", "commits")
+# A `gh` command's own arguments, up to the next `gh` (evaluated on its own), so
+# scanning stays linear on long input.
+_GH_SCAN = r"(?:(?!\bgh(?:\.exe)?(?![\w.]))[^\n])*"
+
+
+def _gh_scan_until(command: str) -> str:
+    """Scan to the next ``gh <command>``, which is checked for the same flags."""
+    return rf"(?:(?!\bgh(?:\.exe)?(?![\w.])\s+{command})[^\n])*"
+
+
+_GH_API_SCAN = _gh_scan_until(r"api(?=\s)")
+# `gh api` stays a GET: a method other than GET, fields, input, headers or GraphQL
+# (always POST) leave the allowlist. Short flags may be bundled, as in `-iX`.
+# Letters are explicit for VS Code's case-sensitive matcher.
+_GH_API_GET = (
+    rf"api(?=\s)(?!{_GH_API_SCAN}\s(?:(?:-[a-zA-Z]*X|--method)(?:[=\s](?!\s*[gG][eE]"
+    r"[tT](?:\s|$))|(?![=\s])(?![gG][eE][tT](?:\s|$)))|-[a-zA-Z]*[fFH]"
+    r"|--(?:field|raw-field|input|header)(?:[=\s]|$)|graphql(?:\s|$)))"
+)
+# Same expressions as the guard's git-readonly and github-readonly rules; a test
+# compares them with git-guard.policy.
+_GIT_OUTSIDE_INSPECTION = (
+    r"git(?:\.exe)?(?![\w.])(?!\s+(?:(?:--no-pager|--no-optional-locks)\s+)*"
+    rf"(?:{'|'.join(_GIT_READ_COMMANDS)})(?:\s|$))"
+)
+_GH_OUTSIDE_INSPECTION = (
+    rf"gh(?:\.exe)?(?![\w.])(?!\s+(?:(?:{'|'.join(_GH_READ_RESOURCES)})"
+    rf"\s+(?:{'|'.join(_GH_READ_ACTIONS)})|search\s+(?:{'|'.join(_GH_SEARCHES)})"
+    rf"|auth\s+status(?!{_gh_scan_until(r'auth\s+status')}\s(?:-[a-zA-Z]*t"
+    r"|--show-token(?:[=\s]|$)))|"
+    rf"{_GH_API_GET})(?:\s|$))"
+)
+# A Claude deny always beats an allow, so Claude cannot express the allowlist; it
+# denies a maintained list of the usual mutation spellings instead.
+_GIT_MUTATIONS = (
+    *("add", "am", "apply", "bisect", "branch", "checkout", "cherry-pick", "clean"),
+    *("commit", "config", "fetch", "filter-branch", "gc", "init", "maintenance"),
+    *("merge", "mv", "notes", "prune", "pull", "push", "rebase", "reflog"),
+    *("remote", "replace", "reset", "restore", "revert", "rm", "sparse-checkout"),
+    *("stash", "submodule", "switch", "symbolic-ref", "tag", "update-index"),
+    *("update-ref", "worktree", "-C", "-c", "--git-dir", "--work-tree"),
+)
+_GH_MUTATIONS = (
+    *("alias", "api graphql", "auth login", "auth logout", "auth refresh"),
+    *("auth setup-git", "auth switch", "auth token", "cache delete", "codespace"),
+    *("config set", "extension", "gist", "label clone", "label create"),
+    *("label delete", "label edit", "ruleset create", "ruleset delete"),
+    *("issue close", "issue comment", "issue create", "issue delete", "issue develop"),
+    *("issue edit", "issue lock", "issue reopen", "issue transfer"),
+    *("pr checkout", "pr close", "pr comment", "pr create", "pr edit", "pr lock"),
+    *("pr merge", "pr ready", "pr reopen", "pr review", "pr update-branch"),
+    *("release create", "release delete", "release edit", "release upload"),
+    *("repo archive", "repo clone", "repo create", "repo delete", "repo edit"),
+    *("repo fork", "repo rename", "repo set-default", "repo sync", "repo unarchive"),
+    *("run cancel", "run delete", "run rerun", "secret", "variable"),
+    *("workflow disable", "workflow enable", "workflow run"),
+)
+_HTTP_WRITE_METHODS = tuple(
+    spelling
+    for method in ("post", "put", "patch", "delete")
+    for spelling in (method, method.upper())
+)
+_GH_API_WRITE_OPTIONS = (
+    *("-f ", "-F ", "--field", "--raw-field", "--input", "-H ", "--header"),
+    *(
+        f"{flag}{method}"
+        for flag in ("-X ", "-X", "--method ", "--method=")
+        for method in _HTTP_WRITE_METHODS
+    ),
+)
 _VERSION_CONTROL_DENY = [
+    *(f"Bash(git {command} *)" for command in _GIT_MUTATIONS),
+    # Prefixed or reordered spellings of irreversible publication.
     "Bash(*git*push*--force*)",
     "Bash(*git*push* -f*)",
     "Bash(*git*push*--delete*)",
     "Bash(*git*push*--mirror*)",
     "Bash(*git*push*--tags*)",
     "Bash(*git*push* +*)",
-    # No colon delete-refspec rule: ``:*`` ends a rule as Claude's trailing wildcard,
-    # so ``git push origin :branch`` prompts through the push ask rules instead.
     "Bash(*gh*pr merge*--admin*)",
-    "Bash(git tag *)",
-    "Bash(git config --global *)",
-    "Bash(git config --system *)",
-    "Bash(gh release *)",
-    "Bash(gh repo edit *)",
-    "Bash(gh repo delete *)",
-    "Bash(gh repo rename *)",
-    "Bash(gh secret *)",
-    "Bash(gh variable *)",
-    "Bash(gh auth *)",
+    *(f"Bash(gh {command} *)" for command in _GH_MUTATIONS),
+    # `gh api` reads stay available; these spellings send a write.
+    *(f"Bash(gh api *{option}*)" for option in _GH_API_WRITE_OPTIONS),
+    "Bash(gh auth status*-t*)",
+    "Bash(gh auth status*--show-token*)",
+]
+# Remote hosts, clouds, clusters, registries and other forges follow the same
+# operator-only rule as Git. The guard's remote-access, cloud-mutations,
+# container-registry, package-publication and forge-readonly rules are
+# authoritative; these are the usual spellings. Mutating HTTP requests stay
+# guard-only because native rules cannot exempt loopback development endpoints.
+_REMOTE_SHELLS = (
+    *("ssh", "scp", "sftp", "mosh", "ssh-copy-id", "ssh-keyscan", "telnet"),
+    *("ngrok", "devtunnel"),
+)
+# Listing loaded keys (`ssh-add -l`) and fingerprints (`ssh-keygen -l`) stays local
+# and read-only; every other SSH key operation belongs to the operator. Same
+# expression as the guard's remote-access exemption; a test compares them.
+_SSH_KEY_TOOLS = ("ssh-add", "ssh-keygen")
+_SSH_LOCAL_READS = (
+    r"ssh-add(?:\.exe)?\s+-[lL]\s*$"
+    r"|ssh-keygen(?:\.exe)?\s+-l[fEv]*(?:\s+(?:-[fEv]+|[^\s-]\S*))*\s*$"
+)
+_SSH_KEY_CHANGES = (
+    *(f"ssh-add {option}" for option in ("-d", "-D", "-x", "-X", "-s", "-e", "-c")),
+    *(f"ssh-add {prefix}" for prefix in ("~", "/", ".", "$", "-t")),
+    *(f"ssh-keygen {option}" for option in ("-t", "-p", "-R", "-H", "-y", "-s")),
+    *(f"ssh-keygen {option}" for option in ("-A", "-f", "-b", "-N", "-C", "-K")),
+)
+_AZ_MUTATIONS = (
+    *("add", "assign", "cancel", "command invoke", "create", "create-for-rbac"),
+    *("deallocate", "delete", "delete-batch", "deploy", "generate-sas"),
+    *("get-access-token", "get-credentials", "import", "list-keys", "login"),
+    *("logout", "publish", "purge", "remove", "reset", "restart", "run"),
+    *("run-command invoke", "secret download", "set", "start", "stop", "update"),
+    *("upload", "upload-batch"),
+)
+_TERRAFORM_MUTATIONS = ("apply", "destroy", "import")
+# `az rest` and `az devops invoke` default to GET; a body, an input file or another
+# method writes.
+_AZ_HTTP_WRITES = (
+    *("az rest *--body*", "az rest *-b *", "az rest *-b@*"),
+    "az devops invoke *--in-file*",
+    *(f"az rest *--method {method}*" for method in _HTTP_WRITE_METHODS),
+    *(f"az rest *--method={method}*" for method in _HTTP_WRITE_METHODS),
+    *(f"az rest *-m {method}*" for method in _HTTP_WRITE_METHODS),
+    *(f"az rest *-m{method}*" for method in _HTTP_WRITE_METHODS),
+    *(f"az devops invoke *--http-method {method}*" for method in _HTTP_WRITE_METHODS),
+    *(f"az devops invoke *--http-method={method}*" for method in _HTTP_WRITE_METHODS),
+)
+# Options may be abbreviated (`--meth`) and short values glued (`-mput`, `-b@f`).
+_NOT_GET = r"(?![gG][eE][tT](\s|$))\S"
+_AZD_MUTATIONS = ("up", "provision", "deploy", "down")
+_KUBECTL_MUTATIONS = ("apply", "create", "delete", "edit", "patch", "exec")
+_HELM_MUTATIONS = ("install", "upgrade", "uninstall", "rollback")
+_DEPLOY_MUTATIONS = (
+    *(f"terraform {verb}" for verb in _TERRAFORM_MUTATIONS),
+    *(f"azd {verb}" for verb in _AZD_MUTATIONS),
+    *(f"kubectl {verb}" for verb in _KUBECTL_MUTATIONS),
+    *(f"helm {verb}" for verb in _HELM_MUTATIONS),
+)
+_CONTAINER_ACTIONS = ("push", "login", "logout", "compose push", "system prune")
+_CONTAINER_MUTATIONS = tuple(
+    f"{engine} {action}"
+    for engine in ("docker", "podman")
+    for action in _CONTAINER_ACTIONS
+)
+_PUBLICATION_MUTATIONS = (
+    *("npm publish", "pnpm publish", "yarn publish", "yarn npm publish"),
+    *("bun publish", "npm login", "uv publish", "twine upload", "poetry publish"),
+    *("cargo publish", "dotnet nuget push", "nuget push"),
+)
+_FORGE_CLIS = ("glab", "tea", "hub")
+_FORGE_READ_RESOURCES = (
+    *("mr", "pr", "pulls", "issue", "issues", "ci", "pipeline", "release"),
+    *("releases", "repo", "repos"),
+)
+_FORGE_READ_ACTIONS = ("view", "list", "ls", "diff", "status")
+_FORGE_MUTATIONS = (
+    *("api", "approve", "auth", "checkout", "close", "comment", "create", "delete"),
+    *("edit", "fork", "merge", "note", "reopen", "retry", "run", "update"),
+)
+_REMOTE_DENY = [
+    *(f"Bash({command} *)" for command in _REMOTE_SHELLS),
+    *(f"Bash({tool})" for tool in _SSH_KEY_TOOLS),
+    *(f"Bash({change}*)" for change in _SSH_KEY_CHANGES),
+    # A final ``:*`` is Claude's legacy trailing wildcard, so remote forms end in
+    # ``*`` instead; host-only rsync targets stay guard-only.
+    "Bash(rsync *@*:* *)",
+    "Bash(rsync *rsync://*)",
+    *(f"Bash(az {verb} *)" for verb in _AZ_MUTATIONS),
+    *(f"Bash(az * {verb} *)" for verb in _AZ_MUTATIONS),
+    *(f"Bash({write})" for write in _AZ_HTTP_WRITES),
+    *(f"Bash({command} *)" for command in _DEPLOY_MUTATIONS),
+    "Bash(*docker*--push*)",
+    "Bash(*docker*--privileged*)",
+    *(f"Bash({command} *)" for command in _CONTAINER_MUTATIONS),
+    *(f"Bash({command} *)" for command in _PUBLICATION_MUTATIONS),
+    *(f"Bash({cli} *{verb} *)" for cli in _FORGE_CLIS for verb in _FORGE_MUTATIONS),
 ]
 # VS Code false rules always require approval; they are not a sandbox.
 _PACKAGE_INSTALL_APPROVAL = {
@@ -89,12 +264,51 @@ _PACKAGE_INSTALL_APPROVAL = {
     "/^uv\\s+(add|pip\\s+install|tool\\s+(install|run))\\b/": False,
     "/^(npm|pnpm|yarn|bun)\\s+(add|i|install|exec|dlx|x)\\b/": False,
 }
+# Every Git or GitHub CLI command outside the inspection allowlist prompts.
 _VERSION_CONTROL_APPROVAL = {
-    "/^git\\b.*\\bpush\\b/": False,
-    "/^git\\s+(tag|rebase|clean|reset\\s+--hard|branch\\s+-D|config\\s+--(global|system))\\b/": False,
-    "/^gh\\s+(pr\\s+(create|merge|close|edit|ready)|issue\\s+(create|edit|close)|release|repo|api|auth|secret|variable)\\b/": False,
+    f"/^{_GIT_OUTSIDE_INSPECTION}/": False,
+    f"/^{_GH_OUTSIDE_INSPECTION}/": False,
+    # Anchored rules only check the first `gh`, so a quoted `gh api` cannot end
+    # the scan before a later write flag.
+    "/^gh(\\.exe)?\\s.*[^\\w.-]gh(\\.exe)?\\s+api\\s(.*\\s)?(-[a-zA-Z]*[XfFH]"
+    "|--(method|field|raw-field|input|header))/": False,
 }
-_TERMINAL_APPROVAL = {**_PACKAGE_INSTALL_APPROVAL, **_VERSION_CONTROL_APPROVAL}
+_REMOTE_APPROVAL = {
+    f"/^({'|'.join(_REMOTE_SHELLS)})(\\.exe)?(\\s|$)/": False,
+    f"/^(?!{_SSH_LOCAL_READS})({'|'.join(_SSH_KEY_TOOLS)})(\\.exe)?(\\s|$)/": False,
+    "/^rsync(\\.exe)?\\s(.*\\s)?(rsync:\\/\\/|([\\w.-]+@)?[\\w.-]{2,}:)/": False,
+    # The az verb is the last word before the first option, as in the guard.
+    f"/^az(\\.cmd|\\.exe)?(\\s+[^\\s-]\\S*)*?\\s+({'|'.join(_AZ_MUTATIONS)})"
+    "(\\s+-|\\s*$)/": False,
+    f"/^az(\\.cmd|\\.exe)?\\s+rest\\s(.*\\s)?((--m\\w*(\\s+|=)|-m\\s*){_NOT_GET}"
+    "|--?b)/": False,
+    f"/^az(\\.cmd|\\.exe)?\\s+devops\\s+invoke\\s(.*\\s)?(--ht[\\w-]*(\\s+|=){_NOT_GET}"
+    "|--i[\\w-]*(\\s|=|$))/": False,
+    **{
+        f"/^{tool}(\\.exe)?(\\s+-\\S+)*\\s+({'|'.join(verbs)})(\\s|$)/": False
+        for tool, verbs in (
+            ("terraform", _TERRAFORM_MUTATIONS),
+            ("azd", _AZD_MUTATIONS),
+            ("kubectl", _KUBECTL_MUTATIONS),
+            ("helm", _HELM_MUTATIONS),
+        )
+    },
+    f"/^(docker|podman)(\\.exe)?(\\s+-\\S+)*\\s+({'|'.join(_CONTAINER_ACTIONS)})"
+    "(\\s|$)/": False,
+    "/^(docker|podman)(\\.exe)?\\s(.*\\s)?(--push|--privileged)(\\s|=|$)/": False,
+    "/^(npm|pnpm|yarn|bun)(\\.exe|\\.cmd)?(\\s+-\\S+)*\\s+(npm\\s+)?(publish|login)"
+    "(\\s|$)/": False,
+    "/^(uv|poetry|cargo)(\\.exe)?\\s+publish(\\s|$)/": False,
+    "/^(twine|(dotnet\\s+)?nuget)(\\.exe)?\\s+(upload|push)(\\s|$)/": False,
+    f"/^({'|'.join(_FORGE_CLIS)})(\\.exe)?(?![\\w.-])(?!\\s+"
+    f"({'|'.join(_FORGE_READ_RESOURCES)})\\s+({'|'.join(_FORGE_READ_ACTIONS)})"
+    "(\\s|$))/": False,
+}
+_TERMINAL_APPROVAL = {
+    **_PACKAGE_INSTALL_APPROVAL,
+    **_VERSION_CONTROL_APPROVAL,
+    **_REMOTE_APPROVAL,
+}
 # Documented defaults the workspace relies on but never restates: only a value that
 # differs from the default is a finding.
 _VSCODE_DEFAULTS = {
@@ -151,10 +365,11 @@ def _vscode_contract(settings: object) -> list[str]:
 
 
 def _copilot_hook_failures(root: Path) -> list[str]:
-    """Require the reviewed Copilot session, edit-feedback and answer hooks."""
+    """Require the reviewed Copilot session, git, edit-feedback and answer hooks."""
     hooks = root / ".github/hooks"
-    # Copilot defaults ``type`` to ``command`` and ``timeoutSec`` to 30, and VS Code
-    # Local reads entries without ``type`` as commands, so the entries omit both.
+    # Copilot defaults ``type`` to ``command`` and VS Code Local reads entries
+    # without ``type`` as commands, so the entries omit it. Timeouts are explicit
+    # and equal to the Claude registrations.
     expected = {
         "answer-guard.json": {
             "preToolUse": [
@@ -162,6 +377,16 @@ def _copilot_hook_failures(root: Path) -> list[str]:
                     "matcher": _COPILOT_COMPLETION_MATCHER,
                     "command": f"{_ANSWER_COMMAND} copilot",
                     "timeoutSec": _HOOK_TIMEOUT_SECONDS,
+                }
+            ]
+        },
+        "git-guard.json": {
+            "preToolUse": [
+                {
+                    "bash": _GIT_GUARD_BASH,
+                    "powershell": _GIT_GUARD_POWERSHELL,
+                    "timeoutSec": _HOOK_TIMEOUT_SECONDS,
+                    "onFailure": "block",
                 }
             ]
         },
@@ -178,6 +403,7 @@ def _copilot_hook_failures(root: Path) -> list[str]:
                 {
                     "matcher": _COPILOT_EDIT_MATCHER,
                     "command": f"{_FEEDBACK_COMMAND} copilot",
+                    "timeoutSec": _FEEDBACK_TIMEOUT_SECONDS,
                 }
             ]
         },
@@ -207,6 +433,19 @@ def _claude_settings_failures(root: Path) -> list[str]:
                         "type": "command",
                         "command": f"{_COMMAND} claude",
                         "timeout": _HOOK_TIMEOUT_SECONDS,
+                    }
+                ],
+            }
+        ],
+        "PreToolUse": [
+            {
+                "matcher": "*",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": _CLAUDE_GIT_GUARD_COMMAND,
+                        "timeout": _HOOK_TIMEOUT_SECONDS,
+                        "onFailure": "block",
                     }
                 ],
             }
@@ -241,12 +480,12 @@ def _claude_settings_failures(root: Path) -> list[str]:
         failures.append("Claude session hooks must not be disabled (disableAllHooks).")
     if settings.get("permissions") != {
         "defaultMode": "default",
-        "ask": _VERSION_CONTROL_ASK,
         "deny": [
             "Read(.env)",
             "Read(.env.*)",
             *_PACKAGE_INSTALL_DENY,
             *_VERSION_CONTROL_DENY,
+            *_REMOTE_DENY,
         ],
     }:
         failures.append("Claude native permission defaults changed.")
@@ -265,6 +504,8 @@ def check(root: Path) -> list[str]:
         failures.append("Local edit feedback script is missing.")
     if not (root / "scripts/answer_guard.py").is_file():
         failures.append("Local answer guard script is missing.")
+    if not (root / _GIT_GUARD).is_file():
+        failures.append("Shared git guard launcher is missing.")
     return failures
 
 

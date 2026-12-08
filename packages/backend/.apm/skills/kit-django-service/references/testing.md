@@ -68,7 +68,13 @@ The [test template](../assets/test_health.py.template) covers:
 
 - liveness without a database, and probes over HTTP with a replica address;
 - readiness 200 with the test database and 503 when the cursor fails;
-- unknown routes returning `application/problem+json` without echoing the path;
+- unknown routes returning `application/problem+json` without echoing the path,
+  with members in contract order, a `urn:uuid` `instance`,
+  `Cache-Control: no-store`, and exactly one `app.problems` record;
+- `ServiceError` subclasses resolving through the `PROBLEMS` MRO lookup;
+- JSON log lines starting with `timestamp`, then `request_id` and `trace_id`;
+- CPR numbers masked by `mask_personal_data`, including a CPR-shaped request ID;
+- the default `Content-Security-Policy` on every response;
 - a CSRF rejection (`Client(enforce_csrf_checks=True)`) returning the JSON 403;
 - the Entra backend turning a token failure into `OperationalError`;
 - the HTTPS redirect outside the local stage;

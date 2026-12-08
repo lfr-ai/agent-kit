@@ -41,6 +41,7 @@ _FOUNDATION = {
     ".editorconfig",
     ".gitattributes",
     ".gitignore",
+    ".jscpd.json",
     ".vscode/extensions.json",
     ".vscode/settings.json",
     "README.md",
@@ -50,6 +51,13 @@ _FOUNDATION = {
     "pyproject.toml",
     "scripts/check_workspace.py",
 }
+# ci=github (the default) gives every project gated, automatic dependency updates.
+_DEPENDENCY_UPDATES = {
+    ".github/dependabot.yml",
+    ".github/rulesets/main.json",
+    ".github/workflows/ci.yml",
+    ".github/workflows/dependabot-auto-merge.yml",
+}
 _SCAFFOLD = {
     ".dockerignore",
     ".env.example",
@@ -58,13 +66,16 @@ _SCAFFOLD = {
     ".env.staging.example",
     ".env.prod.example",
     ".github/dependabot.yml",
+    ".github/rulesets/main.json",
     ".github/workflows/ci.yml",
+    ".github/workflows/dependabot-auto-merge.yml",
     ".github/workflows/image.yml",
     ".vscode/launch.json",
     "Dockerfile",
     "compose.override.yaml",
     "compose.yaml",
     "pytest.ini",
+    "redocly.yaml",
     "ruff.toml",
     "src/app/__init__.py",
     "src/app/main.py",
@@ -121,7 +132,7 @@ def _run(arguments: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
 def test_default_service_keeps_the_onboarding_foundation_unchanged(
     foundation: Path,
 ) -> None:
-    assert _files(foundation) == _FOUNDATION
+    assert _files(foundation) == _FOUNDATION | _DEPENDENCY_UPDATES
     answers = yaml.safe_load(_text(foundation, ".copier-answers.yml"))
     assert answers["service"] == "none"
     assert _text(foundation, "pyproject.toml") == (
@@ -144,11 +155,17 @@ def test_default_service_keeps_the_onboarding_foundation_unchanged(
     )
     taskfile = _text(foundation, "Taskfile.yml")
     assert "--policy ./apm-policy.yml\n\n  ci:\n" in taskfile
-    assert taskfile.endswith("\n      - task: verify\n")
+    assert (
+        "      - task: verify\n      - task: duplication\n\n  duplication:\n"
+        in taskfile
+    )
+    assert list(yaml.safe_load(taskfile)["tasks"])[-1] == "duplication"
+    assert taskfile.endswith(" -c .jscpd.json --silent .\n")
     assert "ruff" not in taskfile
     assert "pytest" not in taskfile
     readme = _text(foundation, "README.md")
-    assert readme.endswith("hosted on GitHub or Azure DevOps.\n")
+    assert "hosted on GitHub or Azure DevOps.\n\n## Dependency updates\n" in readme
+    assert readme.endswith("re-import the ruleset.\n")
     assert "## Application service" not in readme
     editor = json.loads(_text(foundation, ".vscode/extensions.json"))
     assert _CI_EXTENSIONS.isdisjoint(editor["recommendations"])
@@ -158,7 +175,7 @@ def test_library_answers_do_not_record_a_service(renders: Renders) -> None:
     destination = renders.shared({"project_name": "example-app", "kind": "library"})
     answers = yaml.safe_load(_text(destination, ".copier-answers.yml"))
     assert "service" not in answers
-    assert _files(destination) == _FOUNDATION
+    assert _files(destination) == _FOUNDATION | _DEPENDENCY_UPDATES
 
 
 @pytest.mark.parametrize("service", ["none", "api"])
@@ -201,6 +218,7 @@ def test_api_service_adds_only_the_minimal_scaffold(scaffold: Path) -> None:
     assert answers["service"] == "api"
     assert _text(scaffold, ".gitignore").endswith(
         ".env\n.env.*\n!.env.example\n!.env.*.example\n"
+        "# `task api:lint` regenerates the OpenAPI export from the app.\nopenapi.json\n"
     )
     main = _text(scaffold, "src/app/main.py")
     assert "from app.settings import load_settings" in main
@@ -294,6 +312,10 @@ def test_api_dependabot_refreshes_every_pin_the_scaffold_ships(
         }
     )
     assert not (azure / ".github").exists()
+    automerge = _text(services, ".github/workflows/dependabot-auto-merge.yml")
+    # Digest updates are not built by any pull request check, so they wait for review.
+    assert "dependabot/docker" not in automerge
+    assert "--auto --squash --match-head-commit" in automerge
 
 
 @pytest.mark.parametrize(
@@ -501,6 +523,22 @@ def test_api_test_task_passes_selectors(scaffold: Path) -> None:
     assert "pytest tests tests/test_health.py" not in output
 
 
+def test_api_lints_the_exported_openapi_file_with_redocly(scaffold: Path) -> None:
+    config = yaml.safe_load(_text(scaffold, "redocly.yaml"))
+    assert config["apis"]["app@v1"]["root"] == "./openapi.json"
+    assert config["telemetry"] == "off"
+    task = shutil.which("task")
+    if task is None:
+        pytest.skip("Task is required to verify the generated lint command.")
+    result = _run([task, "--dry", "api:lint"], scaffold)
+    assert result.returncode == 0, result.stderr
+    output = result.stdout + result.stderr
+    assert f"from {_MODULE}.main import app" in output
+    assert "pathlib.Path('openapi.json').write_text(" in output
+    assert "> openapi.json" not in output
+    assert re.search(r"redocly/cli:\d+\.\d+\.\d+@sha256:[0-9a-f]{64} lint", output)
+
+
 def test_api_settings_map_every_runtime_field_to_one_documented_variable(
     scaffold: Path,
 ) -> None:
@@ -604,6 +642,7 @@ def test_api_dockerfile_is_locked_multistage_and_non_root(scaffold: Path) -> Non
         "!pyproject.toml",
         "!uv.lock",
         "!src/",
+        "**/.*",
         "**/__pycache__",
         "**/*.py[co]",
     ]
@@ -727,7 +766,11 @@ def test_api_image_workflow_is_pinned_least_privilege_and_attested(
     scaffold: Path,
 ) -> None:
     workflows = scaffold / ".github/workflows"
-    assert {path.name for path in workflows.iterdir()} == {"ci.yml", "image.yml"}
+    assert {path.name for path in workflows.iterdir()} == {
+        "ci.yml",
+        "dependabot-auto-merge.yml",
+        "image.yml",
+    }
     workflow = yaml.safe_load(_text(scaffold, ".github/workflows/image.yml"))
     assert workflow["permissions"] == {}
     triggers = workflow[True]
@@ -774,7 +817,7 @@ def test_api_generated_project_passes_its_own_checks_offline(
         "ruff check src tests scripts",
     ]:
         assert f"uv run --locked --no-sync {command}\n" in taskfile
-    assert taskfile.endswith("uv run --locked --no-sync pytest {{.CLI_ARGS}}\n")
+    assert "      - uv run --locked --no-sync pytest {{.CLI_ARGS}}\n" in taskfile
     assert yaml.safe_load(taskfile)["tasks"]["check"]["cmds"] == [
         {"task": "workspace:check"},
         "uv run --locked --no-sync ruff check --fix src tests scripts",

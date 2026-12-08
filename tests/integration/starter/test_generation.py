@@ -81,7 +81,17 @@ def test_starter_declares_one_profile_without_copying_capabilities(
     assert not (destination / ".apm").exists()
     assert not (destination / ".agents").exists()
     assert not (destination / ".claude").exists()
-    assert not (destination / ".github").exists()
+    # ci=github adds only dependency automation; APM copies no capabilities there.
+    assert {
+        path.relative_to(destination).as_posix()
+        for path in (destination / ".github").rglob("*")
+        if path.is_file()
+    } == {
+        ".github/dependabot.yml",
+        ".github/rulesets/main.json",
+        ".github/workflows/ci.yml",
+        ".github/workflows/dependabot-auto-merge.yml",
+    }
     for scaffold in [".env.example", "src", "tests"]:
         assert not (destination / scaffold).exists()
     project = tomllib.loads(

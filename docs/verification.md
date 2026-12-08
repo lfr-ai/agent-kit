@@ -83,7 +83,7 @@ by skipping unknown root documents rather than rejecting them.
 The existing `docs` gate now rejects unapproved root document/data/configuration
 artifacts, including untracked files. Its explicit project-owned names preserve
 canonical documentation, tool configuration and native MCP metadata. It runs in
-`task verify` and the pre-push static gate; it never deletes files. Nested authored
+`task verify` and CI; it never deletes files. Nested authored
 documentation and sites remain supported.
 
 Use an explicit absolute destination in temporary/session storage for downloads,

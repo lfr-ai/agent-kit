@@ -4,7 +4,7 @@
     "sessionStart": [
       {
         "command": "uv run --locked --no-sync python scripts/session_context.py copilot",
-        "timeoutSec": 10
+        "timeoutSec": 30
       }
     ]
   }

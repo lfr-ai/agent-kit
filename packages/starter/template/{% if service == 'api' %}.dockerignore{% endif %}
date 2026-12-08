@@ -1,8 +1,9 @@
-# Send only the files the image build needs.
+# Send only files needed to build the image, reducing context size and exposure.
 *
 !pyproject.toml
 !uv.lock
 !src/
-# Re-exclude local bytecode inside the re-included source tree.
+# Keep hidden local files and generated Python bytecode out of the image.
+**/.*
 **/__pycache__
 **/*.py[co]

@@ -3,6 +3,10 @@
 Copy into ``src/shop/auth/policy.py``. Standard library only. Unknown roles and
 scopes in a token are ignored, so the policy grants nothing that is not listed
 here; adding a permission is a reviewed code change with a test.
+
+Extend:
+    Add a ``Permission`` member, grant it in ``ROLE_PERMISSIONS`` or
+    ``SCOPE_PERMISSIONS``, and protect the route with ``require``.
 """
 
 from collections.abc import Iterable, Mapping

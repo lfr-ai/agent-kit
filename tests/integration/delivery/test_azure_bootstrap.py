@@ -81,6 +81,14 @@ def changed(flag: str, value: str, *, apply: bool = False) -> list[str]:
     return result
 
 
+def assert_cli_shape(command: tuple[str, ...]) -> None:
+    assert command[0] == "az"
+    if command[1:3] != ("cloud", "show"):
+        assert command[command.index("--subscription") + 1] == SUBSCRIPTION
+    assert "--output" in command
+    assert "--only-show-errors" in command
+
+
 @dataclass(kw_only=True, slots=True)
 class FakeAzure:
     replies: list[object]
@@ -88,16 +96,32 @@ class FakeAzure:
 
     def __call__(self, command: tuple[str, ...]) -> str:
         self.calls.append(command)
-        assert command[0] == "az"
-        if command[1:3] != ("cloud", "show"):
-            assert command[command.index("--subscription") + 1] == SUBSCRIPTION
-        assert "--output" in command
-        assert "--only-show-errors" in command
+        assert_cli_shape(command)
         assert self.replies, f"Unexpected command: {command}"
         response = self.replies.pop(0)
         if isinstance(response, bootstrap.BootstrapError):
             raise response
         return json.dumps(response)
+
+
+def assert_usage_error_without_commands(argv: list[str]) -> None:
+    runner = FakeAzure(replies=[])
+    with pytest.raises(SystemExit) as error:
+        bootstrap.main(argv, execute=runner)
+    assert error.value.code == 2
+    assert not runner.calls
+
+
+def recording_run(
+    calls: list[tuple[str, ...]],
+) -> Callable[..., subprocess.CompletedProcess[str]]:
+    def fake_run(
+        command: tuple[str, ...], **kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        calls.append(command)
+        return subprocess.CompletedProcess(command, 17, "", "")
+
+    return fake_run
 
 
 def preflight() -> list[object]:
@@ -232,11 +256,7 @@ def test_required_operator_inputs(flag: str) -> None:
     ],
 )
 def test_malformed_inputs_refused_without_commands(flag: str, value: str) -> None:
-    runner = FakeAzure(replies=[])
-    with pytest.raises(SystemExit) as error:
-        bootstrap.main(changed(flag, value, apply=True), execute=runner)
-    assert error.value.code == 2
-    assert not runner.calls
+    assert_usage_error_without_commands(changed(flag, value, apply=True))
 
 
 @pytest.mark.parametrize(
@@ -446,13 +466,6 @@ def test_native_adapter_ignores_current_directory_and_relative_path_entries(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     calls: list[tuple[str, ...]] = []
-
-    def fake_run(
-        command: tuple[str, ...], **kwargs: object
-    ) -> subprocess.CompletedProcess[str]:
-        calls.append(command)
-        return subprocess.CompletedProcess(command, 17, "", "")
-
     planted, trusted = tmp_path / "work", tmp_path / "trusted"
     name = "az.exe" if sys.platform == "win32" else "az"
     for folder in (planted, planted / "bin", trusted):
@@ -463,7 +476,7 @@ def test_native_adapter_ignores_current_directory_and_relative_path_entries(
     monkeypatch.chdir(planted)
     monkeypatch.setenv("PATH", os.pathsep.join(("bin", str(trusted))))
     monkeypatch.delenv("NoDefaultCurrentDirectoryInExePath", raising=False)
-    monkeypatch.setattr(bootstrap.subprocess, "run", fake_run)
+    monkeypatch.setattr(bootstrap.subprocess, "run", recording_run(calls))
     assert bootstrap.main(arguments("--apply")) == 1
     assert os.path.normcase(calls[0][0]) == os.path.normcase(str(trusted / name))
 
@@ -472,20 +485,13 @@ def test_batch_wrapper_runs_bundled_interpreter_without_cmd(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     calls: list[tuple[str, ...]] = []
-
-    def fake_run(
-        command: tuple[str, ...], **kwargs: object
-    ) -> subprocess.CompletedProcess[str]:
-        calls.append(command)
-        return subprocess.CompletedProcess(command, 17, "", "")
-
     wrapper = tmp_path / "CLI2" / "wbin" / "az.CMD"
     wrapper.parent.mkdir(parents=True)
     wrapper.write_text("", encoding="utf-8")
     interpreter = tmp_path / "CLI2" / "python.exe"
     interpreter.write_bytes(b"")
     monkeypatch.setattr(bootstrap.shutil, "which", lambda _: str(wrapper))
-    monkeypatch.setattr(bootstrap.subprocess, "run", fake_run)
+    monkeypatch.setattr(bootstrap.subprocess, "run", recording_run(calls))
     assert bootstrap.main(arguments("--apply")) == 1
     assert calls[0][:3] == (str(interpreter), "-IBm", "azure.cli")
     assert str(wrapper) not in calls[0]
@@ -780,11 +786,7 @@ class ScopedAzure:
 
     def __call__(self, command: tuple[str, ...]) -> str:
         self.calls.append(command)
-        assert command[0] == "az"
-        if command[1:3] != ("cloud", "show"):
-            assert command[command.index("--subscription") + 1] == SUBSCRIPTION
-        assert "--output" in command
-        assert "--only-show-errors" in command
+        assert_cli_shape(command)
         if command[1:4] == ("role", "assignment", "list"):
             assert "--include-inherited" in command, "Inherited authority must be read"
             assert command[command.index("--fill-principal-name") + 1] == "false"
@@ -1058,11 +1060,7 @@ def test_read_refuses_deploy_leftovers_before_mutation() -> None:
     [("--access", "write"), ("--access",), ("--acc", "deploy"), ("--access", "DEPLOY")],
 )
 def test_access_argument_validation(extra: tuple[str, ...]) -> None:
-    runner = FakeAzure(replies=[])
-    with pytest.raises(SystemExit) as error:
-        bootstrap.main(arguments("--apply", *extra), execute=runner)
-    assert error.value.code == 2
-    assert not runner.calls
+    assert_usage_error_without_commands(arguments("--apply", *extra))
 
 
 PROD: Final[str] = "repo:billing-team/billing:environment:prod"
@@ -1238,11 +1236,7 @@ def test_multi_subject_trust_conflicts_refused(conflict: str) -> None:
     ],
 )
 def test_subject_and_emit_validation(argv: list[str]) -> None:
-    runner = FakeAzure(replies=[])
-    with pytest.raises(SystemExit) as error:
-        bootstrap.main(argv, execute=runner)
-    assert error.value.code == 2
-    assert not runner.calls
+    assert_usage_error_without_commands(argv)
 
 
 def test_github_emit_prints_environment_policy_and_variables_only(
@@ -1410,11 +1404,7 @@ def test_ado_emit_names_connection_from_purpose_and_pattern(
     ],
 )
 def test_purpose_and_connection_naming_validation(argv: list[str]) -> None:
-    runner = FakeAzure(replies=[])
-    with pytest.raises(SystemExit) as error:
-        bootstrap.main(argv, execute=runner)
-    assert error.value.code == 2
-    assert not runner.calls
+    assert_usage_error_without_commands(argv)
 
 
 def with_subjects(subjects: tuple[str, ...], *extra: str) -> list[str]:

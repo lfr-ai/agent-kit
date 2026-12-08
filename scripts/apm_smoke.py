@@ -190,9 +190,14 @@ def executable_failures(package: Path, *, servers: set[str]) -> list[str]:
         failures.extend(
             f"{root.relative_to(package).as_posix()}: {item.name} is missing or altered"
             for item in sorted(source.iterdir())
-            if not (root / item.name).is_file()
-            or not (composed / item.name).is_file()
-            or (root / item.name).read_bytes() != (composed / item.name).read_bytes()
+            # Hooks run from the checkout and may leave a __pycache__ directory.
+            if item.is_file()
+            and (
+                not (root / item.name).is_file()
+                or not (composed / item.name).is_file()
+                or (root / item.name).read_bytes()
+                != (composed / item.name).read_bytes()
+            )
         )
     for manifest, key in (
         (".mcp.json", "mcpServers"),

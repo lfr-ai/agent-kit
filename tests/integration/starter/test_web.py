@@ -18,6 +18,7 @@ import yaml
 _COMMIT = "1234567890abcdef1234567890abcdef12345678"
 _BUILD_FLAG = "AGENT_KIT_WEB_BUILD"
 _BUILD_TIMEOUT_SECONDS = 600
+_TASK_STARTUP_TIMEOUT_SECONDS = 300
 _JINJA_MARKERS = ("{{", "{%", "{#")
 _API_ORIGIN = "http://127.0.0.1:8080"
 _SHELL = {
@@ -273,7 +274,10 @@ def test_selected_web_participates_in_completion_gates(
         {"task": "web:check"},
     ]
     assert tasks["ci"]["cmds"] == [{"task": "ci:python"}, {"task": "web:ci"}]
-    assert tasks["ci:python"]["cmds"][-1] == {"task": "verify:python"}
+    assert tasks["ci:python"]["cmds"][-2:] == [
+        {"task": "verify:python"},
+        {"task": "duplication"},
+    ]
     assert "bun" not in str(tasks["verify:python"])
     assert "web:" not in str(tasks["ci:python"])
     assert tasks["web:ci"]["dir"] == "web"
@@ -313,6 +317,9 @@ def test_selected_web_dependabot_updates_the_web_lock(
     assert bun["directory"] == "/web"
     assert bun["cooldown"]["default-days"] == updates["uv"]["cooldown"]["default-days"]
     assert set(bun["groups"]) == {"web-security", "web-dependencies"}
+    automerge = _text(project, ".github/workflows/dependabot-auto-merge.yml")
+    assert "startsWith(github.head_ref, 'dependabot/bun/')" in automerge
+    assert "Web check / bun run check" in automerge
 
 
 @pytest.mark.parametrize("framework", ["fastapi", "django"])
@@ -337,7 +344,7 @@ def test_selected_web_task_dry_run_checks_without_installing(
         capture_output=True,
         text=True,
         check=False,
-        timeout=30,
+        timeout=_TASK_STARTUP_TIMEOUT_SECONDS,
     )
     assert result.returncode == 0, result.stderr
     output = result.stdout + result.stderr

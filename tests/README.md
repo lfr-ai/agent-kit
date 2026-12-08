@@ -34,6 +34,9 @@ Synthetic process regressions cover timeout cleanup
 of a launcher and child, output streaming, fixture isolation, and closed stdin
 for the smoke runner, adapter, and verifier; they do not certify a native agent
 session.
+The cleanup timing assertion starts after the fixture child is ready, excluding
+cold interpreter startup. Real-tool feedback-content tests use a test-local
+deadline; separate deterministic tests enforce the unchanged production budget.
 The process-boundary tests also assert that `python -m agent_kit` has no public
 entry point.
 [Capability evaluation cases](evals/README.md) additionally describe observed

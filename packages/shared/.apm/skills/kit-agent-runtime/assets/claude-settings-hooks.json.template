@@ -15,7 +15,7 @@
               "--policy",
               "${CLAUDE_PROJECT_DIR}/.agents/hooks/tool_guard_policy.json"
             ],
-            "timeout": 10,
+            "timeout": 30,
             "onFailure": "block"
           }
         ]

@@ -58,11 +58,9 @@ def test_native_gitignore_default_preserves_effective_configuration(
     assert _settings(jscpd, target)["no_gitignore"] is True
 
 
-@pytest.mark.parametrize(
-    ("relative", "expected_exit"), [(".jscpd.json", 0), (_TEMPLATE, 1)]
-)
-def test_native_duplication_keeps_report_and_threshold_modes_distinct(
-    relative: str, expected_exit: int, tmp_path: Path, jscpd: tuple[str, str]
+@pytest.mark.parametrize("relative", [".jscpd.json", _TEMPLATE])
+def test_duplication_over_threshold_fails(
+    relative: str, tmp_path: Path, jscpd: tuple[str, str]
 ) -> None:
     target = tmp_path / ".jscpd.json"
     configuration = json.loads((_ROOT / relative).read_text(encoding="utf-8"))
@@ -83,7 +81,7 @@ def test_native_duplication_keeps_report_and_threshold_modes_distinct(
         check=False,
         timeout=_TIMEOUT,
     )
-    assert result.returncode == expected_exit, result.stdout + result.stderr
+    assert result.returncode == 1, result.stdout + result.stderr
     report = json.loads(
         (tmp_path / "report/jscpd-report.json").read_text(encoding="utf-8")
     )

@@ -47,7 +47,8 @@ to `kit-refactor`; pins, advisories and provenance to `kit-supply-chain`.
 7. **Remove compatibility shims** once the minimum version makes them dead:
    `sys.version_info` branches, backport packages, `try`/`except ImportError`
    fallbacks, `typing_extensions` names now in `typing`, `six`.
-8. **Verify each batch** before starting the next: focused tests, full suite,
+8. **Verify each batch** before starting the next: focused tests, the full suite
+   once (in CI when it takes more than a few minutes locally),
    type checker, Ruff, deprecation warnings as errors, a wheel build and clean
    install, and the checker count must not rise:
 

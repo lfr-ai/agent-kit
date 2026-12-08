@@ -2,13 +2,10 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import shutil
-import subprocess
 from typing import TYPE_CHECKING, Final, NamedTuple
 
 import pytest
@@ -16,6 +13,7 @@ from tests.integration.delivery.infra import iac
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
+    import subprocess
 
 SOURCE: Final[Path] = (
     Path(__file__).resolve().parents[4]
@@ -155,28 +153,7 @@ GROUP_CASES: Final[tuple[_GroupCase, ...]] = (
 
 
 def _run(name: str, workdir: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
-    offline = {
-        "ARM_ENABLE_PREFLIGHT": "false",
-        "ARM_SKIP_PROVIDER_REGISTRATION": "true",
-        "CHECKPOINT_DISABLE": "1",
-        "TF_DATA_DIR": str(workdir / ".terraform"),
-        "TF_IN_AUTOMATION": "1",
-    }
-    command = [iac.executable(name), *arguments]
-    return subprocess.run(  # noqa: S603 - installed tools on synthetic offline inputs
-        command,
-        cwd=workdir,
-        env=os.environ | offline,
-        capture_output=True,
-        text=True,
-        timeout=TIMEOUT_SECONDS,
-        check=False,
-    )
-
-
-def _ok(result: subprocess.CompletedProcess[str]) -> str:
-    assert result.returncode == 0, f"{result.stdout}\n{result.stderr}"
-    return result.stdout
+    return iac.run(name, workdir, *arguments, timeout=TIMEOUT_SECONDS)
 
 
 def _bicep_destination(
@@ -279,20 +256,7 @@ def _terraform_cases() -> list[tuple[Mapping[str, object], str | None]]:
 @pytest.fixture
 def relocated(tmp_path: Path) -> Path:
     """Copy only this composition elsewhere and prove the copy is byte-identical."""
-    target = tmp_path / "consumer/container-apps-alerts"
-    shutil.copytree(SOURCE, target, ignore=shutil.ignore_patterns(".terraform"))
-
-    def digests(root: Path) -> dict[str, str]:
-        return {
-            path.relative_to(root).as_posix(): hashlib.sha256(
-                path.read_bytes()
-            ).hexdigest()
-            for path in sorted(root.rglob("*"))
-            if path.is_file() and ".terraform" not in path.parts
-        }
-
-    assert digests(target) == digests(SOURCE)
-    return target
+    return iac.relocate(SOURCE, tmp_path / "consumer/container-apps-alerts")
 
 
 def test_sources_are_self_contained_and_carry_no_webhook_secret(
@@ -649,8 +613,8 @@ def test_bicep_threshold_parameters_enforce_their_bounds(relocated: Path) -> Non
         )
 
     # Inclusive bounds are accepted.
-    _ok(build(lambda low, _: low))
-    _ok(build(lambda _, high: high))
+    iac.ok(build(lambda low, _: low))
+    iac.ok(build(lambda _, high: high))
     # Bicep reports every violation in one compile.
     for pick, code, bound in (
         (lambda low, _: low - 1, "BCP328", lambda low, _: low),
@@ -666,15 +630,7 @@ def test_bicep_threshold_parameters_enforce_their_bounds(relocated: Path) -> Non
 
 def test_bicep_format_lint_build_and_examples(relocated: Path) -> None:
     folder = relocated / "bicep"
-    for source in sorted([*folder.rglob("*.bicep"), *folder.rglob("*.bicepparam")]):
-        rendered = _ok(_run("bicep", folder, "format", str(source), "--stdout"))
-        assert rendered == source.read_text(encoding="utf-8"), source.name
-    lint = _run("bicep", folder, "lint", "main.bicep", "--no-restore")
-    assert _ok(lint) == ""
-    assert lint.stderr == ""
-    template = json.loads(
-        _ok(_run("bicep", folder, "build", "main.bicep", "--no-restore", "--stdout"))
-    )
+    template = json.loads(iac.clean_build(folder, _run))
     resources = template["resources"]
     # No Resource Health alert: Container Apps is not a supported type.
     assert set(resources) == {"notify", *(rule.bicep for rule in RULES)}
@@ -764,7 +720,7 @@ def test_bicep_guards_accept_and_reject_shared_cases(relocated: Path) -> None:
 
 
 def test_terraform_sources_are_canonically_formatted(relocated: Path) -> None:
-    _ok(_run("terraform", relocated / "terraform", "fmt", "-check", "-recursive"))
+    iac.ok(_run("terraform", relocated / "terraform", "fmt", "-check", "-recursive"))
 
 
 @pytest.mark.parametrize(
@@ -805,8 +761,8 @@ def test_terraform_existing_action_group_guards(
         + "}\n",
         encoding="utf-8",
     )
-    _ok(_run("terraform", tmp_path, "validate", "-json"))
-    _ok(_run("terraform", tmp_path, "test", "-no-color"))
+    iac.ok(_run("terraform", tmp_path, "validate", "-json"))
+    iac.ok(_run("terraform", tmp_path, "test", "-no-color"))
     assert not list(tmp_path.glob("*.tfstate*"))
 
 
@@ -814,7 +770,7 @@ def test_existing_action_group_is_reference_only_and_preserves_owned_state_addre
     relocated: Path,
 ) -> None:
     compiled = json.loads(
-        _ok(
+        iac.ok(
             _run(
                 "bicep",
                 relocated / "bicep",
@@ -845,8 +801,6 @@ def test_existing_action_group_is_reference_only_and_preserves_owned_state_addre
 
 
 def test_terraform_variable_contract_without_provider(tmp_path: Path) -> None:
-    # The unchanged variables.tf alone proves input validation, not AzAPI schemas.
-    shutil.copyfile(SOURCE / "terraform/variables.tf", tmp_path / "variables.tf")
     baseline = {
         "resource_group_id": GROUP,
         "name_prefix": "sample-dev",
@@ -854,49 +808,13 @@ def test_terraform_variable_contract_without_provider(tmp_path: Path) -> None:
         "container_app_resource_id": APP,
         "unmonitored": True,
     }
-    (tmp_path / "inputs.auto.tfvars.json").write_text(
-        json.dumps(baseline), encoding="utf-8"
+    variables = SOURCE / "terraform/variables.tf"
+    iac.assert_variable_contract(
+        tmp_path, variables, _run, baseline, _terraform_cases()
     )
-    cases = _terraform_cases()
-    blocks = []
-    for index, (overrides, failure) in enumerate(cases):
-        # JSON scalars, lists and null are valid HCL expressions.
-        assignments = "".join(
-            f"    {key} = {json.dumps(value)}\n" for key, value in overrides.items()
-        )
-        expected = f"  expect_failures = [var.{failure}]\n" if failure else ""
-        blocks.append(
-            f'run "case{index}" {{\n  command = plan\n'
-            f"  variables {{\n{assignments}  }}\n{expected}}}\n"
-        )
-    (tmp_path / "contract.tftest.hcl").write_text("".join(blocks), encoding="utf-8")
-    _ok(_run("terraform", tmp_path, "validate", "-json"))
-    output = _ok(_run("terraform", tmp_path, "test", "-no-color"))
-    assert f"Success! {len(cases)} passed, 0 failed." in output, output
-    assert not list(tmp_path.glob("*.tfstate*"))
 
 
 def test_terraform_full_validation_and_mock_plans(relocated: Path) -> None:
-    mirror = os.environ.get("CONTAINER_APPS_AZAPI_MIRROR")
-    if not mirror:
-        pytest.skip(
-            "Full AzAPI validation needs reviewed Azure/azapi 2.13.0 in "
-            "CONTAINER_APPS_AZAPI_MIRROR; no provider install attempted."
-        )
-    plugins = Path(mirror).resolve(strict=True)
-    assert plugins.is_dir()
     folder = relocated / "terraform"
-    # -plugin-dir limits init to the operator-provisioned local mirror.
-    _ok(
-        _run(
-            "terraform",
-            folder,
-            "init",
-            "-backend=false",
-            "-input=false",
-            f"-plugin-dir={plugins}",
-        )
-    )
-    _ok(_run("terraform", folder, "validate", "-json"))
-    _ok(_run("terraform", folder, "test", "-no-color"))
-    assert not list(folder.glob("*.tfstate*"))
+    iac.init_from_mirror(folder, _run)
+    iac.mock_plans(folder, _run)

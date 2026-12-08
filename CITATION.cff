@@ -1,0 +1,17 @@
+cff-version: 1.2.0
+message: If you use Agent Kit, please cite it using these metadata.
+type: software
+title: Agent Kit
+abstract: >-
+  Reusable, opt-in guidance for AI coding agents, distributed as pinned APM
+  profiles for GitHub Copilot and Claude Code.
+authors:
+  - name: Agent Kit contributors
+license: MIT
+repository-code: https://github.com/lfr-ai/agent-kit
+keywords:
+  - ai-agents
+  - agent-skills
+  - apm
+  - github-copilot
+  - claude-code

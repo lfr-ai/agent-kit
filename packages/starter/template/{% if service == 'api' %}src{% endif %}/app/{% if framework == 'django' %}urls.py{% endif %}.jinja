@@ -1,13 +1,19 @@
-"""URL routes. Health probes are served by ``app.health``, not listed here.
+"""URL routes and JSON error handlers; ``app.health`` serves the probes.
 
-Add versioned API routes, such as ``path("v1/", include("app.api.urls"))``.
+The handlers live in ``app.errors``, so every error response is one problem
+document.
+
+Extend:
+    Add versioned API routes, such as ``path("v1/", include("app.api.urls"))``.
 """
+
+from typing import Final
 
 from django.urls import URLPattern, URLResolver
 
-urlpatterns: list[URLPattern | URLResolver] = []
+urlpatterns: Final[list[URLPattern | URLResolver]] = []
 
-handler400 = "app.views.bad_request"
-handler403 = "app.views.permission_denied"
-handler404 = "app.views.not_found"
-handler500 = "app.views.server_error"
+handler400: Final[str] = "app.errors.bad_request"
+handler403: Final[str] = "app.errors.permission_denied"
+handler404: Final[str] = "app.errors.not_found"
+handler500: Final[str] = "app.errors.server_error"

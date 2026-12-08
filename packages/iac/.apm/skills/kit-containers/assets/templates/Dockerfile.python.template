@@ -9,9 +9,10 @@
 
 ARG PYTHON_BASE=python:3.13-slim-trixie@sha256:PIN_IMAGE_DIGEST
 
-# ---- build: resolve dependencies into an isolated virtual environment ----
+# Build the venv with runtime Python so it works when copied into that image.
 FROM ${PYTHON_BASE} AS build
 
+# Build-only settings; this stage is discarded, so they never reach the final image.
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PIP_NO_INPUT=1 \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -21,7 +22,8 @@ ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
 WORKDIR /src
 RUN python -m venv "$VIRTUAL_ENV"
 
-# Dependencies first so source edits do not invalidate this layer.
+# Install locked dependencies first and reuse downloads between builds;
+# source edits then keep this layer.
 COPY requirements.txt ./
 RUN --mount=type=cache,target=/root/.cache/pip \
     pip install --require-hashes -r requirements.txt
@@ -34,9 +36,9 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     pip install --no-deps . \
     && python -m compileall -q "$VIRTUAL_ENV"
 
-# ---- runtime: same base, no compilers, no package caches, non-root ----
 FROM ${PYTHON_BASE} AS runtime
 
+# Label CI builds with their source and commit; local builds use the defaults.
 ARG SOURCE_URL=https://example.invalid/orders
 ARG REVISION=unknown
 # CI passes the repository URL as SOURCE_URL; hadolint cannot expand ARG values.
@@ -45,11 +47,16 @@ LABEL org.opencontainers.image.source="${SOURCE_URL}" \
       org.opencontainers.image.revision="${REVISION}" \
       org.opencontainers.image.title="orders-service"
 
-ENV PYTHONDONTWRITEBYTECODE=1 \
+ENV \
+    # Read precompiled bytecode without writing new files at runtime.
+    PYTHONDONTWRITEBYTECODE=1 \
+    # Flush logs immediately so they appear without a terminal.
     PYTHONUNBUFFERED=1 \
     VIRTUAL_ENV=/opt/venv \
+    # Use the venv so Python loads the installed dependencies.
     PATH="/opt/venv/bin:$PATH"
 
+# Run as a non-root user so the app cannot change its root-owned code.
 # Fixed numeric IDs make the non-root runtime identity explicit.
 ARG APP_UID=10001
 ARG APP_GID=10001
@@ -57,19 +64,18 @@ RUN groupadd --system --gid "${APP_GID}" app \
     && useradd --system --uid "${APP_UID}" --gid app --no-create-home \
        --home-dir /nonexistent --shell /usr/sbin/nologin app
 
-# Application files stay root-owned so the process cannot modify its code.
 COPY --from=build --chown=root:root /opt/venv /opt/venv
 
 WORKDIR /app
 USER ${APP_UID}:${APP_GID}
 ARG PORT=8000
+# Document the port; Compose or `docker run -p 8000:8000` publishes it.
 EXPOSE ${PORT}
 
 # Probe with the interpreter already in the image; no curl needed. Remove
-# when the orchestrator owns liveness and readiness probes. Keeps the 30s
-# interval and 3 retries; a probe fails after 3s (not 30s) and failures in the
-# first 15s do not count. Docker does not expand variables in HEALTHCHECK, so
-# its flags and port stay literal.
+# when the orchestrator owns liveness and readiness probes. Keeps the default
+# 30s interval and 3 retries. Docker does not expand variables in HEALTHCHECK,
+# so its flags and port stay literal.
 HEALTHCHECK --timeout=3s --start-period=15s \
     CMD ["python", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health/live', timeout=2).status == 200 else 1)"]
 

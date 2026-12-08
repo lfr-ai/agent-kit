@@ -3,6 +3,10 @@
 Copy into ``src/shop/application/ports.py``. Adapters implement these protocols;
 the composition root in ``main.py`` chooses the implementation, and tests pass
 fakes. Nothing here imports FastAPI.
+
+Extend:
+    Add a capability as its own small ``Protocol`` with frozen, keyword-only
+    records; implement it in an adapter and wire it in the composition root.
 """
 
 from dataclasses import dataclass

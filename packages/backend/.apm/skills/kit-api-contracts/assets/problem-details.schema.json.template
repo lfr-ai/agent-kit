@@ -2,8 +2,9 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://api.example.com/schemas/problem-details.json",
   "title": "Problem details",
-  "description": "RFC 9457 problem details object with an optional field-error extension. Unknown extension members are allowed and must be ignored by clients that do not understand them.",
+  "description": "RFC 9457 problem details object with a required code extension and an optional field-error extension. Unknown extension members are allowed and must be ignored by clients that do not understand them.",
   "type": "object",
+  "required": ["type", "title", "status", "instance", "code"],
   "properties": {
     "type": {
       "type": "string",
@@ -28,7 +29,13 @@
     "instance": {
       "type": "string",
       "format": "uri-reference",
-      "description": "Identifies this occurrence, for example a trace reference."
+      "description": "Fresh identifier of this occurrence, repeated in the server log record.",
+      "examples": ["urn:uuid:0f8e3c2a-6b1d-4c55-9a4e-2d7f1b9c8e61"]
+    },
+    "code": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$",
+      "description": "Extension: stable snake_case code clients branch on."
     },
     "errors": {
       "type": "array",

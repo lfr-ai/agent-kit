@@ -62,6 +62,29 @@ def test_claude_host_stays_silent_for_a_copilot_payload(
     assert capsys.readouterr() == ("", "")
 
 
+@pytest.mark.parametrize("synced", [True, False])
+def test_main_warns_only_inside_a_onedrive_root(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    synced: bool,
+) -> None:
+    """The root comes from OneDrive's variables, not a folder name match."""
+    for variable in ("OneDrive", "OneDriveCommercial", "OneDriveConsumer"):
+        monkeypatch.delenv(variable, raising=False)
+    root = tmp_path / "onedrive-tools"
+    workspace = root / "repo"
+    workspace.mkdir(parents=True)
+    if synced:
+        monkeypatch.setenv("OneDriveCommercial", str(root))
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"cwd": str(workspace)})))
+
+    assert session_context_script.main(["copilot"]) == 0
+    context = json.loads(capsys.readouterr().out)["additionalContext"]
+
+    assert context.endswith(session_context_script._SYNCED_WARNING) is synced
+
+
 def test_main_requires_a_known_host(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],

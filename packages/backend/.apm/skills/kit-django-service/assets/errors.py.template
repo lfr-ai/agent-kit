@@ -1,0 +1,212 @@
+"""Map service and Django errors to RFC 9457 problem details.
+
+Copy into ``src/app/errors.py``. ``urls.py`` names the handlers below,
+``CSRF_FAILURE_VIEW`` names ``permission_denied``, and ``ServiceErrorMiddleware``
+is the last entry in ``MIDDLEWARE``. Handlers only translate: every body comes
+from ``app.problems.problem_response``, which logs one record per problem.
+Unexpected errors also log their diagnostics once, in ``server_error``.
+Django uses the handlers only while ``DEBUG`` is false, except
+``permission_denied``, which also serves CSRF failures.
+
+Extend:
+    Add one ``ServiceError`` subclass in ``app.exceptions``, then one row in
+    ``PROBLEMS``, kept in status order.
+"""
+
+import logging
+import sys
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from http import HTTPStatus
+from types import MappingProxyType
+from typing import Final
+
+from django.http import HttpRequest, HttpResponse, JsonResponse
+
+from app.exceptions import (
+    AuthenticationRequiredError,
+    ConflictError,
+    DependencyUnavailableError,
+    NotFoundError,
+    PermissionDeniedError,
+    RuleViolationError,
+    ServiceError,
+)
+from app.problems import Problem, problem_response
+
+# An absolute URI prefix of documented problem types; about:blank keeps every
+# type as about:blank.
+PROBLEM_BASE: Final[str] = "about:blank"
+_ABOUT_BLANK = "about:blank"
+_GENERIC_DETAIL = "The request could not be completed."
+_INTERNAL_CODE = "internal_error"
+_BEARER_CHALLENGE = MappingProxyType({"WWW-Authenticate": "Bearer"})
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, kw_only=True, slots=True)
+class ProblemSpec:
+    """Public description of one problem type.
+
+    Attributes:
+        status: HTTP status for the problem.
+        slug: Final path segment of the problem type URI.
+        title: Stable, human-readable summary.
+    """
+
+    status: HTTPStatus
+    slug: str
+    title: str
+
+
+PROBLEMS: Final[Mapping[type[ServiceError], ProblemSpec]] = MappingProxyType(
+    {
+        AuthenticationRequiredError: ProblemSpec(
+            status=HTTPStatus.UNAUTHORIZED,
+            slug="authentication-required",
+            title="Authentication required",
+        ),
+        PermissionDeniedError: ProblemSpec(
+            status=HTTPStatus.FORBIDDEN,
+            slug="forbidden",
+            title="Operation not permitted",
+        ),
+        NotFoundError: ProblemSpec(
+            status=HTTPStatus.NOT_FOUND, slug="not-found", title="Resource not found"
+        ),
+        ConflictError: ProblemSpec(
+            status=HTTPStatus.CONFLICT,
+            slug="conflict",
+            title="Request conflicts with the current state",
+        ),
+        RuleViolationError: ProblemSpec(
+            status=HTTPStatus.UNPROCESSABLE_CONTENT,
+            slug="rule-violation",
+            title="Request violates a business rule",
+        ),
+        DependencyUnavailableError: ProblemSpec(
+            status=HTTPStatus.SERVICE_UNAVAILABLE,
+            slug="unavailable",
+            title="Service temporarily unavailable",
+        ),
+    }
+)
+_UNMAPPED = ProblemSpec(
+    status=HTTPStatus.INTERNAL_SERVER_ERROR,
+    slug="internal",
+    title="Internal server error",
+)
+
+
+def spec_for(error: ServiceError) -> ProblemSpec:
+    """Return the nearest mapped spec along the class hierarchy, else the 500 spec."""
+    for cls in type(error).__mro__:
+        spec = PROBLEMS.get(cls)
+        if spec is not None:
+            return spec
+    return _UNMAPPED
+
+
+def service_problem(error: ServiceError) -> JsonResponse:
+    """Render a ``ServiceError``; 5xx bodies get a generic detail."""
+    spec = spec_for(error)
+    is_server_error = spec.status >= HTTPStatus.INTERNAL_SERVER_ERROR
+    return problem_response(
+        Problem(
+            status=spec.status,
+            code=error.code,
+            title=spec.title,
+            detail=_GENERIC_DETAIL if is_server_error else error.message,
+            problem_type=_type(spec.slug),
+        ),
+        headers=_BEARER_CHALLENGE if spec.status is HTTPStatus.UNAUTHORIZED else None,
+    )
+
+
+def http_problem(
+    status: HTTPStatus, *, headers: Mapping[str, str] | None = None
+) -> JsonResponse:
+    """Render an error Django raised itself, such as 404 or 405, without detail."""
+    return problem_response(
+        Problem(status=status, code=status.name.lower()), headers=headers
+    )
+
+
+class ServiceErrorMiddleware:
+    """Render a ``ServiceError`` raised by a view; other errors reach ``handler500``."""
+
+    def __init__(self, get_response: Callable[[HttpRequest], HttpResponse]) -> None:
+        """Keep ``get_response``, the next handler in the middleware chain."""
+        self._get_response = get_response
+
+    def __call__(self, request: HttpRequest) -> HttpResponse:
+        """Return the next handler's response unchanged."""
+        return self._get_response(request)
+
+    def process_exception(
+        self, request: HttpRequest, exception: Exception
+    ) -> HttpResponse | None:
+        """Return the problem for a ``ServiceError``, else ``None`` for Django."""
+        del request
+        return (
+            service_problem(exception) if isinstance(exception, ServiceError) else None
+        )
+
+
+def bad_request(request: HttpRequest, exception: Exception) -> JsonResponse:
+    """Handle ``handler400``; the request and exception stay out of the body."""
+    del request, exception
+    return http_problem(HTTPStatus.BAD_REQUEST)
+
+
+def permission_denied(
+    request: HttpRequest,
+    exception: Exception | None = None,
+    *,
+    reason: str | None = None,
+) -> JsonResponse:
+    """Handle ``handler403`` and ``CSRF_FAILURE_VIEW``; no cause reaches the body.
+
+    Args:
+        request (HttpRequest): Rejected request.
+        exception (Exception | None): Cause passed by ``handler403``.
+        reason (str | None): CSRF failure reason passed by ``CsrfViewMiddleware``.
+
+    Returns:
+        JsonResponse: The 403 problem response.
+    """
+    del request, exception, reason
+    return http_problem(HTTPStatus.FORBIDDEN)
+
+
+def not_found(request: HttpRequest, exception: Exception) -> JsonResponse:
+    """Handle ``handler404``; the path is never echoed."""
+    del request, exception
+    return http_problem(HTTPStatus.NOT_FOUND)
+
+
+def server_error(request: HttpRequest) -> JsonResponse:
+    """Handle ``handler500``: log the failure once and return a generic body."""
+    logger.error(
+        "unhandled %s",
+        request.method,
+        exc_info=sys.exception(),
+        extra={"event": "http.unhandled_error"},
+    )
+    return problem_response(
+        Problem(
+            status=_UNMAPPED.status,
+            code=_INTERNAL_CODE,
+            title=_UNMAPPED.title,
+            detail=_GENERIC_DETAIL,
+            problem_type=_type(_UNMAPPED.slug),
+        )
+    )
+
+
+def _type(slug: str) -> str:
+    """Return the problem type URI for ``slug`` under ``PROBLEM_BASE``."""
+    if PROBLEM_BASE == _ABOUT_BLANK:
+        return _ABOUT_BLANK
+    return f"{PROBLEM_BASE.rstrip('/')}/{slug}"

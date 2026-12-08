@@ -4,6 +4,10 @@ Copy into ``src/shop/api/dependencies.py``. The lifespan in ``app.py`` yields th
 container as lifespan state; handlers receive narrow collaborators through
 ``Annotated`` aliases. Tests replace ``get_container`` with
 ``app.dependency_overrides`` instead of patching modules.
+
+Extend:
+    Add a collaborator as a ``Container`` field, built in the lifespan, then
+    expose it with a ``get_<name>`` dependency and an ``Annotated`` alias.
 """
 
 from dataclasses import dataclass

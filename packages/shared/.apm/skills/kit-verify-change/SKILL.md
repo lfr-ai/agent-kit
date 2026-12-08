@@ -32,9 +32,11 @@ license: MIT
    red and green runs of the original symptom.
 8. Before handoff, inspect untracked artifacts, including unexpected root files, and
    remove or justify each one; keep scratch downloads and reports outside the checkout
-   unless the project designates a location. Run the declared completion gate after
-   the last edit; in CI-equivalent mode use `--keep-going` and `--report` with a path
-   outside tracked sources.
+   unless the project designates a location. After the last edit, run the fast gate
+   tier plus the tests and gates that cover the changed paths. Leave a full gate that
+   takes more than a few minutes to CI, never rerun a passing suite to re-confirm it,
+   and never block a session waiting on one. In CI-equivalent mode use `--keep-going`
+   and `--report` with a path outside tracked sources.
 9. Keep pre-commit and CI on the same definition and tool versions
    ([parity guidance](references/precommit-ci-parity.md),
    [pre-commit template](assets/pre-commit-config.yaml.template),
@@ -53,8 +55,8 @@ Test the required outcome, not a proxy that could pass while behavior remains br
 
 ## Acceptance gates
 
-- The full declared gate ran after the last edit, with exact commands, environment and
-  exit status recorded.
+- The gates covering the change ran after the last edit, with exact commands, environment
+  and exit status recorded; a full gate left to CI is listed under "not verified".
 - No step reported `failed`, `timeout` or `unavailable`; any `skipped` step names its reason
   and is listed under "not verified".
 - No fixer, regeneration or baseline rewrite ran inside a check-only gate.

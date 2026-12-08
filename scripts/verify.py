@@ -3,8 +3,7 @@
 ``all`` checks the lock first, then runs the read-only static gates in parallel and
 prints results as gates finish, followed by a registry-order timing summary. Tests run last,
 only after every static gate passes, to avoid competing with those gates.
-``static`` runs only the parallel static gates; the pre-push hook uses it so pushes
-and CI share one gate registry.
+``static`` runs only the parallel static gates, sharing one gate registry with CI.
 """
 
 import argparse
@@ -26,6 +25,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from agent_kit.infrastructure.apm import APM_ENVIRONMENT_FLAGS
+from scripts.session_context import sync_root
 from scripts.workload import (
     WAIT_SECONDS,
     WorkloadError,
@@ -73,8 +73,6 @@ _SUMMARY_SECONDS_WIDTH = 7
 _running: set[subprocess.Popen[str]] = set()
 _RUNNING_LOCK = threading.Lock()
 _TASKKILL = Path(os.environ.get("SYSTEMROOT", r"C:\Windows")) / "System32/taskkill.exe"
-# Windows sets these to the synced roots of personal and work OneDrive accounts.
-_SYNC_ROOT_VARIABLES = ("OneDrive", "OneDriveCommercial", "OneDriveConsumer")
 _CHECKS = {
     "lock": ("uv", "lock", "--check"),
     "format": (_PYTHON, "-m", "ruff", "format", "--check"),
@@ -321,15 +319,14 @@ def _run_all(env: dict[str, str]) -> int:
 
 def _sync_root_warning(root: Path, env: Mapping[str, str]) -> str | None:
     """Return a move-the-clone warning when ``root`` is inside a OneDrive folder."""
-    for variable in _SYNC_ROOT_VARIABLES:
-        value = env.get(variable)
-        if value and root.is_relative_to(Path(value)):
-            return (
-                f"warning: {root} is inside OneDrive ({value}); sync and real-time "
-                "scanning process every generated file and slow these gates. Move the "
-                "clone to a local path such as C:\\dev (see docs/devtools.md).\n"
-            )
-    return None
+    value = sync_root(root, env)
+    if value is None:
+        return None
+    return (
+        f"warning: {root} is inside OneDrive ({value}); sync and real-time "
+        "scanning process every generated file and slow these gates. Move the "
+        "clone to a local path such as C:\\dev (see docs/devtools.md).\n"
+    )
 
 
 def main() -> int:

@@ -45,11 +45,18 @@ projects never depend on it.
 - API `registry`: `acr` (default with IaC or the existing-app target; OIDC push,
   while the selected IaC stack or platform configures image pulls) or `ghcr`
   (public GHCR image; dev/evaluation only).
-- `ci`: `github` (default) also validates React-only projects. `azure-devops`
+- `ci`: `github` (default) applies to every kind. It always adds Dependabot,
+  CI-gated auto-merge and an importable ruleset; projects without the API or
+  React CI get a toolkit-free `Check` workflow that runs the `task ci` commands.
+  See the generated README's *Dependency updates*. `azure-devops`
   requires an API and extends pinned delivery templates; IaC or
   `existing-container-app` requires `registry=acr`. React adds a separate
   required Bun pipeline on Azure DevOps. Only the selected system's files are
   emitted.
+- Azure DevOps `renovate`: `false` (default) or `true` for a scheduled Renovate
+  pipeline whose pull requests auto-complete once branch policies, including
+  the `ci.yml` build validation, pass. Image, Compose and pipeline updates wait
+  for review.
 - `kit_commit`: empty for capability-only adoption; an API or React CI requires
   an explicit, reviewed 40-character lowercase hexadecimal commit, excluding
   all-zero values.

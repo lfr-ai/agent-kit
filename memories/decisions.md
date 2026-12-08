@@ -38,10 +38,20 @@
 ## 2026-11-12: Tiered development loop
 
 - Edit: advisory file-scoped Ruff hook. Iterate: `task check` or one test.
-  Commit: file-scoped hooks. Push: repository-wide, pin, duplication and link
-  hooks. Handoff and CI: `task verify` (coverage runs here, not locally).
-- CI must run `pre-commit run --all-files --hook-stage pre-push` as well, or
-  pre-push hooks silently skip CI.
+  Commit: file-scoped hooks. Handoff and CI: `task verify` (coverage runs here,
+  not locally).
+- 2026 update: the pre-push stage (all static gates plus a jscpd report with no
+  threshold) was removed. It made every push take minutes on a Defender-scanned
+  OneDrive checkout while duplicating the CI verify matrix, and jscpd could
+  never fail. Run `task verify -- static` or `bun run --bun jscpd` on demand.
+- jscpd: `.jscpd.json` mirrors master-worktree's settings (threshold 3, same
+  ignore set; `skipBlocks` omitted because jscpd 5.4 rejects it). It runs in CI
+  only, never as a commit hook: the scan is repository-wide (about 10 s here,
+  longer in large repos), while commit hooks stay file-scoped. Generated
+  projects run the digest-pinned `ghcr.io/kucherenko/jscpd` image in `task ci`,
+  since Python-only runners have no Bun and package runners are banned.
+  Extracting shared infra-test guards cut duplication from 3.86% to 2.84%; fix
+  duplication by extraction, not by raising the threshold.
 - prek, testmon and a PR-only reduced matrix were considered and deferred: they
   add tools or governance surface without measured need.
 - Measured on a 4-core laptop: unit and property took 664 s; `slow` on four
@@ -95,8 +105,9 @@
   "Use"; descriptions are unique, because they are the routing surface.
 - PEP 8 CapWords acronyms are uppercase (`SMTPFactory`); the checker's default
   `acronym-case` rule covers class and type alias names, excluding Id/Db/Io/Os.
-- The repository declares no packages; the git guard arrives through the
-  user-scope install, and `AGENT_KIT_DIR` lets requested commits reach approval.
+- The repository registers the shared git guard at project scope for Copilot
+  and Claude; Git is read-only for agents here too, and `AGENT_KIT_DIR` only
+  lets maintainers edit the guard sources.
 - Evidence: [context budget tests](../tests/unit/repo_guards/test_context_budget.py),
   [convention tests](../tests/unit/repo_guards/test_convention_asset.py) and
   `task verify -- profiles`.

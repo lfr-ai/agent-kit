@@ -3,6 +3,10 @@
 Copy into ``src/shop/api/health.py``. Liveness proves the process can answer and
 never touches dependencies; readiness runs bounded probes and returns 503 when
 any required dependency is unusable, so traffic drains instead of failing.
+
+Extend:
+    Add a dependency as a named ``ReadinessCheck`` in
+    ``Container.readiness_checks``; keep liveness free of dependencies.
 """
 
 import asyncio

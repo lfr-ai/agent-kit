@@ -5,6 +5,10 @@ accepts only the asymmetric algorithms configured in ``JWTPolicy``, checks the
 header before fetching keys, and validates issuer, audience, lifetime, and
 required claims. Key fetching is blocking, so call ``verify`` from a sync
 dependency (FastAPI runs it in a worker thread).
+
+Extend:
+    Add a token issuer as another ``TokenVerifier`` adapter; add a rejection
+    cause as a ``RejectionReason`` member.
 """
 
 import threading

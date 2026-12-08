@@ -1,9 +1,16 @@
+# syntax=docker/dockerfile:1
+# check=error=true
+# These directives use Dockerfile v1 and fail on BuildKit check warnings.
+
 # Build a locked virtual environment, then copy only it into a slim runtime image.
 FROM ghcr.io/astral-sh/uv:0.13.8-python3.13-trixie@sha256:8d8ba6bf376cc972df1422f302dbe22c24865add109c43c47a994e5f485a4545 AS builder
-# Precompile bytecode, copy files out of the cache mount instead of hard-linking,
-# and use the image's Python rather than downloading one.
-ENV UV_COMPILE_BYTECODE=1 \
+# Build-only uv settings; this stage is discarded, so they never reach the final image.
+ENV \
+    # Precompile dependencies to bytecode for faster startup.
+    UV_COMPILE_BYTECODE=1 \
+    # Copy packages: the cache mount and venv are on different filesystems.
     UV_LINK_MODE=copy \
+    # Use the base image's Python; never download another one.
     UV_PYTHON_DOWNLOADS=0
 WORKDIR /app
 # Dependencies first, from bind-mounted lock files, so source edits reuse this layer.
@@ -18,7 +25,8 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-dev --no-editable
 
 FROM python:3.13-slim-trixie@sha256:e48f59cdba69a3cbd9ed2cf0f348d90d45a8d350d98134cf1070bc106ee9ed90 AS runtime
-# Fixed numeric IDs let orchestrators enforce runAsNonRoot.
+# Run as a non-root user so the app cannot change its root-owned code.
+# Fixed numeric IDs make the non-root runtime identity explicit.
 ARG APP_UID=10001
 ARG APP_GID=10001
 RUN groupadd --system --gid "${APP_GID}" app \
@@ -28,14 +36,22 @@ COPY --from=builder /app/.venv /app/.venv
 # Logs stay on the sanitized console, which Container Apps ships to Log Analytics;
 # Application Insights receives traces only. No managed OTel agent is assumed.
 {%- endif %}
-ENV PATH="/app/.venv/bin:$PATH" \
-    PYTHONUNBUFFERED=1
+ENV \
+    # Use the venv so Python loads the installed dependencies.
+    PATH="/app/.venv/bin:$PATH" \
+    # Flush logs immediately so they appear without a terminal.
+    PYTHONUNBUFFERED=1 \
+    # Read precompiled bytecode without writing new files at runtime.
+    PYTHONDONTWRITEBYTECODE=1 \
+    # Show Python tracebacks for fatal crashes to aid diagnosis.
+    PYTHONFAULTHANDLER=1
 {%- if framework == 'django' %}
 # Lets `django-admin migrate` and other management commands run in this image.
 ENV DJANGO_SETTINGS_MODULE=app.settings
 {%- endif %}
 USER ${APP_UID}:${APP_GID}
 WORKDIR /app
+# Document port 8080; Compose or `docker run -p 8080:8080` publishes it.
 EXPOSE 8080
 {%- if framework == 'django' %}
 # Threaded WSGI workers suit Django's synchronous ORM. /dev/shm keeps worker

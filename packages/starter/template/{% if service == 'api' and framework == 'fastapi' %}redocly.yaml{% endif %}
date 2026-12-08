@@ -1,0 +1,12 @@
+extends: [recommended] # Keep the standard rules when adding exceptions.
+
+# Give the exported OpenAPI file a name (`app@v1`) so lint and docs use the same file.
+apis:
+  app@v1:
+    root: ./openapi.json
+
+rules:
+  no-empty-servers: "off" # Deployment-specific hosts are omitted from the schema.
+  security-defined: "off" # Public routes such as health checks declare no security scheme.
+
+telemetry: "off" # Disable telemetry in the CLI and generated docs.

@@ -29,7 +29,9 @@ _REVIEW_DATE = "2026-10-23"
 _REVIEW_DATES = {
     _DJANGO: "2026-11-23",
     _DJANGO / "references/guide.md": "2026-11-24",
-    _DJANGO / "references/settings-and-security.md": "2026-11-24",
+    _DJANGO / "references/settings-and-security.md": "2026-12-03",
+    _DJANGO / "references/operations.md": "2026-12-03",
+    _DJANGO / "references/service-layout.md": "2026-12-03",
     _DJANGO / "references/api-and-drf.md": "2026-11-24",
 }
 _POSTMAN_SCHEMA = "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
@@ -550,11 +552,14 @@ def test_django_settings_keep_hosts_exact_and_csrf_problem_json() -> None:
     assert '"localhost"' not in text
     assert '"testserver"' not in text
     failure_view = ast.literal_eval(_module_value(settings, "CSRF_FAILURE_VIEW"))
-    assert failure_view == "app.views.permission_denied"
+    assert failure_view == "app.errors.permission_denied"
     middleware = ast.literal_eval(_module_value(settings, "MIDDLEWARE"))
     assert "django.middleware.csrf.CsrfViewMiddleware" in middleware
+    assert middleware[-1] == "app.errors.ServiceErrorMiddleware"
     logging = ast.literal_eval(_module_value(settings, "LOGGING"))
     assert logging["loggers"]["django.security"] == {"level": "CRITICAL"}
+    # app.problems logs each error response once; django.request would repeat it.
+    assert logging["loggers"]["django.request"] == {"level": "CRITICAL"}
     assert "django.security.csrf" not in logging["loggers"]
     assert "secrets.token_urlsafe(_GENERATED_KEY_BYTES)" in text
     assert "_GENERATED_KEY_BYTES = 64" in text
@@ -573,11 +578,11 @@ def test_django_settings_keep_hosts_exact_and_csrf_problem_json() -> None:
         and ast.unparse(node.annotation).startswith("Final[")
         for node in public
     )
-    views = (_DJANGO / "assets/views.py.template").read_text(encoding="utf-8")
-    assert "def permission_denied(" in views
-    assert "reason: str | None = None" in views
+    errors = (_DJANGO / "assets/errors.py.template").read_text(encoding="utf-8")
+    assert "def permission_denied(" in errors
+    assert "reason: str | None = None" in errors
     urls = (_DJANGO / "assets/urls.py.template").read_text(encoding="utf-8")
-    assert '"app.views.permission_denied"' in urls
+    assert '"app.errors.permission_denied"' in urls
 
 
 def test_django_environment_requires_an_explicit_stage() -> None:
@@ -657,13 +662,38 @@ _SHARED_DJANGO_IDENTIFIERS = (
     "_GENERATED_KEY_BYTES",
     "statement_timeout",
     '"django.security": {"level": "CRITICAL"}',
-    "_DJANGO_REQUEST_LOGGER",
-    "problem(HTTPStatus.SERVICE_UNAVAILABLE)",
+    '"django.request": {"level": "CRITICAL"}',
+    "http_problem(HTTPStatus.SERVICE_UNAVAILABLE)",
     '{"Cache-Control": "no-store"}',
     "postgres_statement_timeout_ms",
     "_STATEMENT_TIMEOUT_MAX_MS",
-    "stored_request_id",
-    "_UNKNOWN_STATUS",
+    "def bind_request_id(value: str)",
+    "EVENT_FIELDS",
+    '"app.problems": ("http_status", "problem_code", "instance")',
+    '"timestamp": datetime.fromtimestamp(record.created, tz=UTC)',
+    "PROBLEMS: Final[Mapping[type[ServiceError], ProblemSpec]]",
+    "for cls in type(error).__mro__:",
+    'instance = f"urn:uuid:{uuid4()}"',
+    "app.errors.ServiceErrorMiddleware",
+    "def mask_personal_data(text: str) -> str:",
+    "_HEALTH_PATHS = frozenset({LIVE_PATH, READY_PATH})",
+    "\"Content-Security-Policy\": \"default-src 'none'; frame-ancestors 'none'\"",
+    "response.setdefault(header, value)",
+    '"azure": {"level": "WARNING"}',
+)
+# One pattern per concern: each module says exactly where the next item goes.
+_DJANGO_EXTENSIBLE_MODULES = (
+    "apps",
+    "environment",
+    "errors",
+    "exceptions",
+    "health",
+    "logging",
+    "middleware",
+    "problems",
+    "settings",
+    "urls",
+    "wsgi",
 )
 
 
@@ -684,6 +714,42 @@ def test_django_skill_and_starter_share_conventions(identifier: str) -> None:
     )
     assert identifier in skill
     assert identifier in starter
+
+
+@pytest.mark.parametrize("module", _DJANGO_EXTENSIBLE_MODULES)
+def test_django_error_and_logging_modules_document_how_to_extend(module: str) -> None:
+    sources = (
+        _DJANGO / f"assets/{module}.py.template",
+        _STARTER_APP
+        / f"{{% if framework == 'django' %}}{module}.py{{% endif %}}.jinja",
+    )
+    for source in sources:
+        # Starter sources are Jinja, so read the leading docstring as text.
+        docstring = source.read_text(encoding="utf-8").split('"""')[1]
+        assert "\nExtend:\n    " in docstring, source
+
+
+def _fastapi_modules() -> list[Path]:
+    templates = [
+        path
+        for skill in (_FASTAPI, _AUTH)
+        for path in (skill / "assets").glob("*.py.template")
+        if not path.name.startswith("test_")
+    ]
+    starter = [
+        path
+        for path in _STARTER_APP.glob("*.jinja")
+        if "framework == 'fastapi'" in path.name
+    ]
+    assert starter
+    return sorted(templates + starter)
+
+
+@pytest.mark.parametrize("source", _fastapi_modules(), ids=lambda path: path.name)
+def test_fastapi_modules_document_how_to_extend(source: Path) -> None:
+    # Starter sources are Jinja, so read the leading docstring as text.
+    docstring = source.read_text(encoding="utf-8").split('"""')[1]
+    assert "\nExtend:\n    " in docstring
 
 
 def test_django_skill_references_follow_the_security_logging_policy() -> None:
@@ -1045,3 +1111,23 @@ def test_cli_test_template_passes_against_the_cli_template(
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "passed" in result.stdout
+
+
+@pytest.mark.parametrize(
+    ("text", "masked"),
+    [
+        ("0101901234", "**********"),
+        ("010190-1234", "******-****"),
+        ("req-0101901234", "req-**********"),
+        ("01019012345", "01019012345"),
+        ("x0101901234", "x0101901234"),
+        (
+            "4f9c2d1e-0b7a-4c3e-9a51-2b6f0c8d1e3a",
+            "4f9c2d1e-0b7a-4c3e-9a51-2b6f0c8d1e3a",
+        ),
+    ],
+)
+def test_django_logging_masks_cpr_numbers(text: str, masked: str) -> None:
+    pytest.importorskip("opentelemetry.trace")
+    module = runpy.run_path(str(_DJANGO / "assets/logging.py.template"))
+    assert module["mask_personal_data"](text) == masked

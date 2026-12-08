@@ -185,9 +185,13 @@ def test_findings_skip_files_outside_the_root_or_not_python(tmp_path: Path) -> N
     assert edit_feedback.findings(root / "scripts" / "absent.py", root=root) == ""
 
 
+@pytest.mark.slow
 def test_findings_report_convention_violations_and_pass_clean_files(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    # Test real-tool diagnostics independently of the production hook deadline.
+    monkeypatch.setattr(edit_feedback, "_DEADLINE_SECONDS", 120)
     probe = tmp_path / "scripts" / "probe.py"
     probe.parent.mkdir()
     probe.write_text(_SECTIONED, encoding="utf-8")

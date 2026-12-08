@@ -24,7 +24,16 @@ logging.getLogger("app.service").info("credential-leak-sentinel")
 logging.getLogger("uvicorn.access").info("credential-leak-sentinel")
 logging.getLogger("httpx").info("credential-leak-sentinel")
 logging.getLogger("vendor").warning("credential-leak-sentinel")
-assert len(logging.getLogger("app").handlers) == 1
+root = logging.getLogger()
+[handler] = root.handlers
+assert handler.stream is sys.stdout and handler.level == logging.INFO
+assert root.level == logging.WARNING
+for name in ("app", "platform_kit_runtime", "uvicorn", "uvicorn.error"):
+    routed = logging.getLogger(name)
+    assert routed.handlers == [handler], name
+    assert routed.level == logging.INFO and not routed.propagate, name
+access = logging.getLogger("uvicorn.access")
+assert access.disabled and not access.handlers and not access.propagate
 """
     result = subprocess.run(  # noqa: S603 - fixed offline interpreter probe
         [sys.executable, "-c", script],
@@ -58,6 +67,18 @@ def test_console_discards_foreign_http_fields_and_nonfinite_values() -> None:
     assert json.loads(output)["event"] == "unknown"
     assert "credential-leak-sentinel" not in output
     assert "duration_ms" not in json.loads(output)
+
+
+def test_console_emits_utc_timestamp_from_record_creation_first() -> None:
+    record = logging.makeLogRecord(
+        {"name": "app.service", "msg": "done", "created": 1_767_225_600.5}
+    )
+
+    event = json.loads(ConsoleFormatter().format(record))
+
+    assert next(iter(event)) == "timestamp"
+    assert event["timestamp"] == "2026-01-01T00:00:00.500000+00:00"
+    assert list(event)[1:4] == ["level", "event", "logger"]
 
 
 def test_console_ignores_explicitly_disabled_exception_info() -> None:

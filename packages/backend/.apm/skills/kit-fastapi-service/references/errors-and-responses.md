@@ -21,25 +21,33 @@ subclass inherits its parent's status until it gets its own entry.
 
 | Error class | Status | Problem slug |
 | --- | --- | --- |
+| `AuthenticationRequiredError` | 401 | `authentication-required`, `WWW-Authenticate: Bearer` |
+| `PermissionDeniedError` | 403 | `forbidden` |
 | `NotFoundError` | 404 | `not-found` |
 | `ConflictError` | 409 | `conflict` |
 | `RuleViolationError` | 422 | `rule-violation` |
-| `PermissionDeniedError` | 403 | `forbidden` |
-| `DependencyUnavailableError` | 503 | `unavailable` |
-| `RequestValidationError` | 422 | `validation`, with `errors[].pointer` |
-| Starlette `HTTPException` | its status | `about:blank`, headers preserved |
-| Anything else | 500 | `internal`, generic detail |
+| `DependencyUnavailableError` | 503 | `unavailable`, generic detail |
+| `RequestValidationError` | 422 | `validation`, code `validation_failed`, `errors[].pointer` |
+| Starlette `HTTPException` | its status | `about:blank`, code from the status name, headers preserved |
+| Anything else | 500 | `internal`, code `internal_error`, generic detail |
 
-Keep `HTTPException` headers: `WWW-Authenticate` on 401, `Allow` on 405, and
-`Retry-After` on 429 or 503 are part of the contract.
+`problem_type` stays `about:blank` unless the service passes `problem_base`.
+Every body carries a `code` and a fresh `urn:uuid` `instance`, and every
+problem response sends `Cache-Control: no-store`. Keep `HTTPException`
+headers: `WWW-Authenticate` on 401, `Allow` on 405, and `Retry-After` on 429
+or 503 are part of the contract.
 
 ## Handler rules
 
 - Register handlers for `ServiceError`, `RequestValidationError`, Starlette's
-  `HTTPException` (FastAPI's subclasses it), and `Exception`.
+  `HTTPException` (FastAPI's subclasses it), and `Exception`, in that order.
+- Build every body with `problem_response`; it writes the one `http.problem`
+  record per problem (WARNING for 4xx, ERROR for 5xx) with `http_status`,
+  `problem_code`, and `instance`, so handlers never log expected errors.
 - The `Exception` handler runs in `ServerErrorMiddleware`, outside every user
-  middleware; Starlette re-raises the error afterwards so the server logs the
-  traceback. Do not log it again in the handler.
+  middleware. It logs the traceback once with `logger.error(..., exc_info=error)`
+  as `http.unhandled_error`; Starlette then re-raises, so the server may log
+  it again.
 - Never put exception text, SQL, stack traces, file paths, or provider
   responses in `detail`. `ServiceError.message` is the only message that
   reaches clients, so write it for them.

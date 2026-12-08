@@ -7,6 +7,7 @@ Credential paths such as ``~/.aws/`` stay allowed because deny lists protect
 them defensively; other deliberate mentions are listed in ``_ALLOWED_TERMS``.
 """
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import re
 
@@ -14,6 +15,8 @@ import pytest
 
 _ROOT = Path(__file__).resolve().parents[3]
 _THIS_FILE = Path(__file__).resolve()
+# File opens wait on on-access malware scanning, so reads overlap in threads.
+_READERS = 16
 # Only caches, installs and build output are pruned; generated projections are
 # scanned too, so stale output cannot reintroduce another provider.
 _SKIPPED_DIRECTORIES = frozenset(
@@ -98,14 +101,16 @@ def _terms(path: Path) -> list[tuple[int, str]]:
 
 def test_repository_names_no_other_cloud_provider() -> None:
     findings = []
-    for path in _scanned_files():
-        relative = path.relative_to(_ROOT).as_posix()
-        allowed = _ALLOWED_TERMS.get(relative, frozenset())
-        findings.extend(
-            f"{relative}:{number}: {term}"
-            for number, term in _terms(path)
-            if term not in allowed
-        )
+    paths = _scanned_files()
+    with ThreadPoolExecutor(max_workers=_READERS) as pool:
+        for path, terms in zip(paths, pool.map(_terms, paths), strict=True):
+            relative = path.relative_to(_ROOT).as_posix()
+            allowed = _ALLOWED_TERMS.get(relative, frozenset())
+            findings.extend(
+                f"{relative}:{number}: {term}"
+                for number, term in terms
+                if term not in allowed
+            )
     assert findings == []
 
 

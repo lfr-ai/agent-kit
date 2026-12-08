@@ -36,7 +36,8 @@ module globals; override by injection:
 
 - Success shape and status for each route, compared to the response model.
 - Each mapped `ServiceError` returns its status, `application/problem+json`,
-  `code`, and `instance` with the request id.
+  `Cache-Control: no-store`, `code`, and a `urn:uuid` `instance` that matches
+  the single `http.problem` log record; 401 also sends `WWW-Authenticate`.
 - Validation error pointers; unknown route and method problems.
 - Body over the limit (declared and streamed) returns 413 before parsing.
 - Rate limit: the request after the limit gets 429 with `Retry-After`;

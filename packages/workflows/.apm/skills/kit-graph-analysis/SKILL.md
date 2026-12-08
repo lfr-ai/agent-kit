@@ -30,7 +30,9 @@ as a map to verify, not as the territory.
    import-linter configuration, an editor's references and call hierarchy, a
    graph index the team maintains. Otherwise use the stdlib
    [import graph tool](assets/import_graph.py) for Python packages and plain
-   text search for everything else. Never rebuild or mutate a shared index as
+   text search for everything else. An existing GitNexus index is an optional
+   backend (see [tooling](references/tooling.md#optional-gitnexus-backend));
+   nothing here requires it. Never rebuild or mutate a shared index as
    part of a review.
 3. **Build the module graph** and check for cycles first; a cycle widens every
    blast radius to the whole cycle:

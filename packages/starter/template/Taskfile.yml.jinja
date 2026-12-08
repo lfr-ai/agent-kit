@@ -68,6 +68,12 @@ tasks:
       - uv run --locked --no-sync apm compile --target {{ target }}
 {% endfor %}
       - task: {{ 'verify:python' if web == 'react' else 'verify' }}
+      - task: duplication
+
+  duplication:
+    desc: Fail when copy-paste duplication exceeds the .jscpd.json threshold (needs a container engine)
+    cmds:
+      - docker run --rm -v "{{ '{{.ROOT_DIR}}' }}:/src:ro" ghcr.io/kucherenko/jscpd:5.4.3@sha256:6f3d337cd70dce3561e5569b9c59d29adec815fc7d17ad7590012b6936e7eb7a -c .jscpd.json --silent .
 {%- if service == 'api' %}
 
   local:setup:
@@ -124,6 +130,15 @@ tasks:
     cmds:
       - task: workspace:check
       - uv run --locked --no-sync pytest {{ '{{.CLI_ARGS}}' }}
+{%- if framework == 'fastapi' %}
+
+  api:lint:
+    desc: Export openapi.json from the app and lint it with Redocly (needs the app settings, for example from .env, and a container engine)
+    cmds:
+      - task: workspace:check
+      - uv run --locked --no-sync python -c "import json, pathlib; from app.main import app; pathlib.Path('openapi.json').write_text(json.dumps(app.openapi(), indent=2), encoding='utf-8')"
+      - docker run --rm -v "{{ '{{.ROOT_DIR}}' }}:/spec:ro" redocly/cli:2.80.0@sha256:1dfa3cff764815579004e203d3ded757f51f3d40afaf09b34985f4ba1ea4f95b lint
+{%- endif %}
 {%- if iac != 'none' %}
 
   infra:check-environment:

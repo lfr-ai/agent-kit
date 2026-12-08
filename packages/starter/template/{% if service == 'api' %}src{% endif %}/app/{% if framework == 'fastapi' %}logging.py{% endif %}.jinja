@@ -1,4 +1,14 @@
-"""Opt in to the runtime's content-free JSON stdout diagnostics."""
+"""Opt in to the runtime's content-free JSON stdout diagnostics.
+
+The runtime console writes event names and allowlisted identifiers, never
+messages or exception text, and writes CPR-shaped identifiers as ``unknown``.
+Third-party loggers report ``WARNING`` and above; raw access logs are off.
+
+Extend:
+    Call ``configure_logging`` once, from ``app.main.build_app``. Log from
+    ``app`` modules with ``logging.getLogger(__name__)``; route another logger
+    or add a field in ``platform_kit_runtime.logging``, not here.
+"""
 
 from platform_kit_runtime.logging import configure_console_logging
 

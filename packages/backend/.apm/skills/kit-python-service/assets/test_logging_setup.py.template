@@ -9,68 +9,108 @@ import logging
 from collections.abc import Iterator
 
 import pytest
-from shop.logging_setup import bind_correlation_id, configure_logging
+from shop.logging_setup import bind_request_id, configure_logging, current_request_id
 
 
 @pytest.fixture
 def stream() -> Iterator[io.StringIO]:
+    root = logging.getLogger()
+    saved_handlers, saved_level = root.handlers[:], root.level
     buffer = io.StringIO()
-    handler = configure_logging(level="DEBUG", json_lines=True, stream=buffer)
+    configure_logging(level="DEBUG", stream=buffer)
     yield buffer
-    logging.getLogger().removeHandler(handler)
+    root.handlers[:] = saved_handlers
+    root.setLevel(saved_level)
 
 
-def _events(buffer: io.StringIO) -> list[dict[str, object]]:
+def _records(buffer: io.StringIO) -> list[dict[str, object]]:
     return [json.loads(line) for line in buffer.getvalue().splitlines()]
 
 
-def test_records_are_json_lines_with_extra_fields(stream: io.StringIO) -> None:
-    """Variable data appears as fields, not interpolated text."""
-    logging.getLogger("shop.test").info("order confirmed", extra={"order_id": "ord-1"})
-    (event,) = _events(stream)
-    assert event["event"] == "order confirmed"
-    assert event["order_id"] == "ord-1"
-    assert event["level"] == "INFO"
-    assert event["logger"] == "shop.test"
+def test_records_use_the_shared_field_order(stream: io.StringIO) -> None:
+    """Context fields lead; event fields follow; the event defaults."""
+    logger = logging.getLogger("shop.test")
+    logger.info("order confirmed", extra={"event": "order.confirmed", "order_id": "o-1"})
+    logger.info("plain")
+    confirmed, plain = _records(stream)
+    assert list(confirmed) == [
+        "timestamp",
+        "level",
+        "logger",
+        "event",
+        "request_id",
+        "trace_id",
+        "message",
+        "order_id",
+    ]
+    assert confirmed["event"] == "order.confirmed"
+    assert str(confirmed["timestamp"]).endswith("+00:00")
+    assert plain["event"] == "application.log"
 
 
-def test_correlation_identifier_is_bound_and_restored(stream: io.StringIO) -> None:
+def test_request_id_is_bound_and_restored(stream: io.StringIO) -> None:
     """Records inside the block carry the identifier; records after it do not."""
     logger = logging.getLogger("shop.test")
-    with bind_correlation_id("req-123"):
+    with bind_request_id("req-123"):
+        assert current_request_id() == "req-123"
         logger.info("inside")
     logger.info("outside")
-    inside, outside = _events(stream)
-    assert inside["correlation_id"] == "req-123"
-    assert outside["correlation_id"] is None
+    inside, outside = _records(stream)
+    assert inside["request_id"] == "req-123"
+    assert outside["request_id"] is None
+    assert outside["trace_id"] is None
 
 
-def test_sensitive_extra_keys_are_redacted(stream: io.StringIO) -> None:
+def test_sensitive_fields_are_redacted(stream: io.StringIO) -> None:
     """Known secret field names never reach the log sink."""
-    logging.getLogger("shop.test").info("login", extra={"token": "abc.def.ghi"})
-    (event,) = _events(stream)
-    assert event["token"] == "[redacted]"
+    logging.getLogger("shop.test").info("login", extra={"Token": "abc.def.ghi"})
+    (record,) = _records(stream)
+    assert record["Token"] == "[redacted]"
     assert "abc.def.ghi" not in stream.getvalue()
 
 
-def test_exceptions_include_traceback_text(stream: io.StringIO) -> None:
-    """``logger.exception`` inside a handler records the traceback once."""
+def test_exceptions_record_type_and_frames_without_text(stream: io.StringIO) -> None:
+    """Diagnostics keep module, function and line, never the exception message."""
     logger = logging.getLogger("shop.test")
     try:
-        raise RuntimeError("boom")
-    except RuntimeError:
-        logger.exception("job failed")
-    (event,) = _events(stream)
-    assert "RuntimeError: boom" in str(event["exception"])
+        raise RuntimeError("secret detail")
+    except RuntimeError as error:
+        logger.error("job failed", exc_info=error, extra={"event": "job.failed"})
+    (record,) = _records(stream)
+    assert record["exception_type"] == "RuntimeError"
+    frames = record["exception_frames"]
+    assert isinstance(frames, list)
+    assert set(frames[-1]) == {"module", "function", "line"}
+    assert "secret detail" not in stream.getvalue()
 
 
 def test_reconfiguring_does_not_duplicate_output(stream: io.StringIO) -> None:
     """Calling the setup twice replaces the handler instead of adding another."""
     second = io.StringIO()
-    handler = configure_logging(level="INFO", json_lines=True, stream=second)
-    try:
-        logging.getLogger("shop.test").info("once")
-        assert stream.getvalue() == ""
-        assert len(_events(second)) == 1
-    finally:
-        logging.getLogger().removeHandler(handler)
+    configure_logging(level="INFO", stream=second)
+    logging.getLogger("shop.test").info("once")
+    assert stream.getvalue() == ""
+    assert len(_records(second)) == 1
+
+
+def test_cpr_numbers_are_masked_in_message_and_fields(stream: io.StringIO) -> None:
+    """A CPR in lazy arguments or string fields never reaches the sink."""
+    logger = logging.getLogger("shop.test")
+    logger.info("lookup for %s", "010190-1234", extra={"note": "cpr 0101901234"})
+    (record,) = _records(stream)
+    assert record["message"] == "lookup for ******-****"
+    assert record["note"] == "cpr **********"
+    assert "0101901234" not in stream.getvalue()
+    assert "010190-1234" not in stream.getvalue()
+
+
+def test_server_loggers_are_routed_and_client_noise_is_quieted(
+    stream: io.StringIO,
+) -> None:
+    """Uvicorn records reach the JSON handler; HTTP client chatter below WARNING does not."""
+    logging.getLogger("uvicorn.error").info("started")
+    logging.getLogger("httpx").info("request sent")
+    logging.getLogger("uvicorn.access").info("GET / 200")
+    (record,) = _records(stream)
+    assert record["logger"] == "uvicorn.error"
+    assert not logging.getLogger("uvicorn").handlers

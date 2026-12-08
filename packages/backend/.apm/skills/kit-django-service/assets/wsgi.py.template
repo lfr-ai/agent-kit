@@ -8,6 +8,10 @@ managed identity because the Application Insights resource disables local
 (key) authentication. Tracing starts before ``get_wsgi_application()`` so the
 Django middleware is instrumented. Raw URLs can carry identifiers or tokens in
 paths and query strings, so the request hook overwrites them before export.
+
+Extend:
+    Instrument another library (for example ``psycopg`` or ``httpx``) beside
+    the Django instrumentor, before ``get_wsgi_application()``.
 """
 
 import atexit

@@ -135,7 +135,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:f2d5c3c3d49a349afd8cbae9836fae53d50f656b180c7de146ab6e603b215f12
+  content_hash: sha256:43b7645976adf5fc203365a2c9195adac54dd5c9816fbdb076309e709825fa6c
 - kind: project-relative
   target: claude
   value: .claude/skills/kit-capability-authoring/assets/capability.md.template
@@ -315,7 +315,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:f2d5c3c3d49a349afd8cbae9836fae53d50f656b180c7de146ab6e603b215f12
+  content_hash: sha256:43b7645976adf5fc203365a2c9195adac54dd5c9816fbdb076309e709825fa6c
 - kind: project-relative
   target: copilot
   value: .agents/skills/kit-capability-authoring/assets/capability.md.template
@@ -452,7 +452,7 @@ local_deployed_file_hashes:
   .agents/skills/kit-apm-audit/SKILL.md: sha256:111cf3e8cec4e161f93430bdc881a1cf15a065b79c644f4a0e3bda21be6fe77b
   .agents/skills/kit-apm-audit/assets/apm-audit-steps.yml.template: sha256:76c426afdeb8f5af239bbb28dd1ada0c544ba978903296af1de1029b9634b21f
   .agents/skills/kit-apm-audit/references/gates.md: sha256:4ae76979d2d5bcc3c1ab44fb1caf70dd296d6210dc2b8dd22ac13d55ab4bda6e
-  .agents/skills/kit-capability-authoring/SKILL.md: sha256:f2d5c3c3d49a349afd8cbae9836fae53d50f656b180c7de146ab6e603b215f12
+  .agents/skills/kit-capability-authoring/SKILL.md: sha256:43b7645976adf5fc203365a2c9195adac54dd5c9816fbdb076309e709825fa6c
   .agents/skills/kit-capability-authoring/assets/capability.md.template: sha256:9e5fce67e805a6bd0fc203f9406b41c2cd66c8c886bcd18eb0d68031d5ed191b
   .agents/skills/kit-capability-authoring/references/guide.md: sha256:260ba6083f535e41462bf11cf123238cc4400b2df3a030c0e3a0ffbb50c7b7aa
   .agents/skills/kit-config-review/SKILL.md: sha256:b0053c5d8867f49003ff1c102774d0fef2e53f1de67ec10dc3b8f3dc607d3b87
@@ -470,7 +470,7 @@ local_deployed_file_hashes:
   .claude/skills/kit-apm-audit/SKILL.md: sha256:111cf3e8cec4e161f93430bdc881a1cf15a065b79c644f4a0e3bda21be6fe77b
   .claude/skills/kit-apm-audit/assets/apm-audit-steps.yml.template: sha256:76c426afdeb8f5af239bbb28dd1ada0c544ba978903296af1de1029b9634b21f
   .claude/skills/kit-apm-audit/references/gates.md: sha256:4ae76979d2d5bcc3c1ab44fb1caf70dd296d6210dc2b8dd22ac13d55ab4bda6e
-  .claude/skills/kit-capability-authoring/SKILL.md: sha256:f2d5c3c3d49a349afd8cbae9836fae53d50f656b180c7de146ab6e603b215f12
+  .claude/skills/kit-capability-authoring/SKILL.md: sha256:43b7645976adf5fc203365a2c9195adac54dd5c9816fbdb076309e709825fa6c
   .claude/skills/kit-capability-authoring/assets/capability.md.template: sha256:9e5fce67e805a6bd0fc203f9406b41c2cd66c8c886bcd18eb0d68031d5ed191b
   .claude/skills/kit-capability-authoring/references/guide.md: sha256:260ba6083f535e41462bf11cf123238cc4400b2df3a030c0e3a0ffbb50c7b7aa
   .claude/skills/kit-config-review/SKILL.md: sha256:b0053c5d8867f49003ff1c102774d0fef2e53f1de67ec10dc3b8f3dc607d3b87

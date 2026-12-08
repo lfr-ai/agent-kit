@@ -206,7 +206,8 @@ components:
           type: boolean
     Problem:
       type: object
-      description: RFC 9457 problem details with a field-error extension.
+      description: RFC 9457 problem details with code and field-error extensions.
+      required: [type, title, status, instance, code]
       properties:
         type:
           type: string
@@ -223,6 +224,10 @@ components:
         instance:
           type: string
           format: uri-reference
+          examples: ["urn:uuid:0f8e3c2a-6b1d-4c55-9a4e-2d7f1b9c8e61"]
+        code:
+          type: string
+          pattern: ^[a-z][a-z0-9_]*$
         errors:
           type: array
           items:

@@ -155,15 +155,31 @@
 
   "chat.useClaudeMdFile": false,
   "chat.mcp.autostart": "never",
-  "chat.tools.terminal.autoApprove": {
-    "/^(pip|pip3|pipx|uvx|npx|bunx)(\\s|$)/": false,
-    "/^python[0-9.]*(\\.exe)?\\s+-m\\s+pip\\s+install\\b/": false,
-    "/^uv\\s+(add|pip\\s+install|tool\\s+(install|run))\\b/": false,
-    "/^(npm|pnpm|yarn|bun)\\s+(add|i|install|exec|dlx|x)\\b/": false,
-    "/^git\\b.*\\bpush\\b/": false,
-    "/^git\\s+(tag|rebase|clean|reset\\s+--hard|branch\\s+-D|config\\s+--(global|system))\\b/": false,
-    "/^gh\\s+(pr\\s+(create|merge|close|edit|ready)|issue\\s+(create|edit|close)|release|repo|api|auth|secret|variable)\\b/": false
-  },
+    "chat.tools.terminal.autoApprove": {
+      "/^(pip|pip3|pipx|uvx|npx|bunx)(\\s|$)/": false,
+      "/^python[0-9.]*(\\.exe)?\\s+-m\\s+pip\\s+install\\b/": false,
+      "/^uv\\s+(add|pip\\s+install|tool\\s+(install|run))\\b/": false,
+      "/^(npm|pnpm|yarn|bun)\\s+(add|i|install|exec|dlx|x)\\b/": false,
+      "/^git(?:\\.exe)?(?![\\w.])(?!\\s+(?:(?:--no-pager|--no-optional-locks)\\s+)*(?:diff|status|log|show|blame|ls-files|rev-parse)(?:\\s|$))/": false,
+      "/^gh(?:\\.exe)?(?![\\w.])(?!\\s+(?:(?:pr|issue|run|release|repo|workflow|label|cache|ruleset)\\s+(?:view|list|diff|checks|status|watch)|search\\s+(?:repos|issues|prs|code|commits)|auth\\s+status(?!(?:(?!\\bgh(?:\\.exe)?(?![\\w.])\\s+auth\\s+status)[^\\n])*\\s(?:-[a-zA-Z]*t|--show-token(?:[=\\s]|$)))|api(?=\\s)(?!(?:(?!\\bgh(?:\\.exe)?(?![\\w.])\\s+api(?=\\s))[^\\n])*\\s(?:(?:-[a-zA-Z]*X|--method)(?:[=\\s](?!\\s*[gG][eE][tT](?:\\s|$))|(?![=\\s])(?![gG][eE][tT](?:\\s|$)))|-[a-zA-Z]*[fFH]|--(?:field|raw-field|input|header)(?:[=\\s]|$)|graphql(?:\\s|$))))(?:\\s|$))/": false,
+      "/^gh(\\.exe)?\\s.*[^\\w.-]gh(\\.exe)?\\s+api\\s(.*\\s)?(-[a-zA-Z]*[XfFH]|--(method|field|raw-field|input|header))/": false,
+      "/^(ssh|scp|sftp|mosh|ssh-copy-id|ssh-keyscan|telnet|ngrok|devtunnel)(\\.exe)?(\\s|$)/": false,
+      "/^(?!ssh-add(?:\\.exe)?\\s+-[lL]\\s*$|ssh-keygen(?:\\.exe)?\\s+-l[fEv]*(?:\\s+(?:-[fEv]+|[^\\s-]\\S*))*\\s*$)(ssh-add|ssh-keygen)(\\.exe)?(\\s|$)/": false,
+      "/^rsync(\\.exe)?\\s(.*\\s)?(rsync:\\/\\/|([\\w.-]+@)?[\\w.-]{2,}:)/": false,
+      "/^az(\\.cmd|\\.exe)?(\\s+[^\\s-]\\S*)*?\\s+(add|assign|cancel|command invoke|create|create-for-rbac|deallocate|delete|delete-batch|deploy|generate-sas|get-access-token|get-credentials|import|list-keys|login|logout|publish|purge|remove|reset|restart|run|run-command invoke|secret download|set|start|stop|update|upload|upload-batch)(\\s+-|\\s*$)/": false,
+      "/^az(\\.cmd|\\.exe)?\\s+rest\\s(.*\\s)?((--m\\w*(\\s+|=)|-m\\s*)(?![gG][eE][tT](\\s|$))\\S|--?b)/": false,
+      "/^az(\\.cmd|\\.exe)?\\s+devops\\s+invoke\\s(.*\\s)?(--ht[\\w-]*(\\s+|=)(?![gG][eE][tT](\\s|$))\\S|--i[\\w-]*(\\s|=|$))/": false,
+      "/^terraform(\\.exe)?(\\s+-\\S+)*\\s+(apply|destroy|import)(\\s|$)/": false,
+      "/^azd(\\.exe)?(\\s+-\\S+)*\\s+(up|provision|deploy|down)(\\s|$)/": false,
+      "/^kubectl(\\.exe)?(\\s+-\\S+)*\\s+(apply|create|delete|edit|patch|exec)(\\s|$)/": false,
+      "/^helm(\\.exe)?(\\s+-\\S+)*\\s+(install|upgrade|uninstall|rollback)(\\s|$)/": false,
+      "/^(docker|podman)(\\.exe)?(\\s+-\\S+)*\\s+(push|login|logout|compose push|system prune)(\\s|$)/": false,
+      "/^(docker|podman)(\\.exe)?\\s(.*\\s)?(--push|--privileged)(\\s|=|$)/": false,
+      "/^(npm|pnpm|yarn|bun)(\\.exe|\\.cmd)?(\\s+-\\S+)*\\s+(npm\\s+)?(publish|login)(\\s|$)/": false,
+      "/^(uv|poetry|cargo)(\\.exe)?\\s+publish(\\s|$)/": false,
+      "/^(twine|(dotnet\\s+)?nuget)(\\.exe)?\\s+(upload|push)(\\s|$)/": false,
+      "/^(glab|tea|hub)(\\.exe)?(?![\\w.-])(?!\\s+(mr|pr|pulls|issue|issues|ci|pipeline|release|releases|repo|repos)\\s+(view|list|ls|diff|status)(\\s|$))/": false
+    },
   "github.copilot.chat.commitMessageGeneration.instructions": [
     {
       "text": "Write a Conventional Commits 1.0 message accepted by 'cz check': '<type>(<optional scope>)[!]: <imperative summary>', summary at most 72 characters, no trailing period. Types: feat, fix, docs, style, refactor, perf, test, build, ci, chore, revert. Scope is the touched package or area, e.g. 'fix(catalog): reject unknown profile fields'. Add a body only to explain why; use a 'BREAKING CHANGE:' footer with '!'."

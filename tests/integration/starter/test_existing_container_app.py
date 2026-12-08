@@ -108,7 +108,7 @@ def test_existing_container_app_github_delivery_uses_protected_environment_and_d
         registry="acr",
     )
     workflows = _github_workflows(project)
-    assert set(workflows) == {"ci", "image", "deploy"}, (
+    assert set(workflows) == {"ci", "image", "deploy", "dependabot-auto-merge"}, (
         "GitHub opt-in must render build and deployment paths alongside CI"
     )
     assert not (project / ".azuredevops").exists(), (

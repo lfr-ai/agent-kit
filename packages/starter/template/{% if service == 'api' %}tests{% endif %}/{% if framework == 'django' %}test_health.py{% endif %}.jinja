@@ -7,6 +7,7 @@ import sys
 from collections.abc import Generator
 from contextlib import contextmanager
 {% endif -%}
+from datetime import datetime, timedelta
 from http import HTTPStatus
 {%- if data == 'postgresql' %}
 from typing import NoReturn, Self
@@ -31,15 +32,22 @@ from django.urls import ResolverMatch, path
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_safe
 
-from app.logging import JSONFormatter, RequestContextFilter
-from app.middleware import RequestContextMiddleware, current_request_id
+from app.errors import PROBLEMS, service_problem, spec_for
+from app.exceptions import NotFoundError, ServiceError
+from app.logging import (
+    JSONFormatter,
+    RequestContextFilter,
+    current_request_id,
+    mask_personal_data,
+)
+from app.middleware import RequestContextMiddleware
 {%- if data == 'postgresql' %}
 from app.postgresql import base as entra
 {%- endif %}
 
 _PROBE_HOST = "10.0.0.4:8080"  # Container Apps probes use the replica address.
-# Valid for Django responses, but not a member of HTTPStatus.
-_UNDEFINED_STATUS = 599
+_PROBLEM_MEMBERS = ["type", "title", "status", "instance", "code"]
+_API_CSP = "default-src 'none'; frame-ancestors 'none'"
 
 
 @pytest.mark.parametrize(
@@ -59,12 +67,41 @@ def test_probes_answer_over_http_for_any_host(
     assert response["Cache-Control"] == "no-store"
 
 
-def test_unknown_route_is_a_problem_document(client: Client) -> None:
+def test_unknown_route_is_a_problem_document_logged_once(
+    client: Client, caplog: pytest.LogCaptureFixture
+) -> None:
     response = client.get("/missing", secure=True)
 
+    body = response.json()
     assert response.status_code == HTTPStatus.NOT_FOUND
     assert response["Content-Type"] == "application/problem+json"
-    assert response.json()["status"] == HTTPStatus.NOT_FOUND
+    assert response["Cache-Control"] == "no-store"
+    assert list(body) == _PROBLEM_MEMBERS
+    assert (body["type"], body["status"], body["code"]) == (
+        "about:blank",
+        HTTPStatus.NOT_FOUND,
+        "not_found",
+    )
+    assert UUID(body["instance"].removeprefix("urn:uuid:")).version == 4
+    problems = [record for record in caplog.records if record.name == "app.problems"]
+    assert [
+        (record.levelno, vars(record)["problem_code"], vars(record)["instance"])
+        for record in problems
+    ] == [(logging.WARNING, "not_found", body["instance"])]
+
+
+def test_service_errors_map_along_the_class_hierarchy() -> None:
+    class OrderNotFoundError(NotFoundError):
+        pass
+
+    response = service_problem(OrderNotFoundError("Order 7 was not found."))
+    unmapped = service_problem(ServiceError("synthetic-secret"))
+
+    assert spec_for(OrderNotFoundError("gone")) is PROBLEMS[NotFoundError]
+    assert response.status_code == HTTPStatus.NOT_FOUND
+    assert json.loads(response.content)["detail"] == "Order 7 was not found."
+    assert unmapped.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
+    assert b"synthetic-secret" not in unmapped.content
 
 
 def test_plain_http_redirects_to_https_outside_local(client: Client) -> None:
@@ -83,6 +120,7 @@ def test_unknown_host_is_rejected_without_details(
     assert response["Content-Type"] == "application/problem+json"
     assert b"attacker" not in response.content
     assert "attacker" not in caplog.text
+    assert response["Content-Security-Policy"] == _API_CSP
     assert response["X-Frame-Options"] == "DENY"
     assert response["X-Content-Type-Options"] == "nosniff"
     assert "max-age=31536000" in response["Strict-Transport-Security"]
@@ -115,6 +153,20 @@ def test_native_method_rejection_preserves_allow_and_security() -> None:
     assert current_request_id() is None
 
 
+def test_api_header_defaults_never_replace_a_view_choice(rf: RequestFactory) -> None:
+    def cached(_request: HttpRequest) -> HttpResponse:
+        return HttpResponse(headers={"Cache-Control": "max-age=60"})
+
+    plain = RequestContextMiddleware(lambda _request: HttpResponse())(rf.get("/"))
+    chosen = RequestContextMiddleware(cached)(rf.get("/"))
+
+    assert (plain["Cache-Control"], plain["Content-Security-Policy"]) == (
+        "no-store",
+        _API_CSP,
+    )
+    assert chosen["Cache-Control"] == "max-age=60"
+
+
 def test_csrf_rejection_is_a_problem_document(rf: RequestFactory) -> None:
     def view(_request: HttpRequest) -> HttpResponse:
         return HttpResponse()
@@ -131,9 +183,11 @@ def test_csrf_rejection_is_a_problem_document(rf: RequestFactory) -> None:
 def test_valid_request_ids_are_kept_and_others_replaced(client: Client) -> None:
     kept = client.get("/health/live", headers={"x-request-id": "client-123"})
     replaced = client.get("/health/live", headers={"x-request-id": "not valid"})
+    cpr = client.get("/health/live", headers={"x-request-id": "req-010190-1234"})
 
     assert kept["X-Request-ID"] == "client-123"
     assert UUID(replaced["X-Request-ID"]).version == 4
+    assert UUID(cpr["X-Request-ID"]).version == 4
 
 
 @pytest.mark.parametrize(
@@ -177,52 +231,6 @@ def test_access_records_name_the_route_template_and_bound_the_method(
     )
 
 
-@pytest.mark.parametrize(
-    ("status", "phrase"),
-    [
-        (HTTPStatus.INTERNAL_SERVER_ERROR, "Internal Server Error"),
-        (_UNDEFINED_STATUS, "Unknown Status Code"),
-    ],
-    ids=["standard", "undefined"],
-)
-def test_server_error_records_name_the_status_not_the_path(
-    status: int, phrase: str
-) -> None:
-    record = logging.makeLogRecord(
-        {
-            "name": "django.request",
-            "msg": "%s: %s",
-            "args": ("Custom reason", "/items/synthetic-secret"),
-            "status_code": status,
-        }
-    )
-
-    RequestContextFilter().filter(record)
-
-    assert record.getMessage() == phrase
-
-
-def test_records_logged_after_the_middleware_keep_the_request_id(
-    rf: RequestFactory,
-) -> None:
-    # Django logs a returned 5xx after the middleware chain has unbound the ID.
-    request = rf.get("/health/ready")
-    response = RequestContextMiddleware(
-        lambda _request: HttpResponse(status=HTTPStatus.SERVICE_UNAVAILABLE)
-    )(request)
-    record = logging.makeLogRecord(
-        {
-            "name": "django.request",
-            "status_code": HTTPStatus.SERVICE_UNAVAILABLE,
-            "request": request,
-        }
-    )
-
-    RequestContextFilter().filter(record)
-
-    assert vars(record)["request_id"] == response["X-Request-ID"]
-
-
 def test_log_records_are_json_with_the_request_id(rf: RequestFactory) -> None:
     lines: list[str] = []
 
@@ -238,15 +246,18 @@ def test_log_records_are_json_with_the_request_id(rf: RequestFactory) -> None:
 
     middleware(rf.get("/", headers={"x-request-id": "client-123"}))
 
-    assert json.loads(lines[0]) == {
-        "level": "INFO",
-        "event": "application.log",
-        "logger": "app",
-        "module": "unknown",
-        "function": "unknown",
-        "line": 0,
-        "request_id": "client-123",
-    }
+    event = json.loads(lines[0])
+    assert datetime.fromisoformat(event.pop("timestamp")).utcoffset() == timedelta(0)
+    assert list(event.items()) == [
+        ("level", "INFO"),
+        ("logger", "app"),
+        ("event", "application.log"),
+        ("request_id", "client-123"),
+        ("trace_id", None),
+        ("module", "unknown"),
+        ("function", "unknown"),
+        ("line", 0),
+    ]
 
 
 def test_each_request_writes_one_sanitized_access_record(
@@ -267,6 +278,40 @@ def test_each_request_writes_one_sanitized_access_record(
     )
     assert "synthetic-secret" not in str(vars(missing))
     assert (live.levelno, vars(live)["http_status"]) == (logging.DEBUG, HTTPStatus.OK)
+
+
+@pytest.mark.parametrize(
+    ("text", "masked"),
+    [
+        ("0101901234", "**********"),
+        ("010190-1234", "******-****"),
+        ("req-0101901234.retry", "req-**********.retry"),
+        ("01019012345", "01019012345"),
+        ("a0101901234", "a0101901234"),
+    ],
+    ids=["compact", "hyphenated", "embedded", "eleven-digits", "inside-a-word"],
+)
+def test_cpr_numbers_are_masked(text: str, masked: str) -> None:
+    assert mask_personal_data(text) == masked
+
+
+def test_cpr_shaped_request_ids_never_reach_log_lines(rf: RequestFactory) -> None:
+    lines: list[str] = []
+
+    def view(_request: HttpRequest) -> HttpResponse:
+        record = logging.makeLogRecord({"name": "app", "event": "cpr.0101901234"})
+        RequestContextFilter().filter(record)
+        lines.append(JSONFormatter().format(record))
+        return HttpResponse()
+
+    request = rf.get("/", headers={"x-request-id": "010190-1234"})
+    RequestContextMiddleware(view)(request)
+
+    event = json.loads(lines[0])
+    assert UUID(event["request_id"]).version == 4
+    assert event["event"] == "cpr.**********"
+    assert "0101901234" not in lines[0]
+    assert "010190-1234" not in lines[0]
 
 
 @pytest.mark.parametrize("filtered", [False, True])
@@ -336,6 +381,8 @@ def test_readiness_fails_closed_when_the_database_is_unavailable(
 
     assert response.status_code == HTTPStatus.SERVICE_UNAVAILABLE
     assert response["Content-Type"] == "application/problem+json"
+    assert response["Cache-Control"] == "no-store"
+    assert response.json()["code"] == "service_unavailable"
     assert client.get("/health/live").status_code == HTTPStatus.OK
 
 

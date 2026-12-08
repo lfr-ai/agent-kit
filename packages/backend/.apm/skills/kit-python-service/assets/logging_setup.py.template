@@ -1,99 +1,178 @@
-"""Process-wide logging configuration: JSON lines plus a correlation identifier.
+"""Process-wide JSON logging and the one owner of the request context.
 
-Copy into ``src/<package>/logging_setup.py``. Call ``configure_logging`` once from
-the composition root or entry point. Transport middleware calls
-``bind_correlation_id`` at the start of each request or job.
+Copy into ``src/<package>/logging_setup.py``. The composition root calls
+``configure_logging`` once; transport middleware wraps each request or job in
+``bind_request_id``. Library modules only call ``logging.getLogger(__name__)``
+and pass a stable dotted ``event`` plus fields through ``extra``. Every record
+passes ``PersonalDataFilter``, so CPR numbers in messages and string fields are
+masked before the formatter sees them.
+
+Extend:
+    Add a secret field name to ``_SENSITIVE_KEYS``; add a context field in
+    ``RequestContextFilter`` and list it in ``_CONTEXT_FIELDS``; route or quiet
+    a third-party logger in ``_ROUTED_LOGGERS``; mask another personal-data
+    shape in ``core.personal_data`` and apply it in ``PersonalDataFilter``.
 """
 
 import json
 import logging
+import logging.config
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime
-from typing import TextIO
+from types import TracebackType
+from typing import Final, TextIO
 
-_CORRELATION_ID = ContextVar[str | None]("correlation_id", default=None)
-_HANDLER_NAME = "shop-root-handler"
-_RESERVED = frozenset(vars(logging.LogRecord("", 0, "", 0, "", None, None))) | {
-    "message",
-    "asctime",
-    "taskName",
+from shop.core.personal_data import mask_cprs
+
+try:
+    from opentelemetry.trace import get_current_span
+except ImportError:  # OpenTelemetry is optional; without it ``trace_id`` stays None.
+    get_current_span = None
+
+DEFAULT_EVENT: Final[str] = "application.log"
+_REDACTED = "[redacted]"
+_MAX_EXCEPTION_FRAMES = 20
+_CONTEXT_FIELDS = ("request_id", "trace_id")
+_SENSITIVE_KEYS = frozenset(
+    {"authorization", "api_key", "cookie", "password", "secret", "token"}
+)
+_RESERVED = (
+    frozenset(vars(logging.LogRecord("", 0, "", 0, "", None, None)))
+    | {"message", "asctime", "taskName", "event"}
+    | set(_CONTEXT_FIELDS)
+)
+# Server loggers keep their level but lose their own plain-text handlers, so
+# they reach the JSON handler; chatty client loggers only report problems.
+_ROUTED_LOGGERS = {
+    "uvicorn": "NOTSET",
+    "uvicorn.error": "NOTSET",
+    "uvicorn.access": "WARNING",
+    "httpx": "WARNING",
+    "azure.core.pipeline.policies.http_logging_policy": "WARNING",
 }
-_REDACTED_KEYS = frozenset({"password", "token", "secret", "authorization", "api_key"})
 
-
-class CorrelationFilter(logging.Filter):
-    """Attach the current correlation identifier to every record."""
-
-    def filter(self, record: logging.LogRecord) -> bool:
-        """Attach the current correlation identifier to ``record``; always keep it."""
-        record.correlation_id = _CORRELATION_ID.get()
-        return True
-
-
-class JSONFormatter(logging.Formatter):
-    """Render each record as one JSON object per line."""
-
-    def format(self, record: logging.LogRecord) -> str:
-        """Serialize ``record`` as one JSON object without a trailing newline.
-
-        Includes standard fields, extras and any exception text, with sensitive
-        keys redacted.
-        """
-        payload: dict[str, object] = {
-            "ts": datetime.fromtimestamp(record.created, tz=UTC).isoformat(),
-            "level": record.levelname,
-            "logger": record.name,
-            "event": record.getMessage(),
-        }
-        for key, value in vars(record).items():
-            if key in _RESERVED or key.startswith("_"):
-                continue
-            payload[key] = "[redacted]" if key.lower() in _REDACTED_KEYS else value
-        if record.exc_info:
-            payload["exception"] = self.formatException(record.exc_info)
-        return json.dumps(payload, default=str, sort_keys=True)
-
-
-def configure_logging(
-    *, level: str = "INFO", json_lines: bool = True, stream: TextIO | None = None
-) -> logging.Handler:
-    """Install one root handler; repeated calls replace it instead of duplicating.
-
-    Args:
-        level (str): Root level name such as ``INFO``; unknown names raise ``ValueError``.
-        json_lines (bool): Emit JSON lines when true, a readable text format otherwise.
-        stream (TextIO | None): Destination stream; defaults to standard error.
-
-    Returns:
-        logging.Handler: The installed handler, which tests can inspect or remove.
-    """
-    root = logging.getLogger()
-    for existing in [item for item in root.handlers if item.get_name() == _HANDLER_NAME]:
-        root.removeHandler(existing)
-    handler = logging.StreamHandler(stream or sys.stderr)
-    handler.set_name(_HANDLER_NAME)
-    handler.addFilter(CorrelationFilter())
-    handler.setFormatter(
-        JSONFormatter()
-        if json_lines
-        else logging.Formatter("%(asctime)s %(levelname)s %(name)s [%(correlation_id)s] %(message)s")
-    )
-    root.addHandler(handler)
-    root.setLevel(level.upper())
-    return handler
+_REQUEST_ID = ContextVar[str | None]("request_id", default=None)
 
 
 @contextmanager
-def bind_correlation_id(correlation_id: str) -> Iterator[None]:
-    """Bind ``correlation_id`` for the block and restore the previous one on exit.
+def bind_request_id(value: str) -> Iterator[None]:
+    """Bind ``value`` as the request identifier for the block, then restore it.
 
-    The request or job identifier must not contain personal data.
+    ``value`` is a validated request or job identifier without personal data.
     """
-    token = _CORRELATION_ID.set(correlation_id)
+    token = _REQUEST_ID.set(value)
     try:
         yield
     finally:
-        _CORRELATION_ID.reset(token)
+        _REQUEST_ID.reset(token)
+
+
+def current_request_id() -> str | None:
+    """Return the identifier bound to the current request or job, if any."""
+    return _REQUEST_ID.get()
+
+
+class RequestContextFilter(logging.Filter):
+    """Add ``request_id`` and ``trace_id`` to every record; ``None`` outside one."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        """Attach the current context to ``record`` and keep it."""
+        record.request_id = current_request_id()
+        record.trace_id = _current_trace_id()
+        return True
+
+
+class PersonalDataFilter(logging.Filter):
+    """Mask CPR numbers in the message and in top-level string fields."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        """Replace personal data on ``record`` in place and keep it."""
+        record.msg = mask_cprs(record.getMessage())
+        record.args = ()
+        for key, value in list(vars(record).items()):
+            if key not in _RESERVED and isinstance(value, str):
+                setattr(record, key, mask_cprs(value))
+        return True
+
+
+def _current_trace_id() -> str | None:
+    if get_current_span is None:
+        return None
+    context = get_current_span().get_span_context()
+    return format(context.trace_id, "032x") if context.is_valid else None
+
+
+class JSONFormatter(logging.Formatter):
+    """Render one JSON object per line in the shared field order."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        """Return ``record`` as one JSON line, redacted and without exception text."""
+        payload: dict[str, object] = {
+            "timestamp": datetime.fromtimestamp(record.created, tz=UTC).isoformat(),
+            "level": record.levelname,
+            "logger": record.name,
+            "event": vars(record).get("event", DEFAULT_EVENT),
+            "request_id": vars(record).get("request_id"),
+            "trace_id": vars(record).get("trace_id"),
+            "message": record.getMessage(),
+        }
+        for key, value in vars(record).items():
+            if key not in _RESERVED and not key.startswith("_"):
+                payload[key] = _REDACTED if key.lower() in _SENSITIVE_KEYS else value
+        if record.exc_info:
+            error_type, _, traceback = record.exc_info
+            if error_type is not None:
+                payload["exception_type"] = error_type.__name__
+                payload["exception_frames"] = _frames(traceback)
+        return json.dumps(payload, default=str)
+
+
+def _frames(traceback: TracebackType | None) -> list[dict[str, object]]:
+    frames: list[dict[str, object]] = []
+    while traceback is not None:
+        frame = traceback.tb_frame
+        frames.append(
+            {
+                "module": frame.f_globals.get("__name__", "unknown"),
+                "function": frame.f_code.co_name,
+                "line": traceback.tb_lineno,
+            }
+        )
+        traceback = traceback.tb_next
+    return frames[-_MAX_EXCEPTION_FRAMES:]
+
+
+def configure_logging(*, level: str = "INFO", stream: TextIO | None = None) -> None:
+    """Route every logger to one masked JSON handler; repeated calls replace it.
+
+    Args:
+        level (str): Root level name such as ``INFO``; unknown names raise ``ValueError``.
+        stream (TextIO | None): Destination stream; defaults to standard error.
+    """
+    logging.config.dictConfig(
+        {
+            "version": 1,
+            "disable_existing_loggers": False,
+            "filters": {
+                "request_context": {"()": RequestContextFilter},
+                "personal_data": {"()": PersonalDataFilter},
+            },
+            "formatters": {"json": {"()": JSONFormatter}},
+            "handlers": {
+                "console": {
+                    "class": "logging.StreamHandler",
+                    "stream": stream or sys.stderr,
+                    "filters": ["request_context", "personal_data"],
+                    "formatter": "json",
+                }
+            },
+            "loggers": {
+                name: {"level": routed_level, "handlers": [], "propagate": True}
+                for name, routed_level in _ROUTED_LOGGERS.items()
+            },
+            "root": {"level": level.upper(), "handlers": ["console"]},
+        }
+    )

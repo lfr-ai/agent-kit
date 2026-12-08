@@ -4,6 +4,10 @@ Copy into ``src/<package>/composition.py``. Entry points (ASGI lifespan, CLI
 ``main``, worker start-up) call ``build_container`` once and pass the resulting
 services to the transport. Tests call ``build_container`` with fakes through the
 ``overrides`` argument instead of patching modules.
+
+Extend:
+    Add one optional field to ``Overrides`` and ``Container``, then build its
+    production adapter in ``build_container``; logging is configured in ``main``.
 """
 
 import logging
@@ -87,7 +91,10 @@ def build_container(
                 orders=orders, invoices=invoices, clock=chosen.clock or SystemClock()
             ),
         )
-        logger.info("container built", extra={"environment": settings.environment})
+        logger.info(
+            "container built",
+            extra={"event": "container.built", "environment": settings.environment},
+        )
         yield container
 
 
@@ -98,6 +105,6 @@ def main(run: Callable[[Container], int]) -> int:
     function or a CLI dispatcher.
     """
     settings = Settings.from_environ()
-    configure_logging(level=settings.log_level, json_lines=settings.json_logs)
+    configure_logging(level=settings.log_level)
     with build_container(settings) as container:
         return run(container)

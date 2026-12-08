@@ -1,18 +1,27 @@
 """Liveness and readiness, answered before host validation and HTTPS redirects.
 
 Container Apps probes call the replica address over plain HTTP, so these paths
-must not depend on ``ALLOWED_HOSTS`` or ``SECURE_SSL_REDIRECT``.
+must not depend on ``ALLOWED_HOSTS`` or ``SECURE_SSL_REDIRECT``. A failed
+readiness check is the same 503 problem document as every other error.
+
+Extend:
+    Add a readiness dependency as one more bounded check in ``_ready``; keep
+    liveness dependency-free.
 """
 
 from collections.abc import Callable
 from http import HTTPStatus
+from typing import Final
 
 {% if data == 'postgresql' -%}
 from django.db import DatabaseError, connections
 {% endif -%}
 from django.http import HttpRequest, HttpResponse, JsonResponse
 
-from app.views import problem
+from app.errors import http_problem
+
+LIVE_PATH: Final[str] = "/health/live"
+READY_PATH: Final[str] = "/health/ready"
 
 _PROBE_METHODS = frozenset({"GET", "HEAD"})
 
@@ -31,13 +40,13 @@ class HealthMiddleware:
     def __call__(self, request: HttpRequest) -> HttpResponse:
         """Return the probe result, or the next handler's response otherwise."""
         if request.method in _PROBE_METHODS:
-            if request.path == "/health/live":
+            if request.path == LIVE_PATH:
                 return _status("ok")
-            if request.path == "/health/ready":
+            if request.path == READY_PATH:
                 return (
                     _status("ready")
                     if _ready()
-                    else problem(HTTPStatus.SERVICE_UNAVAILABLE)
+                    else http_problem(HTTPStatus.SERVICE_UNAVAILABLE)
                 )
         return self._get_response(request)
 

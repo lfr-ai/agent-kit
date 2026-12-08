@@ -11,7 +11,7 @@ documentation is upgrade evidence, not proof of behavior in a pinned version.
 | --- | --- | --- |
 | APM CLI | 0.35.1 | Published 2026-11-11; upgraded from 0.35.0 after the 14-day cooldown ended on 2026-11-25. Its [release notes](https://github.com/microsoft/apm/releases/tag/v0.35.1) include the Windows staged-activation retry ([microsoft/apm#3386](https://github.com/microsoft/apm/issues/3386)) and install/lockfile fixes; policy schema and discovery sources are unchanged from [0.35.0](https://github.com/microsoft/apm/releases/tag/v0.35.0) (frozen-install integrity and deployment ownership fixes). The dependency audit passed before synchronization. The legacy local-owner ledger limitation remains documented in [compatibility](compatibility.md). |
 | Actions, hooks, images | Commit SHA or digest | Resolved from release/tag metadata, not version names; pre-commit runs `actionlint` and `zizmor` |
-| `filelock`, `setuptools` | 4.2.1, 84.1.0 | Advisory fixes resolved 2026-10-24 and audited before sync; security fixes skip the cooldown |
+| `filelock`, `setuptools` | 4.3.0, 84.1.0 | Advisory fixes resolved 2026-12-07 (filelock) and 2026-10-24 (setuptools), audited before sync; security fixes skip the cooldown |
 | Pydantic, Polars | Consumer lock | Backend capability guidance only; the toolkit resolves Pydantic 2.13.5 transitively and does not install Polars |
 
 The [pinned artifact uploader](https://github.com/actions/upload-artifact/blob/v7.0.2/README.md)

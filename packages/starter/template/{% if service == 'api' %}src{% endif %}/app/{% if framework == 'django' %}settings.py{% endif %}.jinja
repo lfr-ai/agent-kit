@@ -3,6 +3,10 @@
 Values come once from the typed environment in ``app.environment``; nothing
 else reads the environment. Secure behavior is the default, and only the
 ``local`` stage enables ``DEBUG`` and plain HTTP.
+
+Extend:
+    Add a setting as one ``Final`` constant derived from ``_ENVIRONMENT``; add
+    its environment variable to ``app.environment`` first.
 """
 
 import secrets
@@ -41,10 +45,12 @@ MIDDLEWARE: Final[list[str]] = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
+    # Last, so it is the first to render a ServiceError raised by a view.
+    "app.errors.ServiceErrorMiddleware",
 ]
 ROOT_URLCONF: Final[str] = "app.urls"
 # Token-authenticated API views opt out with csrf_exempt; failures stay JSON.
-CSRF_FAILURE_VIEW: Final[str] = "app.views.permission_denied"
+CSRF_FAILURE_VIEW: Final[str] = "app.errors.permission_denied"
 WSGI_APPLICATION: Final[str] = "app.wsgi.application"
 # An API never redirects to add a slash, which would drop POST bodies.
 APPEND_SLASH: Final[bool] = False
@@ -98,10 +104,10 @@ CSRF_COOKIE_SECURE: Final[bool] = not _LOCAL
 # HSTS preload is a decision for the owner of a registrable custom domain.
 SILENCED_SYSTEM_CHECKS: Final[list[str]] = ["security.W021"]
 
-# One JSON stdout handler; the platform collects console output. Every record
-# carries request_id, and app.access writes one record per request with the
-# route template. Client errors (4xx) are not logged, and 5xx records name the
-# status instead of the path, because paths and headers can carry identifiers.
+# Django applies this dictConfig once at setup: one JSON stdout handler, one
+# formatter and one filter; the platform collects console output. Every record
+# carries request_id and trace_id, app.access writes one record per request with
+# the route template, and app.problems writes one record per error response.
 LOGGING: Final[dict[str, object]] = {
     "version": 1,
     "disable_existing_loggers": False,
@@ -119,9 +125,13 @@ LOGGING: Final[dict[str, object]] = {
     "loggers": {
         # Replaces Django's default handlers, which would duplicate records.
         "django": {"handlers": [], "level": "INFO"},
-        "django.request": {"level": "ERROR"},
+        # app.problems already logs every error response once; Django's records
+        # would duplicate it and name the raw path.
+        "django.request": {"level": "CRITICAL"},
         # SuspiciousOperation records echo client input such as the Host header;
         # the 400 or 403 response and its access record are the signal.
         "django.security": {"level": "CRITICAL"},
+        # Azure SDK credential and HTTP-policy records are per token or request.
+        "azure": {"level": "WARNING"},
     },
 }

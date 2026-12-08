@@ -5,6 +5,10 @@ environment; ``app.settings`` maps the validated values to Django settings and
 ``app.wsgi`` asks it for telemetry export. The process environment overrides
 ``.env``. Errors name the variables to fix, never their values. Drop the
 PostgreSQL or telemetry fields when the service does not use them.
+
+Extend:
+    Add a typed field with its ``Attributes`` line and an ``.env.example``
+    entry; add an unsafe value combination to ``check``, naming variables only.
 """
 
 import re

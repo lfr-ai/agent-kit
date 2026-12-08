@@ -91,6 +91,15 @@ def _write(root: Path, name: str, text: str) -> Path:
     return path
 
 
+def _dora_cli(
+    tmp_path: Path, records: list[dict[str, object]]
+) -> tuple[Callable[[list[str]], int], str]:
+    script = tmp_path / "dora_metrics.py"
+    shutil.copyfile(_DORA, script)
+    export = _write(tmp_path, "deployments.json", json.dumps(records))
+    return _main(script), str(export)
+
+
 def _frontmatter(path: Path) -> dict[str, object]:
     text = path.read_text(encoding="utf-8")
     match = re.match(r"^---\n(.*?)\n---\n", text, re.DOTALL)
@@ -178,9 +187,7 @@ def test_dora_template_parses_and_computes_metrics(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     ast.parse(_DORA.read_text(encoding="utf-8"))
-    script = tmp_path / "dora_metrics.py"
-    shutil.copyfile(_DORA, script)
-    records = [
+    records: list[dict[str, object]] = [
         {
             "environment": "production",
             "created_at": "2026-10-01T10:00:00Z",
@@ -206,9 +213,8 @@ def test_dora_template_parses_and_computes_metrics(
             "status_at": "2026-10-02T10:00:00Z",
         },
     ]
-    export = _write(tmp_path, "deployments.json", json.dumps(records))
-    main = _main(script)
-    arguments = [str(export), "--since", "2026-10-01", "--until", "2026-10-08"]
+    main, export = _dora_cli(tmp_path, records)
+    arguments = [export, "--since", "2026-10-01", "--until", "2026-10-08"]
     assert main([*arguments, "--json"]) == 0
     report = json.loads(capsys.readouterr().out)
     assert report["deployments"] == 2
@@ -226,9 +232,7 @@ def test_dora_template_parses_and_computes_metrics(
 def test_dora_template_ignores_records_missing_environment_or_status(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    script = tmp_path / "dora_metrics.py"
-    shutil.copyfile(_DORA, script)
-    records = [
+    records: list[dict[str, object]] = [
         {
             "environment": "production",
             "created_at": "2026-10-01T10:00:00Z",
@@ -240,9 +244,8 @@ def test_dora_template_ignores_records_missing_environment_or_status(
             "status_at": "2026-10-02T10:00:00Z",
         },
     ]
-    export = _write(tmp_path, "deployments.json", json.dumps(records))
-    main = _main(script)
-    arguments = [str(export), "--since", "2026-10-01", "--until", "2026-10-08"]
+    main, export = _dora_cli(tmp_path, records)
+    arguments = [export, "--since", "2026-10-01", "--until", "2026-10-08"]
     assert main([*arguments, "--json"]) == 0
     report = json.loads(capsys.readouterr().out)
     assert report["deployments"] == 1
@@ -250,17 +253,14 @@ def test_dora_template_ignores_records_missing_environment_or_status(
 
 
 def test_dora_template_rejects_naive_timestamps(tmp_path: Path) -> None:
-    script = tmp_path / "dora_metrics.py"
-    shutil.copyfile(_DORA, script)
-    record = {
+    record: dict[str, object] = {
         "environment": "production",
         "created_at": "2026-10-01T10:00:00",
         "status": "success",
         "status_at": "2026-10-01T10:00:00Z",
     }
-    export = _write(tmp_path, "deployments.json", json.dumps([record]))
-    main = _main(script)
-    assert main([str(export), "--since", "2026-10-01", "--until", "2026-10-02"]) == 2
+    main, export = _dora_cli(tmp_path, [record])
+    assert main([export, "--since", "2026-10-01", "--until", "2026-10-02"]) == 2
 
 
 # Checker
