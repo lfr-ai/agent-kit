@@ -2,7 +2,7 @@
   "schema_version": 1,
   "files": {
     ".claude/agents/kit-backend-implementer.md": "b4cb2ff24712e4c35783385f5a3b4ffba4499850d30b40d40716b1dd935424d2",
-    ".claude/agents/kit-code-reviewer.md": "01dbe1ffac7d22daa50e3713e7b1d5be65de7294bfb39fe1d1708f05d36abd80",
+    ".claude/agents/kit-code-reviewer.md": "a31f36ae26da10f1fa3d83743c925cdb7de0281208ca90d7531c396dd3e0654e",
     ".claude/agents/kit-codebase-researcher.md": "724047cd2ba0fa7f0f57a157e9dcf4e1747e7e239230c04a3804c114deabc9da",
     ".claude/agents/kit-contract-iac-lint.md": "cee726a279e06a90d7b0a929695cfe4e7d87d89dbd0ecfaa635cc56e6aee3ad8",
     ".claude/agents/kit-ddd.md": "d584e3f45adde1faaa446ec850d42f4e4723a964bfa363166b83b5c5ef26a0b2",
@@ -17,7 +17,7 @@
     ".claude/agents/kit-security-reviewer.md": "53a5b1644fd26189ad7cb30d9b40e2b7081f6cd5ddff134c2e50bb8cba860b1e",
     ".claude/agents/kit-test-author.md": "e03acc6e8cbb8f02be26a88a0fee304a8d661e6a8b43cefb86d02222c816a540",
     ".github/agents/kit-backend-implementer.agent.md": "a80d98ba3ba1ab3fc9436187f2c94e99ed2ff3331737837ca42c1a08c383763b",
-    ".github/agents/kit-code-reviewer.agent.md": "4e13ffb697a03840dbe24651369a1a4e863aa09a30b0bed563fe10d9a4e34971",
+    ".github/agents/kit-code-reviewer.agent.md": "72dacc098df7388af7458b581b5be6cecac8cd14a1a8513217877c2ef4b2fa69",
     ".github/agents/kit-codebase-researcher.agent.md": "8ab1ef6c65391902912e21b3d9761e148d6d4e6e78de4bd739677e5398805422",
     ".github/agents/kit-contract-iac-lint.agent.md": "54c4d32500981fce0cb60bb4ad2347ebe78da7a6590df0162325a4dd29faeb56",
     ".github/agents/kit-ddd.agent.md": "8eed5ae349db40d9243d47fc56aa3459fa33b1f34f1d5ad965aecbcf56f70b43",

@@ -24,7 +24,11 @@ choices, not for every path, header or protocol token. Factories, inheritance,
 decorators and common base classes need an actual lifecycle, substitution or
 repeated-behavior benefit.
 
-Validate untrusted wire, environment, filesystem and SDK data at the boundary.
+Validate untrusted wire, environment, filesystem and SDK data once at the owning
+trust boundary, then pass the validated typed value inward instead of repeating
+the same defensive shape checks at every helper. New untrusted input or mutation
+that invalidates a prior check requires validation again; domain construction
+invariants and operation-specific authorization remain necessary.
 Repeated type checks inside an already validated model can be redundant;
 boundary checks are not. Standard parsers may normalize unsafe input, so
 characterize canonical spelling, traversal, origin and failure behavior before

@@ -39,8 +39,8 @@ The [kit-improve skill](../packages/shared/.apm/skills/kit-improve/SKILL.md):
 4. Reproduces the problem with a synthetic example, retains a regression and
    runs `task verify`. Changed agent behavior also needs observed evaluation,
    not a Markdown or packaging pass.
-5. Commits on a branch when asked, then waits for your approval before pushing,
-   opening the pull request and enabling auto-merge.
+5. Hands back the diff and the exact branch, commit, push and pull request
+   commands; Git is read-only for agents, so you run them.
 6. You approve on GitHub; auto-merge completes when required checks pass.
 
 After merge and release, update the consumer's pinned profile and lock, then

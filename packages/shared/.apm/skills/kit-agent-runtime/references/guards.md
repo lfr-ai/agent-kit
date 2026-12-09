@@ -15,6 +15,8 @@ consumer copies, reviews and registers in a configuration file they own.
 launcher runs `tool_guard.py` with `git-guard.policy` from `hooks/scripts/`. It never approves a
 call, documents its bypasses, and is not a sandbox: a project still relies on
 native controls, and the guard catches common mistakes earlier with a clearer reason.
+The opt-in policy template keeps the same read-only Git rule; its additional
+publication prompts apply to non-Git tools and must not replace the delivered hook.
 
 ## Threat model
 
@@ -52,39 +54,36 @@ what a variable expands to, or what a symbolic link points at.
 
 ## Git scope
 
-`git-guard.policy` uses the common engine and applies only when its hook is
+`git-guard.policy` and the opt-in policy template use the common engine and apply only when their hooks are
 installed, enabled, and invoked by the active host.
 
-- **Everywhere:** deny hook-bypass flags (`--no-verify`, `-n`, abbreviations),
-  unsafe options (including transport programs such as `--upload-pack`), Git and
+- **Read-only Git in every checkout:** only `diff`, `status`, `log`, `show`,
+  `blame`, `ls-files` and `rev-parse` are available. Staging, commits, stash,
+  branch creation, `switch`, `restore`, `fetch`, `pull`, `push`, `merge`,
+  `rebase`, `reset`, `tag`, worktrees and every other Git subcommand belong to
+  the operator, including in the agent-kit checkout.
+- **Also denied:** unsafe options (`-c`, `-C`, output redirection, external diff
+  and text conversion, transport programs such as `--upload-pack`), Git and
   pre-commit environment overrides (`GIT_*=` before any command, `SKIP=` before
   Git, and persistent forms: `$env:`/`${env:}` assignments including `+=`,
   `export`, `declare`, `typeset`, `readonly`, `local`, `set`, `Set-Item`,
-  `Set-Content` or `Add-Content` on `env:`, and `setx`), shell composition, Git
-  metadata writes (including through file tools), non-read-only GitHub CLI use,
-  installing Git hooks, recognized writes to installed hook and settings files, and
-  persistent `AGENT_KIT_DIR` registration through `setx`, `SetEnvironmentVariable`,
-  `export`, `launchctl setenv`, `*-ItemProperty` cmdlets and their aliases, or the
+  `Set-Content` or `Add-Content` on `env:`, and `setx`), shell composition
+  around Git, Git metadata writes (including through file tools), GitHub CLI
+  use outside `view`/`list`/`diff`/`checks`/`status`/`watch` (on `pr`, `issue`,
+  `run`, `release`, `repo`, `workflow`, `label`, `cache`, `ruleset`), `search`,
+  `auth status` without `--show-token`, and `api` without a non-GET method,
+  fields, `--input`, headers or `graphql`; GitHub MCP write tools, installing Git hooks, recognized writes
+  to installed hook and settings files, and persistent `AGENT_KIT_DIR`
+  registration through `setx`, `SetEnvironmentVariable`, `export`,
+  `launchctl setenv`, `*-ItemProperty` cmdlets and their aliases, or the
   registry, including `reg import`, `restore`, `load`, `copy` and `regedit /s`.
-- **Outside the kit checkout:** only `diff`, `status`, `log`, `show`, `blame`,
-  `ls-files` and `rev-parse` are available; staging, commits, branches, fetch, pull
-  and push belong to the operator. The guard's own files cannot be edited or
-  named in shell commands.
-- **Inside the checkout named by `AGENT_KIT_DIR`** (compared with the hook payload's
-  `cwd`): staging, commits, `switch`, `restore`, `fetch`, `pull` and an explicit
-  `git push origin feature/example` pass to native authorization. Force pushes,
-  implicit targets, known default names (`main`, `master`, `trunk`, `HEAD`),
-  `refs/`, `heads/` and `tags/` targets, version-like names such as `v1.2.3`, and
-  any `fetch`/`pull` beyond options, a named remote and one branch (refspecs, URLs,
-  paths, `tag`, `--refmap`, `--force`, `--upload-pack`, `--prune-tags` and their
-  abbreviations), tags, rebase and reset stay denied. Other
-  branch and tag names are not distinguished; a server-side tag ruleset covers that
-  gap. Confirm the remote's actual default
-  branch separately; it can have another name. The guard sources can be maintained.
-  An unset or empty `AGENT_KIT_DIR` never matches, so the kit exception is opt-in per
-  machine. The variable comes from the operator's environment and the `cwd` from the
-  host, not from the agent. Both must identify existing absolute directories;
-  symlinks are resolved before containment checks. Registration is documented in the repository's
+- **Guard sources:** outside the checkout named by `AGENT_KIT_DIR` (compared with
+  the hook payload's `cwd`), the guard's own files cannot be edited or named in
+  shell commands. Inside it, maintainers can edit them; no Git rule is relaxed.
+  An unset or empty `AGENT_KIT_DIR` never matches. The variable comes from the
+  operator's environment and the `cwd` from the host, not from the agent. Both
+  must identify existing absolute directories; symlinks are resolved before
+  containment checks. Registration is documented in the repository's
   `scripts/register_checkout.ps1`.
 
 Subcommand matches require a complete token, so an alias such as `diff-custom` is
@@ -212,6 +211,13 @@ These are deny rules, not optional approval prompts:
 | Recursive deletion and disks | `rm -rf`, `Remove-Item -Recurse`, formatting devices | Deleting one approved leaf file |
 | Remote or hidden execution | Download piped to shell, encoded PowerShell | Downloading source for review |
 | Database writes | SQL write/DDL literals, Alembic migrations, Redis/Mongo writes, named database execution tools | SELECT with a read-only identity |
+| Remote access | `ssh`, `scp`, `sftp`, remote `rsync`, SSH key changes (`ssh-keygen -t`/`-y`/`-R`, `ssh-add <key>`/`-D`), `Enter-PSSession`, remote `Invoke-Command`, `ngrok`, `devtunnel`, `code tunnel` | Local commands and file tools; `ssh-add -l`/`-L` and `ssh-keygen -l` fingerprints |
+| Cloud, Azure DevOps and clusters | `az` changes, sign-ins and deployment verbs, including suffixed verbs (`upload-batch`, `create-for-rbac`) and `deallocate`/`up`/`acr build`/`tag`/`command invoke`; `az rest` with `--body` or a method other than GET, or a Key Vault data-plane URL; `az devops invoke` with `--in-file` or a non-GET `--http-method`; credential reads (`get-access-token`, `get-credentials`, `generate-sas`, `secret show`/`download`, `list-keys`, `list-publishing-profiles`); `az repos`/`pipelines`/`boards` writes; `New-Az*`/`Set-Az*`/`Remove-Az*`/`Connect-AzAccount`, `Get-AzAccessToken` and Az key, secret or credential reads; `terraform apply`/`destroy`/`import`, `azd up`/`deploy`/`down`, `kubectl apply`/`exec`/`delete`, `helm install`/`upgrade` | `az … list`/`show`/`query` (including `az storage queue list`, `az boards query` and `az repos pr list`), `az rest` and `az devops invoke` GET (both default to GET), `az storage blob download`, `az bicep build`, `az deployment … what-if`/`validate`, `terraform plan`, `kubectl get`/`logs`, `helm list` |
+| Containers | `docker`/`podman` `push`, `login`, `prune`, `secret create`, `--push`, `--privileged`, host namespaces or a root bind mount; `oras`/`crane`/`skopeo` push and copy | `docker build`, `docker run app pytest -k login`, `docker compose up` |
+| Package publication | `npm`/`pnpm`/`yarn`/`bun` `publish` or `login`, `uv publish`, `twine upload`, `cargo publish`, `dotnet nuget push`, Maven/Gradle `deploy`/`publish` | `npm run check`, `npm test -- --grep login`, `uv build` |
+| Other forges | `glab`, `tea` and `hub` beyond literal `view`/`list`/`diff`/`status`, like `gh` | `glab mr view 1`, `tea pr list` |
+| Mutating HTTP | `curl` `-X POST`/`PUT`/`PATCH`/`DELETE`, `-d` (also bundled, as in `-sd`)/`--data`/`--json`/`--form`/`-T`, `wget --post-data`, `Invoke-RestMethod -Method Post` or `-Method:Post`/`-Body`, `http POST` | GET requests; any method when every URL is `localhost`, `127.0.0.1` or `[::1]` |
+| Forge MCP writes | Named GitHub, GitLab and Azure DevOps MCP write tools (`issue_write`, `create_pull_request`, `run_workflow`, `wit_update_work_item`, …), plus any tool from a server named `github`, `gitlab`, `ado` or `azure-devops` whose name contains a change verb (`create`, `update`, `delete`, `merge`, `trigger`, `retry`, `reply`, `link`, …) | `get_*`, `list_*`, `search_*` and `*_read` tools |
 | Verification bypass | TLS/certificate verification disabled | Normal verified HTTPS |
 | Secrets and privilege | Dumping all environment variables, `sudo`, `chmod 777` | Inspecting an approved non-secret variable |
 
@@ -224,6 +230,41 @@ Database patterns are deliberately conservative, not a SQL parser. They may also
 match SQL inside a test fixture or documentation command. Generic query tools,
 stored procedures and unknown tool names may evade them; read-only database
 roles, environment isolation and backups are the actual boundary.
+
+Remote, cloud, container, publication and forge rules match a command at the
+start of a shell segment, after environment assignments, `sudo`, `uv run`, a
+directory prefix (`/usr/bin/ssh`, `.\gradlew.bat`) or a `pwsh`, `bash` or
+`cmd` wrapper with its options, so searching text that names these commands
+stays allowed. An `az` verb counts only as the last word before the first
+option, and `kubectl`, `helm`, `terraform`, `azd`, `docker`, `npm` and registry
+verbs only as the first word after global options, so argument values and
+commands run inside a container stay allowed. A host-privilege flag such as
+`--privileged` counts anywhere in a container command. Commands are matched
+case-insensitively, so `curl -F` (form upload) cannot be told from `-f` and is
+not matched, while `curl -D` (dump headers) is denied like `-d`. Scripts,
+aliases, `Start-Process`, unusual global options, quoted paths with spaces,
+schemeless remote hosts beside a loopback URL and unlisted CLIs can
+evade these rules; least-privilege tokens, read-only MCP modes (the shared
+GitHub server sends `X-MCP-Readonly`), Azure RBAC and branch rulesets remain
+the boundary. Claude deny rules and VS Code terminal approvals natively cover
+the usual spellings of these shell rules; the hook is authoritative. Mutating
+HTTP stays hook-only because native rules cannot express its loopback
+exemption, and MCP tool rules are hook-only.
+
+Reads are allowed only when the command proves they are reads. `az rest` and
+`az devops invoke` default to GET, so a body, input file or another method
+makes them writes. A remote shell such as `ssh host cat file` stays denied
+because the guard cannot prove the remote command is read-only, and it uses
+the operator's keys. `git` anywhere in a command, as in
+`az devops invoke --area git`, trips the Git rule; use `az repos` instead.
+`;`, `&`, `|`, `<` or `>` after a `gh` command is denied even inside a quoted
+`--jq` filter, so filter in a separate step. `ssh-keygen -l` cannot read keys
+under `.ssh/`, a secret path; inspect a copied public key elsewhere.
+Bundled short flags (`gh api -iX DELETE`), abbreviated options
+(`az rest --meth put`) and glued values (`-mput`, `-b@body.json`) count as
+writes.
+Claude denies only the usual write spellings, so a Claude-allowed spelling
+still meets the hook.
 
 ## Policy model
 

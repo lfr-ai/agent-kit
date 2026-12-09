@@ -183,11 +183,10 @@ jobs:
           # The audit job and verify matrix already run the dependency hooks.
           SKIP: no-commit-to-branch,uv-lock,dependency-audit,dependency-licenses
         run: uv run --locked pre-commit run --all-files --show-diff-on-failure
-      - name: Repository-wide pre-push hooks
-        env:
-          # The verify matrix already runs every static gate through scripts/verify.py.
-          SKIP: toolkit-static
-        run: uv run --locked pre-commit run --all-files --hook-stage pre-push
+      # Repository-wide, so it runs in CI rather than on each commit; fails above
+      # the `threshold` in .jscpd.json.
+      - name: Copy-paste duplication
+        run: bun run --bun jscpd -c .jscpd.json --silent .
 
   smoke:
     needs: audit

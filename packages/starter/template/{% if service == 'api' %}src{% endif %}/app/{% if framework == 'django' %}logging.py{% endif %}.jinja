@@ -1,45 +1,87 @@
-"""JSON console records with request correlation for Container Apps logs.
+"""Request context and content-free JSON console records for Container Apps logs.
 
+``settings.LOGGING`` references ``RequestContextFilter`` and ``JSONFormatter``.
+This is the lowest layer: no Django imports, and the only owner of request context.
 Field names match the FastAPI runtime, so one log query serves both frameworks.
+Records keep identifiers only, never messages, exception text, paths or locals.
+Every emitted string also passes ``mask_personal_data``, so a CPR-shaped
+request ID or identifier is written as asterisks, never as the number.
+
+Extend:
+    Add a structured field by naming it in its producer's ``EVENT_FIELDS`` row;
+    add a producer as one new row keyed by its logger name; mask another
+    personal-data shape as one more ``|`` alternative in ``_PERSONAL_DATA``.
 """
 
 import json
 import logging
 import math
 import re
-from dataclasses import asdict, dataclass
-from http import HTTPStatus
-
-from django.http import HttpRequest
+from collections.abc import Generator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
+from datetime import UTC, datetime
+from types import MappingProxyType
+from typing import Final, TypeIs
 {%- if telemetry == 'application-insights' %}
+
 from opentelemetry import trace
 {%- endif %}
 
-from app.middleware import current_request_id, stored_request_id
-
-_DJANGO_REQUEST_LOGGER = "django.request"
-# Django's own phrase for status codes that HTTPStatus does not define.
-_UNKNOWN_STATUS = "Unknown Status Code"
+REQUEST_ID_HEADER: Final[str] = "X-Request-ID"
+DEFAULT_EVENT: Final[str] = "application.log"
+# The only producers whose structured fields are written, in key order.
+EVENT_FIELDS: Final[Mapping[str, tuple[str, ...]]] = MappingProxyType(
+    {
+        "app.access": ("http_method", "http_route", "http_status", "duration_ms"),
+        "app.problems": ("http_status", "problem_code", "instance"),
+    }
+)
 _MAX_IDENTIFIER_LENGTH = 160
 _MAX_TRACEBACK_FRAMES = 16
 _MAX_SOURCE_LINE = 10_000_000
 {% raw %}_IDENTIFIER = re.compile(rf"[A-Za-z0-9_.<>-]{{1,{_MAX_IDENTIFIER_LENGTH}}}"){% endraw %}
 _REQUEST_ID = re.compile(r"[A-Za-z0-9._:+/=-]{1,128}")
 _TRACE_ID = re.compile(r"[0-9a-f]{32}")
-_HTTP_FIELDS = ("http_method", "http_route", "http_status", "duration_ms")
+# Danish CPR numbers, compact or hyphenated, not embedded in a longer token.
+_PERSONAL_DATA = re.compile(r"(?<![0-9A-Za-z])[0-9]{6}-?[0-9]{4}(?![0-9A-Za-z])")
+_MASK_DIGITS = str.maketrans(dict.fromkeys("0123456789", "*"))
+_EVENT_MESSAGE = "Application event"
+
+_REQUEST_ID_VAR = ContextVar[str | None]("request_id", default=None)
 
 
-@dataclass(frozen=True, slots=True, kw_only=True)
-class _Frame:
-    module: str
-    function: str
-    line: int
+@contextmanager
+def bind_request_id(value: str) -> Generator[None]:
+    """Bind ``value`` as the request ID for the enclosed code, then restore it."""
+    token = _REQUEST_ID_VAR.set(value)
+    try:
+        yield
+    finally:
+        _REQUEST_ID_VAR.reset(token)
 
 
-@dataclass(frozen=True, slots=True, kw_only=True)
-class _ExceptionDiagnostic:
-    exception_type: str
-    exception_frames: tuple[_Frame, ...]
+def current_request_id() -> str | None:
+    """Return the running request's correlation ID, or ``None`` outside one."""
+    return _REQUEST_ID_VAR.get()
+
+
+def is_request_id(value: object) -> TypeIs[str]:
+    """Return whether ``value`` is a safe ``X-Request-ID`` to keep and log."""
+    return (
+        isinstance(value, str)
+        and _REQUEST_ID.fullmatch(value) is not None
+        and _PERSONAL_DATA.search(value) is None
+    )
+
+
+def mask_personal_data(text: str) -> str:
+    """Return ``text`` with the digits of every CPR number replaced by ``*``.
+
+    Separators are kept, so ``010190-1234`` becomes ``******-****``; digits
+    inside a longer token, such as an 11-digit run, are left unchanged.
+    """
+    return _PERSONAL_DATA.sub(lambda match: match.group().translate(_MASK_DIGITS), text)
 
 
 class RequestContextFilter(logging.Filter):
@@ -51,7 +93,7 @@ class RequestContextFilter(logging.Filter):
 
     def filter(self, record: logging.LogRecord) -> bool:
         """Add the request context to ``record`` and return ``True`` to keep it."""
-        record.request_id = _request_id(record)
+        record.request_id = current_request_id()
 {%- if telemetry == 'application-insights' %}
         span = trace.get_current_span().get_span_context()
         record.trace_id = format(span.trace_id, "032x") if span.is_valid else None
@@ -62,56 +104,48 @@ class RequestContextFilter(logging.Filter):
         return True
 
 
-# Django logs a returned 5xx after the middleware chain unbinds the ID, so
-# fall back to the ID stored on the request it attaches to the record.
-def _request_id(record: logging.LogRecord) -> str | None:
-    bound = current_request_id()
-    request = getattr(record, "request", None)
-    if bound is None and isinstance(request, HttpRequest):
-        return stored_request_id(request)
-    return bound
-
-
-# The standard phrase only: a view-set reason phrase can echo client input.
-def _status_phrase(record: logging.LogRecord) -> str:
-    status = getattr(record, "status_code", HTTPStatus.INTERNAL_SERVER_ERROR)
-    return HTTPStatus(status).phrase if status in HTTPStatus else _UNKNOWN_STATUS
-
-
 class JSONFormatter(logging.Formatter):
-    """Render identifiers, never messages, exception text, paths or locals."""
+    """Render one JSON object per line from identifiers and allowlisted fields."""
 
     def format(self, record: logging.LogRecord) -> str:
         """Return one content-free JSON line, safe even without the filter."""
         _sanitize(record)
+        fields = vars(record)
         payload: dict[str, object] = {
+            "timestamp": datetime.fromtimestamp(record.created, tz=UTC).isoformat(
+                timespec="milliseconds"
+            ),
             "level": _identifier(record.levelname),
-            "event": _identifier(vars(record).get("event", "application.log")),
             "logger": _identifier(record.name),
-            "module": _identifier(record.module),
-            "function": _identifier(record.funcName),
-            "line": _line(record.lineno),
+            "event": _identifier(fields.get("event", DEFAULT_EVENT)),
+            "request_id": _matching(fields.get("request_id"), _REQUEST_ID),
+            "trace_id": _matching(fields.get("trace_id"), _TRACE_ID),
         }
-        for field, pattern in (("request_id", _REQUEST_ID), ("trace_id", _TRACE_ID)):
-            value = vars(record).get(field)
-            if isinstance(value, str) and pattern.fullmatch(value):
-                payload[field] = value
-        # Only our access producer owns route templates and HTTP metadata.
-        if record.name == "app.access":
-            for field in _HTTP_FIELDS:
-                value = vars(record).get(field)
-                if _safe_scalar(value):
-                    payload[field] = value
-        diagnostic = vars(record).get("_exception_diagnostic")
-        if isinstance(diagnostic, _ExceptionDiagnostic):
-            payload.update(asdict(diagnostic))
-        return json.dumps(payload, ensure_ascii=True, allow_nan=False)
+        for field in EVENT_FIELDS.get(record.name, ()):
+            value = fields.get(field)
+            if _safe_scalar(value):
+                payload[field] = (
+                    mask_personal_data(value) if isinstance(value, str) else value
+                )
+        payload["module"] = _identifier(record.module)
+        payload["function"] = _identifier(record.funcName)
+        payload["line"] = _line(record.lineno)
+        diagnostic = fields.get("_exception_fields")
+        if isinstance(diagnostic, dict):
+            payload.update(diagnostic)
+        return json.dumps(payload, ensure_ascii=True, allow_nan=False, default=str)
 
 
 def _identifier(value: object) -> str:
-    return (
-        value if isinstance(value, str) and _IDENTIFIER.fullmatch(value) else "unknown"
-    )
+    if isinstance(value, str) and _IDENTIFIER.fullmatch(value):
+        return mask_personal_data(value)
+    return "unknown"
+
+
+def _matching(value: object, pattern: re.Pattern[str]) -> str | None:
+    if isinstance(value, str) and pattern.fullmatch(value):
+        return mask_personal_data(value)
+    return None
 
 
 def _line(value: object) -> int:
@@ -119,36 +153,30 @@ def _line(value: object) -> int:
 
 
 def _safe_scalar(value: object) -> bool:
-    return (
-        math.isfinite(value)
-        if isinstance(value, float)
-        else isinstance(value, (str, int))
-    )
+    if isinstance(value, float):
+        return math.isfinite(value)
+    return isinstance(value, (str, int))
 
 
 def _sanitize(record: logging.LogRecord) -> None:
     if record.exc_info:
         _, error, traceback = record.exc_info
-        frames: list[_Frame] = []
+        frames: list[dict[str, object]] = []
         while traceback is not None and len(frames) < _MAX_TRACEBACK_FRAMES:
             frame = traceback.tb_frame
             frames.append(
-                _Frame(
-                    module=_identifier(frame.f_globals.get("__name__")),
-                    function=_identifier(frame.f_code.co_name),
-                    line=_line(traceback.tb_lineno),
-                )
+                {
+                    "module": _identifier(frame.f_globals.get("__name__")),
+                    "function": _identifier(frame.f_code.co_name),
+                    "line": _line(traceback.tb_lineno),
+                }
             )
             traceback = traceback.tb_next
-        vars(record)["_exception_diagnostic"] = _ExceptionDiagnostic(
-            exception_type=_identifier(type(error).__name__),
-            exception_frames=tuple(frames),
-        )
-    record.msg = (
-        _status_phrase(record)
-        if record.name == _DJANGO_REQUEST_LOGGER
-        else "Application event"
-    )
+        vars(record)["_exception_fields"] = {
+            "exception_type": _identifier(type(error).__name__),
+            "exception_frames": frames,
+        }
+    record.msg = _EVENT_MESSAGE
     record.args = ()
     record.exc_info = None
     record.exc_text = None

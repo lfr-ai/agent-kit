@@ -51,7 +51,7 @@ indirection can evade it; the instruction and review remain necessary.
 | Sees | staged files, the message file, refs being pushed | the literal tool name and input of one call |
 | Purpose | keep bad content out of commits | stop or ask before an agent runs a risky command |
 | Skipped by | `--no-verify`, `SKIP`, no install | a tool or syntax the policy does not name; indirection; runtime settings that disable hooks |
-| Failure semantics | a non-zero exit aborts the operation | Copilot command hooks deny on a crash or non-zero exit but fail open on timeout; Claude Code blocks only on exit code 2, so other failures let the call run |
+| Failure semantics | a non-zero exit aborts the operation | Copilot command hooks deny on a crash or non-zero exit; on timeout the CLI fails open but VS Code reports the hook as errored and denies the call; Claude Code blocks only on exit code 2 (or a `block` failure policy), so other failures let the call run |
 | Not a sandbox | right: CI is the boundary | right: native approvals, least-privilege identities and branch protection remain |
 | Configuration home | `.pre-commit-config.yaml` or `lefthook.yml` | the runtime's hook files, delivered by the package manager for agent runtimes |
 
@@ -62,7 +62,12 @@ Practical consequences:
   different jobs.
 - Do not move a rule from CI into either layer to save time. Both can be
   skipped; CI cannot be skipped by the committer.
-- Give agent hooks a short explicit timeout, because a timeout is not a denial.
+- Give agent hooks an explicit timeout with headroom: 30 seconds (Copilot's
+  maximum) and the same for Claude Code. A pre-tool hook runs before every call;
+  if it times out in VS Code, every tool is denied, which halts the session.
+  Interpreter start-up under on-access antivirus or a synced folder can take
+  several seconds. Keep hook scripts standard-library-only, avoid heavy
+  imports, and time one call (`Measure-Command` or `time`) after each change.
 - Test both layers against synthetic inputs, and record that a file check is
   not evidence of a live runtime session.
 

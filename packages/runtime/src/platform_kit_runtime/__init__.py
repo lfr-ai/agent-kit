@@ -1,18 +1,22 @@
-"""Public creation API and readiness port for the runtime foundation."""
+"""Public creation API, readiness port and personal-data value objects."""
 
 from typing import TYPE_CHECKING, Final
 
 from platform_kit_runtime.config import RuntimeConfig
+from platform_kit_runtime.core.personal_data import CPR, CPRFormatError, mask_cprs
 from platform_kit_runtime.core.readiness import ProbeUnavailableError, ReadinessProbe
 
 if TYPE_CHECKING:
     from platform_kit_runtime.composition import create_app
 
 __all__: Final[list[str]] = [
+    "CPR",
+    "CPRFormatError",
     "ProbeUnavailableError",
     "ReadinessProbe",
     "RuntimeConfig",
     "create_app",
+    "mask_cprs",
 ]
 
 

@@ -23,20 +23,20 @@ Do not patch the installed copy and do not keep a local workaround.
    Verify the checkout's origin and a clean tree before editing anything.
 4. Reproduce the problem with a synthetic example that contains nothing from
    this project, and state the expected behavior.
-5. Edit the owning source in the checkout, run `task verify` there, and commit
-   on a branch only because the user asked for this change.
-6. Show the exact push command and wait for approval before running it; hand
-   the pull request commands to the user to run.
-   Never push or merge to the default branch.
+5. Edit the owning source in the checkout and run `task check` plus the
+   `task verify -- <gate>` checks covering the change there; CI runs the full gate.
+6. Hand back the unstaged diff, the check results and the exact operator
+   commands for the branch, commit, push and pull request. Git is read-only for
+   agents; never run them yourself.
 
 ## Acceptance gates
 
 - [ ] The change is in the owning source, not an installed or generated copy.
 - [ ] The example is synthetic and no private material left this project.
 - [ ] `task verify` output was read and reported exactly.
-- [ ] Every remote action was approved by the user first.
+- [ ] Every Git mutation and remote action was left to the operator.
 
 ## Output
 
 The change class, the owning source path, the verification result, and either
-the pull request link or the exact commands awaiting approval.
+the pull request link or the exact operator commands.

@@ -42,7 +42,8 @@ license: MIT
    `uv run --locked --no-sync python -m scripts.render_native --write` only for this
    repository's own selection. Generated profiles embed the roles too: run
    `task profiles:build`, then `task verify -- profiles`.
-4. Run `task verify`; run `task apm:smoke` after APM-facing changes. Use
+4. Run `task check` plus the `task verify -- <gate>` checks above; run
+   `task apm:smoke` after APM-facing changes; CI runs the full gate. Use
    `task verify -- <gate>` for focused checks, not another one-command Task
    target. Keep devtool defaults unless an intentional policy override is
    needed.

@@ -96,6 +96,8 @@ Consolidations:
 - OpenSpec maps to one lifecycle workflow; graph procedures to one
   impact/context workflow; Ponytail to original simplification/debt guidance.
   Attribution and licenses are kept; upstream bodies are not redistributed.
+  The OpenSpec CLI and the GitNexus index remain optional, operator-installed
+  backends; neither is required or enabled by default.
 - `kit-testing` merges into `kit-test-author`; `kit-tdd` into `kit-test-first`
   plus `kit-test-author`; `kit-fullstack`, `kit-frontend` and `kit-ai-engineer`
   into `kit-orchestrator`. Only selected-stack roles ship;

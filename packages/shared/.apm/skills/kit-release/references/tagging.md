@@ -46,6 +46,9 @@ Signing proves who created the tag and that it was not altered.
 
 ## Local tagging procedure
 
+Every Git command in this procedure is operator-run. Agents may prepare and
+review release artifacts, but do not create, verify, or push tags.
+
 1. Confirm the working tree is clean and `HEAD` is the reviewed release commit
    on the release branch.
 2. Confirm the version in the manifest, the changelog heading and the planned

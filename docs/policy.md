@@ -114,9 +114,10 @@ Hooks and MCP are delivered by APM, not copied by hand:
   [guard](../packages/shared/.apm/hooks/scripts/tool_guard.py) with
   [git-guard.policy](../packages/shared/.apm/hooks/scripts/git-guard.policy).
   APM merges it into `.github/hooks/` and `.claude/settings.json`. Every profile includes `shared`.
-  This maintainer repository declares no packages (`dependencies: {}`); the guard
-  reaches it through the user-scope install, and inside `AGENT_KIT_DIR`
-  (`task checkout:register`) requested commits reach native approval.
+  This maintainer repository declares no packages (`dependencies: {}`), so it
+  registers the same launcher at project scope in
+  [.github/hooks/git-guard.json](../.github/hooks/git-guard.json) and
+  [.claude/settings.json](../.claude/settings.json).
 - **MCP.** Each profile manifest declares the selected `dependencies.mcp`;
   APM writes `.mcp.json` and `.github/mcp.json`.
 - **Closed schemas.** `task verify -- source` rejects any hook or server outside the
@@ -124,12 +125,17 @@ Hooks and MCP are delivered by APM, not copied by hand:
   bundled `python ./scripts/<name>.py`; servers are `https` or loopback `http`
   without credentials, `bunx --bun pkg@x.y.z`, or `docker run -i --rm image@sha256:...`;
   names must appear in the policy allow list.
-- **Git scope.** Outside the registered kit checkout, Git is read-only. Inside it,
-  staging, commits, switch, restore, fetch, pull and an explicit
-  `git push origin feature/example` pass to native authorization. Force pushes,
-  known default names (`main`, `master`, `trunk`, `HEAD`), implicit targets,
-  refspecs, tags and hook bypass stay denied. Check the actual remote default
-  branch separately. Configuration never authorizes a push in a session by itself.
+- **Git scope.** Git is read-only for agents in every checkout, including this
+  one: `diff`, `status`, `log`, `show`, `blame`, `ls-files` and `rev-parse`.
+  Staging, commits, stash, branches, fetch, pull, push, pull requests and merges
+  are operator commands; the agent hands back the diff and exact commands.
+  `AGENT_KIT_DIR` (`task checkout:register`) only lets maintainers edit the
+  guard sources. Hosted rulesets remain the server-side boundary.
+  The native layers in this checkout follow the same read-only surface: VS Code
+  prompts with the guard's own Git and `gh` inspection expressions from
+  [native.py](../scripts/checks/native.py), Claude denies a maintained list of
+  the usual mutation spellings (a Claude deny always beats an allow), and tests
+  check that the guard, Claude and VS Code agree on a shared command set.
 - **Tooling and comments.** Shared instructions require explicit user
   authorization before changing tooling, dependency files, agent configuration,
   CI or repository metadata, including generated changes. They also preserve
@@ -150,7 +156,11 @@ Hooks and MCP are delivered by APM, not copied by hand:
 - **Safety rules.** The same hook also denies credential-file access, recursive
   deletion, disk formatting, downloaded/encoded script execution, TLS bypass,
   privilege escalation, environment dumps, database mutations and unaudited
-  installers. See the [rule reference](../packages/shared/.apm/skills/kit-agent-runtime/references/guards.md).
+  installers. Remote state is operator-only like Git: SSH and remote sessions,
+  Azure, Azure DevOps, Terraform, azd, Kubernetes and Helm changes, sign-ins
+  and credential reads, container registry pushes, package publication,
+  `glab`/`tea`/`hub` writes, mutating HTTP requests to non-loopback hosts, and
+  GitHub, GitLab and Azure DevOps MCP write tools are denied. See the [rule reference](../packages/shared/.apm/skills/kit-agent-runtime/references/guards.md).
   Database inspection still needs a read-only identity; regex matching is not a
   SQL parser. Installation is operator-only: this hook cannot prove an audit ran.
 - **Requirements.** Python 3.13 as `python3` (macOS, Linux, Copilot cloud agent)
@@ -166,9 +176,14 @@ Hooks and MCP are delivered by APM, not copied by hand:
   avoided in the script directory because Copilot's hook loader rejects JSON
   files without a `hooks` key.
 - **Failure semantics.** Copilot treats a command `preToolUse` hook that crashes
-  or exits non-zero as a denial, but a timeout is always fail-open, so the
-  registration sets an explicit `timeoutSec` of 10 (the host default is 30) and
-  the schema caps it at 30. Claude Code blocks only on exit code 2; any other
+  or exits non-zero as a denial. A timeout fails open in the Copilot CLI but is
+  reported as an errored hook, and so a denial, in VS Code. Interpreter start-up
+  under on-access antivirus scanning measured 3–13 s, so the registration sets
+  `timeoutSec` to the schema maximum of 30 rather than a tighter budget that
+  would deny every tool call on a loaded workstation. A hook runs on every
+  tool call, so this repository's own registration starts the guard on the
+  `.venv` interpreter and falls back to `uv run` only without one: `uv run`
+  added 6–11 s per call on a OneDrive checkout. Claude Code blocks only on exit code 2; any other
   failing status is a non-blocking error unless the hook sets `onFailure`. The
   hook sets `"onFailure": "block"` (Claude Code 2.1.295 and later), so a
   missing interpreter or a traceback also blocks; the closed schema in
@@ -192,18 +207,15 @@ Hooks for Git itself (pre-commit, commit-msg, pre-push) are a different layer
 that runs on the developer's machine and can be skipped with `--no-verify`; see
 the `kit-git-hooks` skill, and keep CI as the enforcement boundary.
 
-Minimal kit example (inspection only; no command is run by this documentation):
+Inspect the decision for a Git mutation (prints `deny` and exits 1):
 
 ```powershell
-$env:AGENT_KIT_DIR = (Get-Location).Path
-git fetch origin
-git pull --ff-only
-# Only after approving this exact command in the agent session:
-git push origin feature/example
+$hooks = 'packages/shared/.apm/hooks/scripts'
+python $hooks/tool_guard.py explain --policy $hooks/git-guard.policy --tool Bash --command 'git commit -m x' --cwd .
 ```
 
-The scope must be an existing absolute directory. Symlinks are resolved before
-containment checks; missing/relative scopes never grant an exception. When
+`AGENT_KIT_DIR` must name an existing absolute directory. Symlinks are resolved before
+containment checks; missing/relative scopes never relax a rule. When
 installing virtual packages directly, include `shared` alongside each optional
 package. For a profile, reference its generated APM manifest; it declares the
 selected source-package closure.

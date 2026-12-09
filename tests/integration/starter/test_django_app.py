@@ -123,17 +123,19 @@ from app.feature.models import Widget
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    ("method", "path", "host", "status"),
+    ("method", "path", "host", "status", "code"),
     [
-        ("POST", "/widgets", "testserver", 405),
-        ("POST", "/csrf", "testserver", 403),
-        ("GET", "/missing", "attacker.test", 400),
-        ("GET", "/missing", "testserver", 404),
-        ("GET", "/explode", "testserver", 500),
+        ("POST", "/widgets", "testserver", 405, "method_not_allowed"),
+        ("POST", "/csrf", "testserver", 403, "forbidden"),
+        ("GET", "/missing", "attacker.test", 400, "bad_request"),
+        ("GET", "/missing", "testserver", 404, "not_found"),
+        ("GET", "/explode", "testserver", 500, "internal_error"),
     ],
     ids=["method", "csrf", "host", "missing", "exception"],
 )
-def test_native_feature_errors_keep_the_wire_contract(method, path, host, status):
+def test_native_feature_errors_keep_the_wire_contract(
+    caplog, method, path, host, status, code,
+):
     # pytest-django creates SQLite from our real migration, not a schema fake.
     call_command("check", fail_level="WARNING")
     call_command("makemigrations", "feature", check=True, dry_run=True)
@@ -153,9 +155,18 @@ def test_native_feature_errors_keep_the_wire_contract(method, path, host, status
     assert response["Content-Type"] == "application/problem+json", (
         f"Native {status} responses must not fall back to HTML"
     )
-    assert response.json() == {
-        "type": "about:blank", "title": HTTPStatus(status).phrase, "status": status,
-    }
+    body = response.json()
+    # RFC 9457 member order; only the generic 500 carries a detail.
+    assert list(body) == [
+        "type", "title", "status", *(["detail"] if status == 500 else []),
+        "instance", "code",
+    ]
+    assert (body["type"], body["status"], body["code"]) == ("about:blank", status, code)
+    assert body["instance"].startswith("urn:uuid:")
+    problems = [record for record in caplog.records if record.name == "app.problems"]
+    assert [(vars(record)["http_status"], vars(record)["instance"]) for record in problems] == [
+        (status, body["instance"])
+    ], "Each problem response is logged exactly once"
     assert response["Cache-Control"] == "no-store"
     assert response["X-Content-Type-Options"] == "nosniff"
     assert response["Referrer-Policy"] == "same-origin"
@@ -181,7 +192,7 @@ from io import StringIO
     [
         ("/diagnostic/message", "app.feature", None),
         ("/diagnostic/chained", "app.feature", "RuntimeError"),
-        ("/explode", "django.request", "RuntimeError"),
+        ("/explode", "app.errors", "RuntimeError"),
     ],
     ids=["message", "handled-chain", "django-chain"],
 )
@@ -202,7 +213,7 @@ def test_native_json_diagnostics_are_content_free(
     finally:
         console.setStream(previous)
 
-    assert response.status_code == (500 if logger_name == "django.request" else 200)
+    assert response.status_code == (500 if logger_name == "app.errors" else 200)
     [record] = [record for record in caplog.records if record.name == logger_name]
     [event] = [
         json.loads(line) for line in output.getvalue().splitlines()
@@ -215,7 +226,9 @@ def test_native_json_diagnostics_are_content_free(
         assert secret not in record.getMessage(), "The filtered record leaked content"
         assert secret not in output.getvalue(), "JSON logs leaked message/traceback content"
         assert secret not in (record.exc_text or ""), "Cached traceback leaked content"
-    assert event["event"] == "application.log"
+    assert event["event"] == (
+        "http.unhandled_error" if logger_name == "app.errors" else "application.log"
+    )
     assert event["request_id"] == response["X-Request-ID"] == "native-log-request"
     assert event["level"] == "ERROR"
     if exception_type:

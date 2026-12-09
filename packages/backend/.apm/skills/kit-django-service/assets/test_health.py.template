@@ -7,8 +7,13 @@ Pydantic dotenv source, and set synthetic ``APP_ENVIRONMENT=test`` and
 ``APP_ALLOWED_HOSTS=["testserver"]`` values.
 Only tests that need PostgreSQL are marked ``django_db``; pytest-django blocks
 database access in the others. Drop the Entra test without ``app.postgresql``.
+
+Extend:
+    Add one test per observable HTTP behavior through ``client``; assert
+    problem documents through ``_assert_problem``.
 """
 
+import json
 import logging
 from http import HTTPStatus
 from typing import NoReturn, Self
@@ -20,17 +25,41 @@ from django.core.management import call_command
 from django.db import OperationalError, connections
 from django.db.migrations.loader import MigrationLoader
 from django.http import HttpResponse
-from django.test import Client, RequestFactory
+from django.test import Client
 from pytest_django import Settings
 
 from app import apps
-from app.logging import RequestContextFilter
-from app.middleware import RequestContextMiddleware
+from app.errors import PROBLEMS, service_problem, spec_for
+from app.exceptions import NotFoundError, ServiceError
+from app.logging import (
+    JSONFormatter,
+    RequestContextFilter,
+    bind_request_id,
+    mask_personal_data,
+)
 from app.postgresql import base as entra
 
 _PROBLEM = "application/problem+json"
-# Valid for Django responses, but not a member of HTTPStatus.
-_UNDEFINED_STATUS = 599
+_PROBLEM_MEMBERS = ["type", "title", "status", "instance", "code"]
+_LOG_KEYS = ["timestamp", "level", "logger", "event", "request_id", "trace_id"]
+_API_CSP = "default-src 'none'; frame-ancestors 'none'"
+
+
+def _assert_problem(
+    response: HttpResponse, status: HTTPStatus, caplog: pytest.LogCaptureFixture
+) -> dict[str, object]:
+    """Assert the RFC 9457 shape and its one ``app.problems`` record."""
+    body = json.loads(response.content)
+    assert response.status_code == status
+    assert response["Content-Type"] == _PROBLEM
+    assert response["Cache-Control"] == "no-store"
+    assert [key for key in body if key != "detail"] == _PROBLEM_MEMBERS
+    assert UUID(body["instance"].removeprefix("urn:uuid:")).version == 4
+    records = [record for record in caplog.records if record.name == "app.problems"]
+    assert [(record.http_status, record.instance) for record in records] == [
+        (status, body["instance"])
+    ]
+    return body
 
 
 def test_liveness_needs_no_database(client: Client) -> None:
@@ -39,6 +68,7 @@ def test_liveness_needs_no_database(client: Client) -> None:
     assert response.status_code == HTTPStatus.OK
     assert response.json() == {"status": "ok"}
     assert response["Cache-Control"] == "no-store"
+    assert response["Content-Security-Policy"] == _API_CSP
 
 
 def test_probes_bypass_host_validation_and_https_redirect(client: Client) -> None:
@@ -51,8 +81,10 @@ def test_valid_request_ids_are_kept_and_others_replaced(client: Client) -> None:
     """A safe inbound ``X-Request-ID`` is echoed; anything else becomes a UUID4."""
     kept = client.get("/health/live", headers={"x-request-id": "client-123"})
     replaced = client.get("/health/live", headers={"x-request-id": "not valid"})
+    cpr = client.get("/health/live", headers={"x-request-id": "req-010190-1234"})
     assert kept["X-Request-ID"] == "client-123"
     assert UUID(replaced["X-Request-ID"]).version == 4
+    assert UUID(cpr["X-Request-ID"]).version == 4
 
 
 def test_unknown_host_is_rejected_without_logging_it(
@@ -62,52 +94,63 @@ def test_unknown_host_is_rejected_without_logging_it(
     response = client.get(
         "/api/v1/version", headers={"host": "attacker.test"}, secure=True
     )
-    assert response.status_code == HTTPStatus.BAD_REQUEST
-    assert response["Content-Type"] == _PROBLEM
+    _assert_problem(response, HTTPStatus.BAD_REQUEST, caplog)
     assert "attacker" not in caplog.text
 
 
+def test_service_errors_map_along_the_class_hierarchy(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A subclass uses its nearest ``PROBLEMS`` row; an unmapped error is a 500."""
+
+    class OrderNotFoundError(NotFoundError):
+        """Synthetic subclass without its own row."""
+
+    assert spec_for(OrderNotFoundError("gone")) is PROBLEMS[NotFoundError]
+    body = _assert_problem(
+        service_problem(OrderNotFoundError("Order 7 was not found.")),
+        HTTPStatus.NOT_FOUND,
+        caplog,
+    )
+    assert (body["code"], body["detail"]) == ("not_found", "Order 7 was not found.")
+    unmapped = service_problem(ServiceError("secret detail"))
+    assert unmapped.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
+    assert "secret" not in unmapped.content.decode()
+
+
+def test_json_records_keep_the_contract_key_order() -> None:
+    """Records start with the shared keys and never carry the message."""
+    record = logging.makeLogRecord(
+        {"name": "app.problems", "msg": "secret %s", "args": ("value",)}
+    )
+    with bind_request_id("client-123"):
+        RequestContextFilter().filter(record)
+    line = json.loads(JSONFormatter().format(record))
+    assert list(line)[: len(_LOG_KEYS)] == _LOG_KEYS
+    assert line["request_id"] == "client-123"
+    assert "secret" not in json.dumps(line)
+
+
 @pytest.mark.parametrize(
-    ("status", "phrase"),
+    ("text", "masked"),
     [
-        (HTTPStatus.INTERNAL_SERVER_ERROR, "Internal Server Error"),
-        (_UNDEFINED_STATUS, "Unknown Status Code"),
+        ("0101901234", "**********"),
+        ("010190-1234", "******-****"),
+        ("req-0101901234", "req-**********"),
+        ("01019012345", "01019012345"),
     ],
-    ids=["standard", "undefined"],
 )
-def test_server_error_records_name_the_status_not_the_path(
-    status: int, phrase: str
-) -> None:
-    """``django.request`` messages carry the standard phrase, never the path."""
-    record = logging.makeLogRecord(
-        {
-            "name": "django.request",
-            "msg": "%s: %s",
-            "args": ("Custom reason", "/api/v1/synthetic-secret"),
-            "status_code": status,
-        }
-    )
-    RequestContextFilter().filter(record)
-    assert record.getMessage() == phrase
+def test_cpr_numbers_are_masked(text: str, masked: str) -> None:
+    """Compact and hyphenated CPR numbers lose their digits; longer runs stay."""
+    assert mask_personal_data(text) == masked
 
 
-def test_records_logged_after_the_middleware_keep_the_request_id(
-    rf: RequestFactory,
-) -> None:
-    """A 5xx that Django logs after the middleware still carries the request ID."""
-    request = rf.get("/health/ready")
-    response = RequestContextMiddleware(
-        lambda _request: HttpResponse(status=HTTPStatus.SERVICE_UNAVAILABLE)
-    )(request)
-    record = logging.makeLogRecord(
-        {
-            "name": "django.request",
-            "status_code": HTTPStatus.SERVICE_UNAVAILABLE,
-            "request": request,
-        }
-    )
-    RequestContextFilter().filter(record)
-    assert record.request_id == response["X-Request-ID"]
+def test_cpr_shaped_request_ids_never_reach_log_lines() -> None:
+    """A CPR sent as ``X-Request-ID`` is logged as asterisks."""
+    record = logging.makeLogRecord({"name": "app"})
+    with bind_request_id("010190-1234"):
+        RequestContextFilter().filter(record)
+    assert json.loads(JSONFormatter().format(record))["request_id"] == "******-****"
 
 
 @pytest.mark.django_db
@@ -119,7 +162,7 @@ def test_readiness_reports_a_reachable_database(client: Client) -> None:
 
 
 def test_readiness_is_unavailable_when_the_database_fails(
-    client: Client, monkeypatch: pytest.MonkeyPatch
+    client: Client, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Readiness is a 503 problem document without the database error."""
     refused = OperationalError("connection refused")
@@ -129,17 +172,17 @@ def test_readiness_is_unavailable_when_the_database_fails(
 
     monkeypatch.setattr(connections["default"], "cursor", refuse)
     response = client.get("/health/ready")
-    assert response.status_code == HTTPStatus.SERVICE_UNAVAILABLE
-    assert response["Content-Type"] == _PROBLEM
-    assert response["Cache-Control"] == "no-store"
+    _assert_problem(response, HTTPStatus.SERVICE_UNAVAILABLE, caplog)
     assert "refused" not in response.content.decode()
 
 
-def test_unknown_route_returns_problem_json_without_the_path(client: Client) -> None:
+def test_unknown_route_returns_problem_json_without_the_path(
+    client: Client, caplog: pytest.LogCaptureFixture
+) -> None:
     """Unknown routes use the JSON 404 handler and never echo the path."""
     response = client.get("/api/v1/missing-secret-path", secure=True)
-    assert response.status_code == HTTPStatus.NOT_FOUND
-    assert response["Content-Type"] == _PROBLEM
+    body = _assert_problem(response, HTTPStatus.NOT_FOUND, caplog)
+    assert body["code"] == "not_found"
     assert "missing-secret-path" not in response.content.decode()
 
 

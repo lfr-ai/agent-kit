@@ -13,8 +13,10 @@ generic 500 responses. An outer wrapper can answer without entering the stack;
 see [CORS placement](#cors-placement).
 
 - The runtime keeps exactly one inbound `X-Request-ID` value when it is 1 to 128
-  characters from `A-Z a-z 0-9 . _ : + / = -`. A missing, repeated, oversized
-  or malformed value is replaced with a new UUID4 and is never echoed or logged.
+  characters from `A-Z a-z 0-9 . _ : + / = -` and holds no CPR-shaped token
+  (six digits, optional hyphen, four digits, not inside a longer word). A
+  missing, repeated, oversized, malformed or CPR-bearing value is replaced with
+  a new UUID4 and is never echoed or logged.
 - `current_request_id()` returns the ID for the running request and `None`
   outside one. The value lives in a context variable, so tasks started during
   the request inherit it.
@@ -51,9 +53,9 @@ include raw paths and query strings.
 
 A handled failure (for example a 404 or 429) writes two records on purpose:
 `runtime.problem` (`WARNING`, or `ERROR` for 5xx) attributes the failure with
-`problem_code`, `instance` (the `urn:uuid` returned in the response body) and
-`failure_reason`, while `runtime.http_request` is the access summary every
-request gets. Count requests from `runtime.http_request` only; use
+`problem_code`, `instance` (the `urn:uuid` returned in the response body) and,
+when applicable, `failure_reason`, while `runtime.http_request` is the access
+summary every request gets. Count requests from `runtime.http_request` only; use
 `runtime.problem` to find why one failed. A client's `instance` joins the two
 records through `request_id` when the logging handler has the
 `RequestContextFilter` installed. Access records include it directly; non-access
@@ -284,8 +286,8 @@ RateLimit-Policy: "default";q=100;w=60
 RateLimit: "default";r=0;t=42
 
 {"type": "about:blank", "title": "Too Many Requests", "status": 429,
- "detail": "The request could not be completed.", "code": "rate_limited",
- "instance": "urn:uuid:..."}
+ "detail": "The request could not be completed.", "instance": "urn:uuid:...",
+ "code": "rate_limited"}
 ```
 
 ### Stores

@@ -32,7 +32,13 @@ Reviewed 2026-10-23. Implemented by
 
 The problem-details handler of `kit-fastapi-service` keeps `HTTPException`
 headers, so `WWW-Authenticate` survives the conversion to
-`application/problem+json`.
+`application/problem+json`; the `code` member is the status name
+(`unauthorized`, `forbidden`). Use cases raise the framework-free
+`AuthenticationRequiredError` (401, `authentication_required`, with
+`WWW-Authenticate: Bearer`) or `PermissionDeniedError` (403,
+`permission_denied`) from its `exceptions.py`; `errors.PROBLEMS` maps them.
+Each problem writes one `http.problem` log record with the same `instance`,
+never the token.
 
 ## Status semantics
 

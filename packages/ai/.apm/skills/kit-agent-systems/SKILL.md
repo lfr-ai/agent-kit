@@ -36,7 +36,9 @@ license: MIT
     a non-agent baseline, with repeated runs.
 11. Select a framework only when a needed feature outweighs its lock-in;
     keep tools and policies framework-independent. Reuse installed LlamaIndex,
-    DSPy, LangChain or LangGraph only for the measured gap; do not install all.
+    DSPy, LangChain, LangGraph or CrewAI only for the measured gap; do not
+    install all. A framework's `Requires-Python` bounds the interpreter:
+    CrewAI projects stay on Python 3.13 until a release supports 3.14.
     The evaluation owner is `kit-llm-evaluation`, not `kit-evals`.
     The asset map and adapter
     notes are in [references/guide.md](references/guide.md).

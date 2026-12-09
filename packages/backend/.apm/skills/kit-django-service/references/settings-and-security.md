@@ -1,6 +1,6 @@
 # Settings and security
 
-Reviewed 2026-11-24.
+Reviewed 2026-12-03.
 
 ## One mapping point
 
@@ -20,7 +20,7 @@ checker allows writes and flags reads.
 | `ALLOWED_HOSTS` | `APP_ALLOWED_HOSTS` (JSON list) | Exactly as configured; required outside `local`; never `*`. Empty in `local`, where `DEBUG` allows localhost only; tests set `["testserver"]` |
 | `SECURE_PROXY_SSL_HEADER` | Fixed | `("HTTP_X_FORWARDED_PROTO", "https")` only behind a proxy that overwrites the header (Container Apps ingress does) |
 | `SECURE_SSL_REDIRECT`, `SECURE_HSTS_*`, `CSRF_COOKIE_SECURE` | Stage | On outside `local` |
-| `CSRF_FAILURE_VIEW` | Fixed | `app.views.permission_denied`: JSON 403 problem instead of an HTML page |
+| `CSRF_FAILURE_VIEW` | Fixed | `app.errors.permission_denied`: JSON 403 problem instead of an HTML page |
 | `DATABASES` | `APP_POSTGRES_*` | See [database and migrations](database-and-migrations.md) |
 | `LOGGING` | Fixed | stdout; see [operations](operations.md) |
 
@@ -71,6 +71,7 @@ preloading is a domain-owner decision).
 | CSRF | `CsrfViewMiddleware` on; verified bearer-only views may use `csrf_exempt` | Cookie sessions are added: keep CSRF; add exact HTTPS `CSRF_TRUSTED_ORIGINS` only for approved cross-origin unsafe requests |
 | Cookies | `CSRF_COOKIE_SECURE` outside `local`; no session cookies | Sessions are added: `SESSION_COOKIE_SECURE`, keep `SESSION_COOKIE_HTTPONLY` and `SameSite=Lax` |
 | Request context | `X-Request-ID` plus `request_id`/`trace_id` on every record | Never needs per-view code |
+| Response defaults | `RequestContextMiddleware` adds `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'` and `Cache-Control: no-store` unless the view set them, matching the FastAPI runtime; `Referrer-Policy` stays Django's `same-origin` | A view serves cacheable or HTML content: set its own header. Admin or templates need a page policy; on Django 6.0+ prefer the built-in `SECURE_CSP` setting |
 | Static files | None for an API | Admin or templates are added: `collectstatic` at build and WhiteNoise right after `SecurityMiddleware` |
 
 Rate limiting in each worker (DRF throttles, `django-ratelimit` with a local
@@ -98,6 +99,7 @@ settings and test unsafe session requests with CSRF enforcement.
 - [Django 5.2 deployment checklist](https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/)
 - [Django 5.2 settings](https://docs.djangoproject.com/en/5.2/ref/settings/)
 - [Django security middleware](https://docs.djangoproject.com/en/5.2/ref/middleware/)
+- [Django 6.0 Content Security Policy](https://docs.djangoproject.com/en/6.0/ref/csp/)
 - [Django system check framework](https://docs.djangoproject.com/en/5.2/topics/checks/)
 - [Django CSRF protection](https://docs.djangoproject.com/en/5.2/ref/csrf/)
 - [Customizing authentication: custom user model](https://docs.djangoproject.com/en/5.2/topics/auth/customizing/#using-a-custom-user-model-when-starting-a-project)

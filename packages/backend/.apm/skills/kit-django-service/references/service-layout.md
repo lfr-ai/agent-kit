@@ -1,6 +1,6 @@
 # Django service layout
 
-Reviewed 2026-11-23.
+Reviewed 2026-12-03.
 
 Start with the project's existing Django apps, settings, URLconf, and tests.
 The tree describes the bundled API-only templates, not a requirement to
@@ -9,7 +9,8 @@ replace a working Django project or generate every optional module.
 ## Supported baseline
 
 Retain Django 5.2 LTS rather than upgrading to 6.1 just because it is newer.
-The verified security patch as of 2026-11-24 is 5.2.19 (released 2026-11-03);
+The verified security patch as of 2026-12-03 is 5.2.20 (released 2026-12-02
+with seven security fixes);
 5.2 receives security fixes through April 2028. Use the project's reviewed
 dependency-update workflow to adopt security patches; this guidance does not
 change a consumer's lockfile.
@@ -25,7 +26,10 @@ src/app/
   settings.py             # the only module mapping env to Django constants
   apps.py                 # ServiceConfig + project system checks
   urls.py                 # versioned routes and JSON error handlers
-  views.py                # thin JSON views, problem handlers, CSRF failure view
+  views.py                # thin JSON views
+  exceptions.py           # framework-free ServiceError hierarchy
+  problems.py             # problem_response: RFC 9457 body, no-store, one log
+  errors.py               # PROBLEMS mapping, error middleware, handler views
   middleware.py           # first middleware: X-Request-ID and app.access record
   health.py               # second middleware: /health/live, /health/ready
   logging.py              # request filter and JSON formatter for LOGGING
@@ -48,6 +52,8 @@ tests/
 Templates: [environment.py](../assets/environment.py.template),
 [settings.py](../assets/settings.py.template), [apps.py](../assets/apps.py.template),
 [urls.py](../assets/urls.py.template), [views.py](../assets/views.py.template),
+[exceptions.py](../assets/exceptions.py.template),
+[problems.py](../assets/problems.py.template), [errors.py](../assets/errors.py.template),
 [health.py](../assets/health.py.template), [middleware.py](../assets/middleware.py.template),
 [logging.py](../assets/logging.py.template), [wsgi.py](../assets/wsgi.py.template),
 [Entra backend](../assets/entra_postgresql_backend.py.template).
@@ -98,7 +104,7 @@ or DRF does not require new playbooks or an agent role.
 
 - [Django 5.2 settings reference](https://docs.djangoproject.com/en/5.2/ref/settings/)
 - [Django supported versions](https://www.djangoproject.com/download/)
-- [Django 5.2.19 security release](https://docs.djangoproject.com/en/5.2/releases/5.2.19/)
+- [Django 5.2.20 security release](https://docs.djangoproject.com/en/5.2/releases/5.2.20/)
 - [Django request and response objects](https://docs.djangoproject.com/en/5.2/ref/request-response/)
 - [Django 5.2 applications and initialization](https://docs.djangoproject.com/en/5.2/ref/applications/)
 - [Django 5.2 URL dispatcher](https://docs.djangoproject.com/en/5.2/topics/http/urls/)

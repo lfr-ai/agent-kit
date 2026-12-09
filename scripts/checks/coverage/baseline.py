@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Final
 from agent_kit.core.guards import is_json_object
 from agent_kit.core.primitives import NativeRuntime
 from scripts.checks.coverage.inputs import read_json, unsafe_asset
+from scripts.checks.filesystem import RunCache
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -110,7 +111,11 @@ def read_asset_index(root: Path) -> dict[str, object] | None:
 
 
 def asset_failures(
-    root: Path, assets: dict[str, object], baseline: dict[str, object]
+    root: Path,
+    assets: dict[str, object],
+    baseline: dict[str, object],
+    *,
+    cache: RunCache | None = None,
 ) -> list[str]:
     """Require matching categories and safe, present asset references.
 
@@ -118,10 +123,13 @@ def asset_failures(
         root (Path): Repository root the references must stay inside.
         assets (dict[str, object]): Asset category to decoded reference list.
         baseline (dict[str, object]): Baseline asset categories to compare against.
+        cache (RunCache | None): Run cache that resolves each path once; ``None``
+            resolves afresh.
 
     Returns:
         list[str]: One failure per category or reference that is invalid.
     """
+    run = cache or RunCache()
     failures: list[str] = []
     if set(assets) != set(baseline):
         failures.append("asset index and baseline asset categories differ")
@@ -132,7 +140,7 @@ def asset_failures(
         failures.extend(
             f"{category}: missing or unsafe asset reference"
             for relative in paths
-            if unsafe_asset(root, relative)
+            if unsafe_asset(root, relative, cache=run)
         )
     return failures
 

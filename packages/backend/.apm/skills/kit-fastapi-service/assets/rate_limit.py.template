@@ -17,6 +17,12 @@ each allow the full limit; use ``RedisRateLimitStore`` from
 optional ``RateLimit`` and ``RateLimit-Policy`` headers follow the IETF draft
 ``draft-ietf-httpapi-ratelimit-headers-11``; the draft can still change, so
 they stay behind a flag.
+
+Extend:
+    Add a route policy as a ``RouteRule`` (configured through ``RouteLimit``
+    in ``settings.py``); add a key strategy as a function of ``Scope`` like
+    ``client_address_key``; add a shared store by implementing
+    ``RateLimitStore``.
 """
 
 import logging
@@ -36,7 +42,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from shop.api.problems import problem_response
+from shop.api.problems import Problem, problem_response
 
 logger = logging.getLogger(__name__)
 
@@ -386,14 +392,15 @@ def rejection_response(verdict: RateVerdict) -> JSONResponse:
     """
     limited = verdict.outcome is RateOutcome.LIMITED
     return problem_response(
-        status=verdict.status,
-        title=verdict.status.phrase,
-        detail=(
-            "Request rate limit exceeded."
-            if limited
-            else "Request admission is temporarily unavailable."
+        Problem(
+            status=verdict.status,
+            code="rate_limited" if limited else "rate_limit_unavailable",
+            detail=(
+                "Request rate limit exceeded."
+                if limited
+                else "Request admission is temporarily unavailable."
+            ),
         ),
-        extensions={"code": "rate_limited" if limited else "rate_limit_unavailable"},
         headers=verdict.headers,
     )
 
@@ -492,10 +499,12 @@ class RateLimitRejectedError(StarletteHTTPException):
             headers (Mapping[str, str]): ``Retry-After`` and optional draft headers to
                 keep.
         """
+        limited = status is HTTPStatus.TOO_MANY_REQUESTS
+        self.code = "rate_limited" if limited else "rate_limit_unavailable"
         super().__init__(
             status_code=int(status),
             detail="Request rate limit exceeded."
-            if status is HTTPStatus.TOO_MANY_REQUESTS
+            if limited
             else "Request admission is temporarily unavailable.",
             headers=dict(headers),
         )

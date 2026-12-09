@@ -128,15 +128,7 @@ def test_ci_runs_every_hook_stage_on_all_files() -> None:
 
     assert commands == {
         "uv run --locked pre-commit run --all-files --show-diff-on-failure",
-        "uv run --locked pre-commit run --all-files --hook-stage pre-push",
     }
-    push = next(
-        step
-        for step in workflow["jobs"]["precommit"]["steps"]
-        if "--hook-stage pre-push" in step.get("run", "")
-    )
-    # Only the gate the verify matrix already runs may be skipped.
-    assert push["env"] == {"SKIP": "toolkit-static"}
     commit = next(
         step
         for step in workflow["jobs"]["precommit"]["steps"]
@@ -285,7 +277,6 @@ def test_hooks_use_commit_stages_and_bun_without_redundant_defaults() -> None:
     hooks = {hook["id"]: hook for repo in config["repos"] for hook in repo["hooks"]}
     assert all("manual" not in hook.get("stages", []) for hook in hooks.values())
     assert hooks["commitizen"]["stages"] == ["commit-msg"]
-    assert hooks["jscpd"]["entry"] == "bun run --bun jscpd"
     assert "args" not in hooks["check-added-large-files"]
     assert "args" not in hooks["no-commit-to-branch"]
     assert "args" not in hooks["yamllint"]
@@ -297,21 +288,11 @@ def test_hooks_use_commit_stages_and_bun_without_redundant_defaults() -> None:
         r"^(pyproject\.toml|uv\.lock|package\.json|bun\.lock)$"
     )
     assert "zizmor" in hooks
-    static = hooks["toolkit-static"]
-    assert static["entry"] == (
-        "uv run --locked --no-sync python scripts/verify.py static"
-    )
-    assert static["always_run"] is True
-    assert static["pass_filenames"] is False
-    assert "pre-push" in config["default_install_hook_types"]
-    repository_wide = {"toolkit-static", "jscpd"}
-    assert {
-        name for name, hook in hooks.items() if hook.get("stages") == ["pre-push"]
-    } == repository_wide
-    # Repository-wide type and import checks are covered once per push by the
-    # static gate instead of once per commit.
-    assert "ty" not in hooks
-    assert "toolkit-architecture" not in hooks
+    # Repository-wide gates run in `task verify` and CI only; commits stay
+    # file-scoped and pushes run no hooks.
+    assert config["default_install_hook_types"] == ["pre-commit", "commit-msg"]
+    assert not {"toolkit-static", "jscpd", "ty", "toolkit-architecture"} & set(hooks)
+    assert all(hook.get("stages") != ["pre-push"] for hook in hooks.values())
     assert {"types", "architecture", "pins"} <= set(verify_module._CHECKS)
 
 
@@ -473,10 +454,9 @@ def test_output_and_namespace_rules_have_no_source_exemptions() -> None:
 
 
 def test_ty_uses_the_same_configuration_in_hook_and_verifier() -> None:
-    """ty runs once per push through the static gate with ty.toml as its only config."""
+    """ty runs through the static gate with ty.toml as its only config."""
     config = load_config(str(_ROOT / ".pre-commit-config.yaml"))
     hooks = {hook["id"] for repo in config["repos"] for hook in repo["hooks"]}
-    assert "toolkit-static" in hooks
     assert "ty" not in hooks
     assert verify_module._CHECKS["types"][-2:] == ("ty", "check")
     ty = tomllib.loads((_ROOT / "ty.toml").read_text(encoding="utf-8"))
@@ -705,7 +685,7 @@ def test_full_verification_reports_every_static_gate_and_skips_tests_on_failure(
 def test_static_pseudo_gate_runs_neither_lock_nor_tests(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The pre-push hook runs the static registry without syncing or testing."""
+    """Static gates run without syncing or testing."""
     calls: list[list[str]] = []
 
     def gate(command: list[str], _env: dict[str, str]) -> _GateResult:
@@ -922,7 +902,7 @@ def test_workspace_settings_stay_discoverable_and_strict_json() -> None:
 
 
 def test_python_docstring_conventions_run_in_task_and_precommit() -> None:
-    """The pre-push static gate runs the same conventions command as the Task."""
+    """The static gate runs the same conventions command as the Task."""
     assert verify_module._CHECKS["conventions"] == (
         verify_module._PYTHON,
         "-m",

@@ -1,78 +1,107 @@
-"""Request correlation context and the RFC 9457 response builder.
+"""The one RFC 9457 problem details builder for every error response.
 
-Copy into ``src/shop/api/problems.py``. Middleware binds the request identifier;
-exception handlers and middleware rejections build every error body here, so
-the envelope has one owner. The member catalog follows the problem details
-reference of the ``kit-api-contracts`` skill.
+Copy into ``src/shop/api/problems.py``. Exception handlers and middleware
+rejections build every error body here, so the envelope and its log record have
+one owner. The request context belongs to ``shop.logging_setup``, whose filter
+adds ``request_id`` and ``trace_id`` to the problem record. The member catalog
+follows the problem details reference of the ``kit-api-contracts`` skill.
+
+Extend:
+    Pass new members through ``Problem.extensions``; add a response header to
+    ``_FIXED_HEADERS`` only when every problem must carry it.
 """
 
+import logging
 from collections.abc import Mapping
-from contextvars import ContextVar, Token
+from dataclasses import dataclass
 from http import HTTPStatus
+from types import MappingProxyType
 from typing import Final
+from uuid import uuid4
 
 from starlette.responses import JSONResponse
 
 PROBLEM_MEDIA_TYPE: Final[str] = "application/problem+json"
-REQUEST_ID_HEADER: Final[str] = "X-Request-ID"
+PROBLEM_EVENT: Final[str] = "http.problem"
+_FIXED_HEADERS = MappingProxyType({"Cache-Control": "no-store"})
+_NO_EXTENSIONS = MappingProxyType[str, object]({})
+_CORE_MEMBERS = frozenset({"type", "title", "status", "detail", "instance", "code"})
 
-_request_id: ContextVar[str | None] = ContextVar("request_id", default=None)
-
-
-def bind_request_id(request_id: str) -> Token[str | None]:
-    """Bind a request identifier to the current task; return the reset token."""
-    return _request_id.set(request_id)
+logger = logging.getLogger(__name__)
 
 
-def reset_request_id(token: Token[str | None]) -> None:
-    """Restore the identifier that was bound before ``bind_request_id``."""
-    _request_id.reset(token)
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Problem:
+    """Members of one RFC 9457 problem; response headers travel beside it.
 
+    Attributes:
+        status (HTTPStatus): HTTP status; repeated in the ``status`` member.
+        code (str): Stable snake_case code clients branch on.
+        title (str | None): Stable summary; defaults to the status phrase.
+        detail (str | None): Caller-safe explanation; generic for 5xx.
+        problem_type (str): URI identifying the problem type.
+        extensions (Mapping[str, object]): Extra caller-safe members.
+    """
 
-def current_request_id() -> str | None:
-    """Return the identifier bound to the current request, if any."""
-    return _request_id.get()
+    status: HTTPStatus
+    code: str
+    title: str | None = None
+    detail: str | None = None
+    problem_type: str = "about:blank"
+    extensions: Mapping[str, object] = _NO_EXTENSIONS
+
+    def __post_init__(self) -> None:
+        """Reject an extension that would replace a core member.
+
+        Raises:
+            ValueError: An extension would replace a core member.
+        """
+        clashes = _CORE_MEMBERS & set(self.extensions)
+        if clashes:
+            msg = f"extensions must not replace core members: {sorted(clashes)}"
+            raise ValueError(msg)
 
 
 def problem_response(
-    *,
-    status: HTTPStatus,
-    title: str,
-    problem_type: str = "about:blank",
-    detail: str | None = None,
-    extensions: Mapping[str, object] | None = None,
-    headers: Mapping[str, str] | None = None,
+    problem: Problem, *, headers: Mapping[str, str] | None = None
 ) -> JSONResponse:
-    """Build an ``application/problem+json`` response.
+    """Build an ``application/problem+json`` response and log it once.
 
     Args:
-        status (HTTPStatus): HTTP status; repeated in the ``status`` member.
-        title (str): Stable summary of the problem type.
-        problem_type (str): URI identifying the problem type.
-        detail (str | None): Occurrence-specific, caller-safe explanation.
-        extensions (Mapping[str, object] | None): Extra members such as ``errors`` or
-            ``code``.
+        problem (Problem): Members of the response body.
         headers (Mapping[str, str] | None): Response headers to keep, such as
-            ``WWW-Authenticate``.
+            ``WWW-Authenticate`` or ``Retry-After``.
 
     Returns:
-        A JSON response whose ``instance`` names the request identifier.
+        JSONResponse: The problem with a fresh ``urn:uuid`` ``instance``.
     """
+    status, code = problem.status, problem.code
+    instance = f"urn:uuid:{uuid4()}"
     body: dict[str, object] = {
-        "type": problem_type,
-        "title": title,
+        "type": problem.problem_type,
+        "title": problem.title or status.phrase,
         "status": int(status),
     }
-    if detail is not None:
-        body["detail"] = detail
-    request_id = current_request_id()
-    if request_id is not None:
-        body["instance"] = f"urn:request:{request_id}"
-    if extensions:
-        body.update(extensions)
+    if problem.detail is not None:
+        body["detail"] = problem.detail
+    body |= {"instance": instance, "code": code, **problem.extensions}
+    logger.log(
+        logging.ERROR
+        if status >= HTTPStatus.INTERNAL_SERVER_ERROR
+        else logging.WARNING,
+        "problem %d %s",
+        int(status),
+        code,
+        extra={
+            "event": PROBLEM_EVENT,
+            "http_status": int(status),
+            "problem_code": code,
+            "instance": instance,
+        },
+    )
     return JSONResponse(
         body,
         status_code=int(status),
         media_type=PROBLEM_MEDIA_TYPE,
-        headers=dict(headers or {}),
+        headers={**(headers or {}), **_FIXED_HEADERS},
     )

@@ -1,9 +1,13 @@
-"""Pure ASGI middleware for correlation, access logs, headers, and body limits.
+"""Pure ASGI middleware for request ids, access logs, headers, and body limits.
 
 Copy into ``src/shop/api/middleware.py``. Pure ASGI classes, unlike
 ``BaseHTTPMiddleware``, keep context variables, streaming responses, and
 background tasks intact. ``create_app`` in ``app.py`` installs them in a fixed
 order; see the middleware reference of the ``kit-fastapi-service`` skill.
+
+Extend:
+    Add one pure ASGI class here and one ``add_middleware`` call in ``app.py``;
+    read the request id through ``shop.logging_setup``, never a new variable.
 """
 
 import logging
@@ -11,17 +15,21 @@ import re
 import time
 import uuid
 from http import HTTPStatus
+from typing import Final
 
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.exceptions import HTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from shop.api.problems import (
-    REQUEST_ID_HEADER,
-    bind_request_id,
-    current_request_id,
-    problem_response,
-    reset_request_id,
+from shop.api.problems import Problem, problem_response
+from shop.core.personal_data import contains_cpr
+from shop.logging_setup import bind_request_id
+
+REQUEST_ID_HEADER: Final[str] = "X-Request-ID"
+_BODY_TOO_LARGE = Problem(
+    status=HTTPStatus.CONTENT_TOO_LARGE,
+    code="content_too_large",
+    detail="Request body exceeds the configured limit.",
 )
 
 access_logger = logging.getLogger("shop.access")
@@ -50,19 +58,18 @@ class RequestIdMiddleware:
             return
         incoming = Headers(scope=scope).get(REQUEST_ID_HEADER, "")
         request_id = (
-            incoming if _REQUEST_ID_PATTERN.fullmatch(incoming) else uuid.uuid4().hex
+            incoming
+            if _REQUEST_ID_PATTERN.fullmatch(incoming) and not contains_cpr(incoming)
+            else uuid.uuid4().hex
         )
-        token = bind_request_id(request_id)
 
         async def send_with_id(message: Message) -> None:
             if message["type"] == "http.response.start":
                 MutableHeaders(scope=message)[REQUEST_ID_HEADER] = request_id
             await send(message)
 
-        try:
+        with bind_request_id(request_id):
             await self._app(scope, receive, send_with_id)
-        finally:
-            reset_request_id(token)
 
 
 class AccessLogMiddleware:
@@ -109,7 +116,7 @@ def _log_access(
     """Emit one access record; the raw query string may carry secrets.
 
     The server logs the traceback of a failure; this record adds only the
-    exception type so the request identifier joins both.
+    exception type, and the logging filter adds the request id that joins both.
 
     Args:
         scope (Scope): HTTP scope supplying the method and path, never the query.
@@ -128,7 +135,7 @@ def _log_access(
         duration_ms,
         "" if failure is None else f" failed with {failure}",
         extra={
-            "request_id": current_request_id(),
+            "event": "http.request",
             "http_method": scope["method"],
             "http_path": scope["path"],
             "http_status": status_code,
@@ -221,11 +228,7 @@ class BodySizeLimitMiddleware:
             return
         declared = Headers(scope=scope).get("content-length", "")
         if declared.isascii() and declared.isdigit() and int(declared) > self._max:
-            response = problem_response(
-                status=HTTPStatus.CONTENT_TOO_LARGE,
-                title=HTTPStatus.CONTENT_TOO_LARGE.phrase,
-                detail="Request body exceeds the configured limit.",
-            )
+            response = problem_response(_BODY_TOO_LARGE)
             await response(scope, receive, send)
             return
         received = 0
@@ -251,9 +254,5 @@ class BodySizeLimitMiddleware:
         except RequestBodyTooLargeError:
             if started:
                 raise
-            response = problem_response(
-                status=HTTPStatus.CONTENT_TOO_LARGE,
-                title=HTTPStatus.CONTENT_TOO_LARGE.phrase,
-                detail="Request body exceeds the configured limit.",
-            )
+            response = problem_response(_BODY_TOO_LARGE)
             await response(scope, receive, send)

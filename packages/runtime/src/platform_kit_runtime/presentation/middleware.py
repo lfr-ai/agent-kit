@@ -54,12 +54,8 @@ def is_health_request(scope: Scope) -> bool:
     return path.removeprefix(root_path) in HEALTH_PATHS
 
 
-class RequestCorrelationMiddleware:
-    """Bind a request ID for each HTTP or WebSocket scope; echo it on responses.
-
-    One valid inbound ``X-Request-ID`` is kept; missing, repeated, oversized or
-    malformed values are replaced with a UUID4, never echoed or logged.
-    """
+class _WrappingMiddleware:
+    """Hold the inner app for a pure ASGI middleware."""
 
     def __init__(self, app: ASGIApp, /) -> None:
         """Wrap ``app``; positional to match the ASGI middleware factory shape.
@@ -68,6 +64,14 @@ class RequestCorrelationMiddleware:
             app (ASGIApp): Inner application.
         """
         self.app = app
+
+
+class RequestCorrelationMiddleware(_WrappingMiddleware):
+    """Bind a request ID for each HTTP or WebSocket scope; echo it on responses.
+
+    One valid inbound ``X-Request-ID`` is kept; missing, repeated, oversized or
+    malformed values are replaced with a UUID4, never echoed or logged.
+    """
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         """Run the inner app with the request ID bound in a context variable.
@@ -94,7 +98,7 @@ class RequestCorrelationMiddleware:
             await self.app(scope, receive, send_with_id)
 
 
-class AccessLogMiddleware:
+class AccessLogMiddleware(_WrappingMiddleware):
     """Emit one structured record per HTTP request on ``platform_kit_runtime.access``.
 
     Records hold the method, route template, status, duration and request ID.
@@ -102,14 +106,6 @@ class AccessLogMiddleware:
     logged. Health routes log at ``DEBUG``, other requests at ``INFO``.
     Cancelled requests are not logged.
     """
-
-    def __init__(self, app: ASGIApp, /) -> None:
-        """Wrap ``app``; positional to match the ASGI middleware factory shape.
-
-        Args:
-            app (ASGIApp): Inner application.
-        """
-        self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         """Run the inner app, then log its outcome; exceptions propagate.
@@ -140,20 +136,12 @@ class AccessLogMiddleware:
         _log_access(scope=scope, status=status, started=started)
 
 
-class SecurityHeadersMiddleware:
+class SecurityHeadersMiddleware(_WrappingMiddleware):
     """Add ``SECURITY_HEADERS`` to every HTTP response unless already set.
 
     A route that sets one of these headers, for example a cacheable response
     or an HTML page with its own policy, keeps its value.
     """
-
-    def __init__(self, app: ASGIApp, /) -> None:
-        """Wrap ``app``; positional to match the ASGI middleware factory shape.
-
-        Args:
-            app (ASGIApp): Inner application.
-        """
-        self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         """Run the inner app and add missing headers to its response start.

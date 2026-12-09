@@ -6,6 +6,7 @@ import re
 import runpy
 
 import pytest
+from tests.unit.repo_guards import skill_docs
 import yaml
 
 _ROOT = Path(__file__).resolve().parents[3]
@@ -14,34 +15,8 @@ _SKILL = _BACKEND / "skills/kit-caching"
 _ASSETS = _SKILL / "assets"
 _INSTRUCTION = _BACKEND / "instructions/kit-cache-usage.instructions.md"
 _CHECKER = runpy.run_path(str(_ASSETS / "check_cache_usage.py"))
-_LINK = re.compile(r"\]\(([^)\s#]+)")
 _VERIFIED = "Verified as of 2026-10-27"
 _MAX_DESCRIPTION = 110
-
-
-def _frontmatter(path: Path) -> tuple[dict[str, str], str]:
-    _, header, body = path.read_text(encoding="utf-8").split("---\n", 2)
-    metadata = yaml.safe_load(header)
-    assert isinstance(metadata, dict)
-    return {str(key): str(value) for key, value in metadata.items()}, body
-
-
-def _reachable(skill: Path) -> set[Path]:
-    pending = [skill / "SKILL.md"]
-    seen: set[Path] = set()
-    while pending:
-        path = pending.pop().resolve()
-        if path in seen or not path.is_file():
-            continue
-        seen.add(path)
-        if path.suffix == ".md":
-            text = path.read_text(encoding="utf-8")
-            pending.extend(
-                path.parent / target
-                for target in _LINK.findall(text)
-                if "://" not in target
-            )
-    return seen
 
 
 def _run(paths: list[str], *extra: str) -> int:
@@ -63,7 +38,7 @@ def _write(root: Path, relative: str, source: str) -> Path:
 
 
 def test_skill_metadata_and_procedure_shape() -> None:
-    metadata, body = _frontmatter(_SKILL / "SKILL.md")
+    metadata, body = skill_docs.frontmatter(_SKILL / "SKILL.md")
 
     assert set(metadata) == {"name", "description", "license"}
     assert metadata["name"] == "kit-caching"
@@ -84,7 +59,7 @@ def test_every_resource_is_linked_and_stays_inside_the_skill() -> None:
         for path in (_SKILL / folder).rglob("*")
         if path.is_file() and "__pycache__" not in path.parts
     }
-    reachable = _reachable(_SKILL)
+    reachable = skill_docs.reachable(_SKILL)
 
     assert resources
     assert resources <= reachable
@@ -104,7 +79,7 @@ def test_references_cite_dated_official_sources(reference: Path) -> None:
 
 def test_cross_skill_references_are_by_name_only() -> None:
     for document in [_SKILL / "SKILL.md", *(_SKILL / "references").glob("*.md")]:
-        for target in _LINK.findall(document.read_text(encoding="utf-8")):
+        for target in skill_docs.LINK.findall(document.read_text(encoding="utf-8")):
             if "://" not in target:
                 assert (
                     (document.parent / target)
@@ -174,7 +149,7 @@ def test_cache_aside_template_documents_every_reported_event() -> None:
 
 
 def test_instruction_is_short_scoped_and_names_the_skill() -> None:
-    metadata, body = _frontmatter(_INSTRUCTION)
+    metadata, body = skill_docs.frontmatter(_INSTRUCTION)
     bullets = [line for line in body.splitlines() if line.startswith("- ")]
 
     assert set(metadata) == {"description", "applyTo"}

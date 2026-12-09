@@ -20,5 +20,7 @@ applyTo: "**/openapi*.json,**/openapi*.yaml,**/openapi*.yml,**/asyncapi*.json,**
 - Additions are compatible; removing or renaming fields, tightening validation, or changing types or status codes is
   breaking and needs a new version or a deprecation period.
 - In GraphQL, deprecate fields with `@deprecated(reason: ...)` before removal and prefer nullable additions.
-- Lint contracts with the project's configured linter and diff against the last released contract before merging.
+- Lint contracts with the project's configured linter (for OpenAPI, Redocly CLI: `redocly lint` with a committed
+  `redocly.yaml` that extends `recommended`) run at a pinned version, and diff against the last released contract
+  before merging.
 - Use the `kit-api-contracts` skill for contract design and compatibility review.

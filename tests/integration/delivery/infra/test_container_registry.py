@@ -3,20 +3,17 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 import re
 from typing import TYPE_CHECKING, Final
 
 import pytest
-from tests.integration.delivery.infra import iac
+from tests.integration.delivery.infra import guards, iac
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
-    import subprocess
+    from pathlib import Path
 
-SOURCE: Final[Path] = (
-    Path(__file__).resolve().parents[4] / "packages/delivery/infra/container-registry"
-)
+SOURCE: Final[Path] = iac.composition("container-registry")
 # The pinned AzAPI provider starts slowly; one mocked test run can take minutes.
 TIMEOUT_SECONDS: Final[int] = 900
 NAME_LENGTH: Final[tuple[int, int]] = (5, 50)
@@ -25,20 +22,8 @@ PRINCIPAL: Final[str] = "00000000-0000-0000-0000-000000000000"
 PUSHER: Final[str] = "11111111-1111-1111-1111-111111111111"
 ACR_PULL_ROLE: Final[str] = "7f951dda-4ed3-4680-a7ca-43fe172d538d"
 ACR_PUSH_ROLE: Final[str] = "8311e382-0749-4cb8-b61a-304f252e45ec"
-NETWORK_GROUP: Final[str] = (
-    "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/network"
-)
-SUBNET: Final[str] = (
-    f"{NETWORK_GROUP}/providers/Microsoft.Network/virtualNetworks/example/"
-    "subnets/registry"
-)
-ZONE: Final[str] = (
-    f"{NETWORK_GROUP}/providers/Microsoft.Network/privateDnsZones/privatelink.azurecr.io"
-)
-WORKSPACE: Final[str] = (
-    "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/monitoring"
-    "/providers/Microsoft.OperationalInsights/workspaces/example"
-)
+SUBNET: Final[str] = guards.subnet("registry")
+ZONE: Final[str] = guards.zone("privatelink.azurecr.io")
 MESSAGES: Final[dict[str, str]] = {
     "sku": "Staging, production and privateEndpoint require sku Premium.",
     "sku_public": (
@@ -77,12 +62,8 @@ RESTATED_DEFAULTS: Final[tuple[str, ...]] = (
 )
 _PRIVATE = (SUBNET, ZONE)
 _RANGES = ["203.0.113.0/24"]
-_GUARDED_STAGES = ("staging", "prod")
 # stage, sku, has private endpoint, allow public access, has IP ranges, error
 _SkuCase = tuple[str, str, bool, bool, bool, str | None]
-_WorkspaceCase = tuple[str, str | None, str | None]
-_NetworkCase = tuple[str, tuple[str, str] | None, str | None]
-_PublicCase = tuple[str, tuple[str, str] | None, bool, list[str], str | None]
 # Shared positive/negative tables drive both the Bicep and Terraform guards.
 SKU_CASES: Final[tuple[_SkuCase, ...]] = (
     ("dev", "Basic", False, True, False, None),
@@ -100,42 +81,13 @@ SKU_CASES: Final[tuple[_SkuCase, ...]] = (
     ("dev", "Basic", False, False, False, "sku_public"),
     ("test", "Standard", False, True, True, "sku_public"),
 )
-NETWORK_CASES: Final[tuple[_NetworkCase, ...]] = (
-    ("dev", None, None),
-    ("test", _PRIVATE, None),
-    ("staging", _PRIVATE, None),
-    ("prod", _PRIVATE, None),
-    ("prod", None, "prod_network"),
-    ("staging", None, "prod_network"),
-    ("dev", (SUBNET, ZONE.replace("azurecr", "AzureCR")), "network"),
-    ("dev", (SUBNET, ZONE.replace("azurecr.io", "vaultcore.azure.net")), "network"),
-    ("dev", (SUBNET, f"{ZONE}/extra"), "network"),
-    ("test", (SUBNET, ""), "network"),
-    ("dev", (SUBNET.replace("/subnets/", "/subnet/"), ZONE), "network"),
-    ("dev", (SUBNET.rsplit("/subnets/", 1)[0], ZONE), "network"),
+NETWORK_CASES: Final[guards.NetworkCases] = guards.network_cases(
+    _PRIVATE,
+    ZONE.replace("azurecr", "AzureCR"),
+    ZONE.replace("azurecr.io", "vaultcore.azure.net"),
+    empty_zone_stage="test",
 )
-PUBLIC_CASES: Final[tuple[_PublicCase, ...]] = (
-    ("dev", None, False, [], None),
-    ("test", None, True, [], None),
-    ("dev", None, True, ["203.0.113.0/24", "198.51.100.7"], None),
-    ("prod", _PRIVATE, True, [], "public_stage"),
-    ("staging", _PRIVATE, True, [], "public_stage"),
-    ("dev", _PRIVATE, True, [], "public_stage"),
-    ("dev", None, False, ["203.0.113.0/24"], "ranges_need_public"),
-    ("dev", None, True, ["203.0.113"], "ip_range"),
-    ("test", None, True, ["203.0.113.0/"], "ip_range"),
-    ("dev", None, True, ["2001:db8::/32"], "ip_range"),
-)
-WORKSPACE_CASES: Final[tuple[_WorkspaceCase, ...]] = (
-    ("dev", None, None),
-    ("test", WORKSPACE, None),
-    ("staging", WORKSPACE, None),
-    ("prod", WORKSPACE, None),
-    ("prod", None, "prod_workspace"),
-    ("staging", None, "prod_workspace"),
-    ("dev", "", "workspace_empty"),
-    ("prod", "", "workspace_empty"),
-)
+PUBLIC_CASES: Final[guards.PublicCases] = guards.public_cases(_PRIVATE)
 # Bicep uses native decorators and types; Terraform uses validation blocks.
 NATIVE_TERRAFORM_CASES: Final[tuple[tuple[dict[str, object], str | None], ...]] = (
     ({"name": "a" * NAME_LENGTH[0]}, None),
@@ -155,16 +107,7 @@ NATIVE_TERRAFORM_CASES: Final[tuple[tuple[dict[str, object], str | None], ...]] 
 )
 
 
-def _run(name: str, workdir: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
-    return iac.run(name, workdir, *arguments, timeout=TIMEOUT_SECONDS)
-
-
-def _bicep_public(case: _PublicCase) -> str:
-    stage, network, allow, ranges, _ = case
-    return (
-        f"requirePublicAccess('{stage}', {str(network is not None).lower()}, "
-        f"{str(allow).lower()}, {ranges!r})"
-    )
+_run: Final[iac.Run] = iac.runner(TIMEOUT_SECONDS)
 
 
 def _bicep_sku(case: _SkuCase) -> str:
@@ -173,38 +116,17 @@ def _bicep_sku(case: _SkuCase) -> str:
     return f"requireSku('{stage}', '{sku}', {flags})"
 
 
-def _bicep_string(value: str | None) -> str:
-    return "null" if value is None else f"'{value}'"
-
-
-def _bicep_cases() -> list[tuple[str, str | None]]:
+def _bicep_cases() -> list[iac.Case]:
     return [
         *((_bicep_sku(case), case[-1]) for case in SKU_CASES),
-        *(
-            (f"requirePrivateEndpoint('{stage}', {iac.bicep_network(network)})", error)
-            for stage, network, error in NETWORK_CASES
-        ),
-        *((_bicep_public(case), case[-1]) for case in PUBLIC_CASES),
-        *(
-            (f"requireWorkspace('{stage}', {_bicep_string(workspace)})", error)
-            for stage, workspace, error in WORKSPACE_CASES
-        ),
+        *guards.bicep_cases(NETWORK_CASES, PUBLIC_CASES, render=iac.bicep_network),
     ]
 
 
-def _public_variable(error: str | None) -> str | None:
-    if error is None:
-        return None
-    if error == "public_stage":
-        return "allow_public_network_access"
-    return "allowed_ip_ranges"
-
-
-def _terraform_cases() -> list[tuple[Mapping[str, object], str | None]]:
+def _terraform_cases() -> list[iac.VariableCase]:
     # Other inputs are added so only one guard fails; Premium allows private access.
     private = {"private_endpoint": iac.terraform_network(_PRIVATE)}
-    premium = {"sku": "Premium"}
-    diagnostics = {"log_analytics_workspace_id": WORKSPACE}
+    diagnostics = {"log_analytics_workspace_id": guards.WORKSPACE}
     return [
         *(
             (
@@ -215,42 +137,17 @@ def _terraform_cases() -> list[tuple[Mapping[str, object], str | None]]:
                     "allowed_ip_ranges": _RANGES if ranges else [],
                 }
                 | (private if has_private else {})
-                | (diagnostics if stage in _GUARDED_STAGES else {}),
+                | (diagnostics if stage in guards.GUARDED_STAGES else {}),
                 error and "sku",
             )
             for stage, sku, has_private, allow, ranges, error in SKU_CASES
         ),
-        *(
-            (
-                {"stage": stage, "private_endpoint": iac.terraform_network(network)}
-                | premium
-                | (diagnostics if stage in _GUARDED_STAGES else {}),
-                error and "private_endpoint",
-            )
-            for stage, network, error in NETWORK_CASES
-        ),
-        *(
-            (
-                {
-                    "stage": stage,
-                    "private_endpoint": iac.terraform_network(network),
-                    "allow_public_network_access": allow,
-                    "allowed_ip_ranges": ranges,
-                }
-                | premium
-                | (diagnostics if stage in _GUARDED_STAGES else {}),
-                _public_variable(error),
-            )
-            for stage, network, allow, ranges, error in PUBLIC_CASES
-        ),
-        *(
-            (
-                {"stage": stage, "log_analytics_workspace_id": workspace}
-                | premium
-                | (private if stage in _GUARDED_STAGES else {}),
-                error and "log_analytics_workspace_id",
-            )
-            for stage, workspace, error in WORKSPACE_CASES
+        *guards.terraform_cases(
+            NETWORK_CASES,
+            PUBLIC_CASES,
+            private=_PRIVATE,
+            render=iac.terraform_network,
+            common={"sku": "Premium"},
         ),
         # The baseline is Basic, which needs the explicit public opt-in.
         *(
@@ -322,17 +219,9 @@ def _assert_inputs(
     for principal in ("pullPrincipalId", "pushPrincipalId"):
         assert parameters[principal]["minLength"] == PRINCIPAL_LENGTH
         assert parameters[principal]["maxLength"] == PRINCIPAL_LENGTH
-    assert parameters["stage"]["allowedValues"] == ["dev", "test", "staging", "prod"]
     assert parameters["pushPrincipalId"]["nullable"] is True
     assert parameters["sku"]["defaultValue"] == "Basic"
-    assert parameters["privateEndpoint"]["nullable"] is True
-    assert parameters["allowPublicNetworkAccess"]["defaultValue"] is False
-    assert parameters["allowedIpRanges"]["defaultValue"] == []
-    # Omitted means no diagnostics; an empty string is rejected, never "absent".
-    workspace_parameter = parameters["logAnalyticsWorkspaceId"]
-    assert workspace_parameter["nullable"] is True
-    assert workspace_parameter["minLength"] == 1
-    assert "defaultValue" not in workspace_parameter
+    guards.assert_guarded_parameters(parameters)
     # Guards stay in the template, so a direct deployment fails ARM validation too.
     assert iac.guarded(variables) == {
         "network",
@@ -344,8 +233,7 @@ def _assert_inputs(
 
 def test_bicep_format_lint_build_and_examples(relocated: Path) -> None:
     folder = relocated / "bicep"
-    iac.assert_bicep_clean(folder, _run)
-    template = json.loads(iac.build_bicep(folder, _run))
+    template = json.loads(iac.clean_build(folder, _run))
     resources = template["resources"]
     by_type = {resource["type"]: resource for resource in resources.values()}
     # Two role assignments share one type; every other type appears once.
@@ -374,23 +262,19 @@ def test_bicep_format_lint_build_and_examples(relocated: Path) -> None:
         "createObject('retentionPolicy', createObject('status', 'enabled')))"
     ) in properties
     _assert_roles(resources, template["variables"])
-    endpoint = by_type["Microsoft.Network/privateEndpoints"]
-    connection = endpoint["properties"]["privateLinkServiceConnections"][0]
-    assert connection["properties"]["groupIds"] == ["registry"]
-    diagnostics = by_type["Microsoft.Insights/diagnosticSettings"]
-    assert diagnostics["condition"] == (
-        "[not(equals(variables('workspaceId'), null()))]"
+    guards.assert_endpoint_group(
+        by_type["Microsoft.Network/privateEndpoints"], "registry"
     )
-    assert diagnostics["properties"] == {
-        "workspaceId": "[variables('workspaceId')]",
-        "logs": [
-            {"category": "ContainerRegistryLoginEvents", "enabled": True},
-            {"category": "ContainerRegistryRepositoryEvents", "enabled": True},
-        ],
-    }
-    lock = by_type["Microsoft.Authorization/locks"]
-    assert lock["properties"] == {"level": "CanNotDelete"}
-    assert lock["condition"] == "[equals(parameters('stage'), 'prod')]"
+    guards.assert_diagnostics(
+        by_type["Microsoft.Insights/diagnosticSettings"],
+        {
+            "logs": [
+                {"category": "ContainerRegistryLoginEvents", "enabled": True},
+                {"category": "ContainerRegistryRepositoryEvents", "enabled": True},
+            ]
+        },
+    )
+    guards.assert_production_lock(by_type["Microsoft.Authorization/locks"])
     assert set(template["outputs"]) == {"registryResourceId", "loginServer"}
     _assert_inputs(template["parameters"], template["variables"])
     iac.build_examples(folder, _run)
@@ -400,16 +284,8 @@ def test_bicep_format_lint_build_and_examples(relocated: Path) -> None:
     ("pattern", "replacement", "error"),
     [
         (r"param sku = 'Premium'", "param sku = 'Standard'", "sku"),
-        (
-            r"param privateEndpoint = \{.*?\n\}",
-            "param privateEndpoint = null",
-            "prod_network",
-        ),
-        (
-            r"param logAnalyticsWorkspaceId = '[^']*'",
-            "param logAnalyticsWorkspaceId = null",
-            "prod_workspace",
-        ),
+        guards.PROD_NETWORK_EXAMPLE,
+        guards.PROD_WORKSPACE_EXAMPLE,
         (r"privatelink\.azurecr\.io'", "privatelink.vaultcore.azure.net'", "network"),
     ],
 )
@@ -434,23 +310,21 @@ def test_bicep_guards_accept_and_reject_shared_cases(relocated: Path) -> None:
 
 
 def test_terraform_sources_are_canonically_formatted(relocated: Path) -> None:
-    iac.ok(_run("terraform", relocated / "terraform", "fmt", "-check", "-recursive"))
+    iac.assert_terraform_formatted(relocated / "terraform", _run)
 
 
 def test_terraform_variable_contract_without_provider(tmp_path: Path) -> None:
     baseline = {
-        "resource_group_id": NETWORK_GROUP,
+        "resource_group_id": guards.NETWORK_GROUP,
         "location": "westeurope",
         "name": "sampledevacr",
         "stage": "dev",
         "pull_principal_id": PRINCIPAL,
     }
-    variables = SOURCE / "terraform/variables.tf"
-    cases = _terraform_cases()
-    iac.assert_variable_contract(tmp_path, variables, _run, baseline, cases)
+    iac.assert_variable_contract(
+        tmp_path, SOURCE / "terraform/variables.tf", _run, baseline, _terraform_cases()
+    )
 
 
 def test_terraform_full_validation_and_mock_plans(relocated: Path) -> None:
-    folder = relocated / "terraform"
-    iac.init_from_mirror(folder, _run)
-    iac.mock_plans(folder, _run)
+    iac.mirror_plans(relocated / "terraform", _run)

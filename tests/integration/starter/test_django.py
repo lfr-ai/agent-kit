@@ -16,7 +16,7 @@ from scripts.checks.conventions import CHECKER
 from tests.integration.starter.rendering import Renders
 import yaml
 
-_COMMIT = "1234567890abcdef1234567890abcdef12345678"
+_COMMIT = "1234567890abcdef1234567890abcdef12345678"  # pragma: allowlist secret - synthetic commit SHA
 _ROOT = Path(__file__).resolve().parents[3]
 _PINS = runpy.run_path(
     str(_ROOT / "packages/shared/.apm/skills/kit-verify-change/assets/check_pins.py")
@@ -32,12 +32,14 @@ _SOURCES = {
     "src/app/__init__.py",
     "src/app/apps.py",
     "src/app/environment.py",
+    "src/app/errors.py",
+    "src/app/exceptions.py",
     "src/app/health.py",
     "src/app/logging.py",
     "src/app/middleware.py",
+    "src/app/problems.py",
     "src/app/settings.py",
     "src/app/urls.py",
-    "src/app/views.py",
     "src/app/wsgi.py",
     "tests/settings.py",
     "tests/test_checks.py",
@@ -45,6 +47,7 @@ _SOURCES = {
     "tests/test_health.py",
 }
 _FASTAPI_ONLY = {
+    "redocly.yaml",
     "src/app/main.py",
     "src/app/logging.py",
     "tests/conftest.py",
@@ -232,7 +235,8 @@ def test_django_logging_drops_client_input_from_security_records(
     assert isinstance(logging, dict)
     loggers = logging["loggers"]
     assert loggers["django.security"] == {"level": "CRITICAL"}
-    assert loggers["django.request"] == {"level": "ERROR"}
+    # app.problems logs each error response once; django.request would repeat it.
+    assert loggers["django.request"] == {"level": "CRITICAL"}
 
 
 def test_django_image_serves_wsgi_with_gunicorn(django: Path) -> None:
@@ -459,8 +463,11 @@ def test_django_postgresql_readiness_recovers_without_weakening_error_headers(
 
         assert failed.status_code == 503
         assert failed["Content-Type"] == "application/problem+json"
-        assert failed.json() == {
+        problem = failed.json()
+        assert problem.pop("instance").startswith("urn:uuid:")
+        assert problem == {
             "type": "about:blank", "title": "Service Unavailable", "status": 503,
+            "code": "service_unavailable",
         }
         assert failed["X-Request-ID"] == "offline-postgres"
         assert failed["Cache-Control"] == "no-store"

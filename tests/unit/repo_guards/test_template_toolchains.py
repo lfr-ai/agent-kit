@@ -30,7 +30,11 @@ _LOCAL_ROOTS = frozenset(
     }
 )
 # Skills whose templates build on another skill's example code.
-_COMPANIONS = {"kit-test-first": ("kit-hexagonal-architecture",)}
+_COMPANIONS = {
+    "kit-test-first": ("kit-hexagonal-architecture",),
+    # FastAPI services reuse the logging and personal-data modules of the Python service.
+    "kit-fastapi-service": ("kit-python-service",),
+}
 # Consumer-owned modules that templates import but deliberately do not ship.
 _CONSUMER_MODULES = frozenset({"shop.infrastructure.database"})
 _DESTINATION = re.compile(

@@ -36,7 +36,7 @@ Claude Code and the VS Code Local harness (`--runtime claude` or `--runtime vsco
   "hookSpecificOutput": {
     "hookEventName": "PreToolUse",
     "permissionDecision": "deny",
-    "permissionDecisionReason": "tool-guard deny: force-push: ..."
+    "permissionDecisionReason": "tool-guard deny: git-readonly: ..."
   }
 }
 ```
@@ -65,7 +65,12 @@ favor of the Copilot harness.
 | `0` without output | Normal permission flow | Normal permission flow | Default behavior |
 | `2` with stderr | Blocks; stderr goes to the model | Blocks; stderr goes to the model | Denies the call |
 | Crash or other code | Non-blocking unless `onFailure: "block"`; valid JSON can still decide on other exit codes | Warning, continues | Denies the call |
-| Timeout | Non-blocking unless `onFailure: "block"` | Not documented as blocking | Always fail-open |
+| Timeout | Non-blocking unless `onFailure: "block"` | Not documented as blocking | CLI fails open; the VS Code Copilot harness was observed to report "hook errored" and deny every call |
+
+Set every guard's timeout to 30 seconds (Copilot's `timeoutSec` maximum) and
+keep the script fast: standard library only and no heavy imports. Time one call
+after each change. A guard that occasionally exceeds its timeout in VS Code
+blocks the whole session, not one command.
 
 ## Registering the hook
 
@@ -97,8 +102,9 @@ are for an additional consumer-owned policy. Activate them only with their own t
 1. `python .agents/hooks/tool_guard.py check-policy .agents/hooks/tool_guard_policy.json`
 2. Pipe a synthetic payload of each shape into the `hook` subcommand and compare the
    output with the tables above.
-3. In each runtime, run one harmless command, one `ask` command, and one `deny`
-   command in a disposable repository. Record host version and shown reason.
+3. In each runtime, run one harmless command, one non-Git `ask` command (for
+   example `npm publish`), and one denied Git mutation (for example `git push`)
+   in a disposable repository. Record host version and shown reason.
 4. Rename the policy temporarily to confirm the failure path blocks as configured.
 
 ## Sources

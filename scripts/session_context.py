@@ -1,8 +1,11 @@
 """Emit bounded, advisory workspace context for native session-start hooks."""
 
 import argparse
+from collections.abc import Mapping
 from enum import StrEnum, auto, unique
 import json
+import os
+from pathlib import Path
 import sys
 
 from agent_kit.core.errors import InputTypeError
@@ -13,6 +16,24 @@ _HOOK_EVENT = "SessionStart"
 # The Copilot harness, Copilot CLI and VS Code also run ``.claude/settings.json``
 # hooks; their payloads carry ``timestamp``, which Claude Code's payloads lack.
 _NON_CLAUDE_FIELD = "timestamp"
+# Sync clients rescan every venv, cache and test render; on Windows that starves
+# hooks and tests. Warn once per session instead of slowing silently. Windows sets
+# these variables to the synced roots of personal and work OneDrive accounts.
+_SYNC_ROOT_VARIABLES = ("OneDrive", "OneDriveCommercial", "OneDriveConsumer")
+_SYNCED_WARNING = (
+    "Warning: this checkout is inside a OneDrive-synced folder, which makes "
+    "hooks, installs and tests slow. Tell the user to move it to a Dev Drive "
+    "(see docs/devtools.md)."
+)
+
+
+def sync_root(path: Path, env: Mapping[str, str]) -> str | None:
+    """Return the OneDrive root that contains ``path``, if any."""
+    for variable in _SYNC_ROOT_VARIABLES:
+        value = env.get(variable)
+        if value and path.is_relative_to(Path(value)):
+            return value
+    return None
 
 
 @unique
@@ -70,6 +91,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     if context.missing:
         text += f"\nMissing agent context files: {', '.join(context.missing)}."
+    if sync_root(Path(context.workspace), os.environ) is not None:
+        text += f"\n{_SYNCED_WARNING}"
     sys.stdout.write(f"{json.dumps(response(text, host=host), ensure_ascii=True)}\n")
     return 0
 

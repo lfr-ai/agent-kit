@@ -56,6 +56,53 @@ Do not mechanically replace `TypeGuard`. Check all values of the target type,
 including empty strings/containers, subclasses, and allowed extra record keys.
 Neither annotation checks that the implementation is correct.
 
+## Validate once, then narrow
+
+Parse untrusted input at the boundary into a concrete type, then let the
+checker narrow. Do not repeat `isinstance` chains, add `cast`, or insert checks
+that exist only to quiet the type checker.
+
+```python
+from typing import assert_never
+
+from pydantic import TypeAdapter
+
+_ORDERS = TypeAdapter(list[Order])
+
+
+def load_orders(raw: bytes) -> list[Order]:
+    """Decode and validate orders once at the trust boundary."""
+    return _ORDERS.validate_json(raw)
+
+
+def describe(event: Created | Cancelled) -> str:
+    """Name an event; a new union member becomes a type error."""
+    match event:
+        case Created(order_id=order_id):
+            return f"created {order_id}"
+        case Cancelled(reason=reason):
+            return f"cancelled: {reason}"
+        case _:
+            assert_never(event)
+```
+
+| Need | Prefer |
+| --- | --- |
+| Optional or union value | `is None`, `isinstance`, `match` class patterns |
+| Closed set dispatch | Enum or `Literal` + `match`, ending in `assert_never` |
+| Reusable exact check | `TypeIs[T]`; `TypeGuard[T]` only as described above |
+| Result type depends on arguments | `@overload` |
+| Fluent or factory methods | `Self` |
+| No subclassing, overriding or rebinding | `@final`, `Final` |
+| Overridden method | `@override`, so a renamed base method fails checking |
+| Injected collaborator | `Protocol` with only the methods the caller uses |
+| Distinct identifier | `NewType` |
+| Known dictionary keys | `TypedDict` with `ReadOnly`, `Required`, `NotRequired` |
+| Framework metadata | `Annotated` |
+
+Pydantic belongs only where the project already depends on it; otherwise write
+one explicit parser at the boundary.
+
 ## Callable forwarding
 
 For a transparent wrapper, `Callable[P, R]` with `ParamSpec` preserves parameter
@@ -70,4 +117,9 @@ Use overloads only for actual distinct call contracts; metadata copied by
 - [Python 3.13: TypeGuard](https://docs.python.org/3.13/library/typing.html#typing.TypeGuard)
 - [Canonical typing guide: narrowing and soundness](https://typing.python.org/en/latest/guides/type_narrowing.html)
 - [PEP 742: narrowing types with TypeIs](https://peps.python.org/pep-0742/)
+- [PEP 647: user-defined type guards](https://peps.python.org/pep-0647/)
+- [Python 3.13: assert_never](https://docs.python.org/3.13/library/typing.html#typing.assert_never)
+- [Python 3.13: override](https://docs.python.org/3.13/library/typing.html#typing.override)
+- [Python 3.13: ReadOnly](https://docs.python.org/3.13/library/typing.html#typing.ReadOnly)
+- [Pydantic: TypeAdapter](https://docs.pydantic.dev/latest/concepts/type_adapter/)
 - [Python 3.13: ParamSpec](https://docs.python.org/3.13/library/typing.html#typing.ParamSpec)

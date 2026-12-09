@@ -1,45 +1,45 @@
 """Request correlation and one sanitized access record per request.
 
-Field names match the FastAPI runtime, so one log query serves both frameworks.
+``RequestContextMiddleware`` is first in ``MIDDLEWARE``, so probe responses
+carry ``X-Request-ID`` too. The request ID is bound through
+``app.logging.bind_request_id``, the only owner of request context. Django 5.2
+has no Content-Security-Policy setting, so the API defaults of the FastAPI
+runtime are added here unless a view already set the header.
+
+Extend:
+    Add an access field to the ``extra`` mapping in ``_log_access`` and to the
+    ``app.access`` row of ``app.logging.EVENT_FIELDS``; add a default response
+    header as one ``_RESPONSE_DEFAULTS`` row.
 """
 
 import logging
-import re
 import time
 import uuid
 from collections.abc import Callable
-from contextvars import ContextVar
 from http import HTTPMethod, HTTPStatus
-from typing import Final
+from types import MappingProxyType
 
 from django.http import HttpRequest, HttpResponse, HttpResponseNotAllowed
 from django.middleware.clickjacking import XFrameOptionsMiddleware
 from django.middleware.security import SecurityMiddleware
 
-from app.views import problem
+from app.errors import http_problem
+from app.health import LIVE_PATH, READY_PATH
+from app.logging import REQUEST_ID_HEADER, bind_request_id, is_request_id
 
-REQUEST_ID_HEADER: Final[str] = "X-Request-ID"
-_REQUEST_ID_PATTERN = re.compile(r"[A-Za-z0-9._:+/=-]{1,128}")
-_REQUEST_ID_VAR = ContextVar[str | None]("request_id", default=None)
-# WSGI environ key; extension keys carry the application's own prefix.
-_REQUEST_ID_ENVIRON = "app.request_id"
-_HEALTH_PATHS = frozenset({"/health/live", "/health/ready"})
+_HEALTH_PATHS = frozenset({LIVE_PATH, READY_PATH})
+# JSON APIs render no documents and hold per-caller data; views may override.
+_RESPONSE_DEFAULTS = MappingProxyType(
+    {
+        "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+        "Cache-Control": "no-store",
+    }
+)
 _MILLISECONDS_PER_SECOND = 1_000
 _DURATION_DIGITS = 3
 # OpenTelemetry's placeholder for methods outside the known set.
 _OTHER_METHOD = "_OTHER"
 _ACCESS = logging.getLogger("app.access")
-
-
-def current_request_id() -> str | None:
-    """Return the running request's correlation ID, or ``None`` outside one."""
-    return _REQUEST_ID_VAR.get()
-
-
-def stored_request_id(request: HttpRequest) -> str | None:
-    """Return the ID stored on ``request``; it outlives the context binding."""
-    value = request.META.get(_REQUEST_ID_ENVIRON)
-    return value if isinstance(value, str) else None
 
 
 class RequestContextMiddleware:
@@ -52,11 +52,7 @@ class RequestContextMiddleware:
     """
 
     def __init__(self, get_response: Callable[[HttpRequest], HttpResponse]) -> None:
-        """Keep the next handler in Django's middleware chain.
-
-        Args:
-            get_response (Callable[[HttpRequest], HttpResponse]): Next handler.
-        """
+        """Keep ``get_response``, the next handler in the middleware chain."""
         self._get_response = get_response
         # Reuse Django's response policy for early probes and middleware errors.
         self._security = SecurityMiddleware(get_response)
@@ -64,34 +60,22 @@ class RequestContextMiddleware:
 
     def __call__(self, request: HttpRequest) -> HttpResponse:
         """Return the next handler's response with the request ID attached."""
-        request_id = _request_id(request)
-        request.META[_REQUEST_ID_ENVIRON] = request_id
+        inbound = request.headers.get(REQUEST_ID_HEADER)
+        request_id = inbound if is_request_id(inbound) else str(uuid.uuid4())
         started = time.perf_counter()
-        token = _REQUEST_ID_VAR.set(request_id)
-        try:
+        with bind_request_id(request_id):
             response = self._get_response(request)
             if isinstance(response, HttpResponseNotAllowed):
-                replacement = problem(HTTPStatus.METHOD_NOT_ALLOWED)
-                response.content = replacement.content
-                for name, value in replacement.items():
-                    response[name] = value
-                # Preserve Allow and other policy headers, not stale entity metadata.
-                for header in ("Content-Encoding", "Content-Length", "ETag"):
-                    response.headers.pop(header, None)
+                response = http_problem(
+                    HTTPStatus.METHOD_NOT_ALLOWED, headers={"Allow": response["Allow"]}
+                )
             response = self._security.process_response(request, response)
             response = self._frames.process_response(request, response)
+            for header, value in _RESPONSE_DEFAULTS.items():
+                response.setdefault(header, value)
             response[REQUEST_ID_HEADER] = request_id
             _log_access(request, response, started)
-        finally:
-            _REQUEST_ID_VAR.reset(token)
         return response
-
-
-def _request_id(request: HttpRequest) -> str:
-    inbound = request.headers.get(REQUEST_ID_HEADER)
-    if inbound is not None and _REQUEST_ID_PATTERN.fullmatch(inbound):
-        return inbound
-    return str(uuid.uuid4())
 
 
 def _log_access(request: HttpRequest, response: HttpResponse, started: float) -> None:

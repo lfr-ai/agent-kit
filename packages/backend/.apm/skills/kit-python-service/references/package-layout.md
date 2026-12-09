@@ -54,6 +54,7 @@ src/<package>/
     models.py
     errors.py
     ports.py            # Protocol interfaces the core needs
+    personal_data.py    # CPR value object and log masking
   application/          # use cases orchestrating the core through ports
     services.py
   infrastructure/       # adapters: database, HTTP clients, files, queues

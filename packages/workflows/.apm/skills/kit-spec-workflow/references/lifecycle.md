@@ -109,9 +109,29 @@ requires independent review.
 | Verify | [stage-verify](stage-verify.md) | `verification.md` | `Result: pass` |
 | Archive | [stage-archive](stage-archive.md) | Living spec | Spec and archive agree |
 
+## Optional OpenSpec
+
+[OpenSpec](https://github.com/Fission-AI/OpenSpec) (MIT) is a spec-driven
+change CLI that generates its own skills or prompt files for Claude Code,
+GitHub Copilot and other assistants. The kit neither installs, configures nor
+requires it; this lifecycle works without it.
+
+- Setup is operator-only: an operator installs a pinned release on a reviewed
+  Node.js runtime (2.2.0 needs Node.js 22.20.0 or later), for example
+  `npm install -g @fission-ai/openspec@2.2.0`, then runs
+  `openspec init --tools claude,github-copilot` and reviews the generated files
+  like any other change. Agents never install it or run `init`.
+- Its CLI telemetry is on unless disabled (`OPENSPEC_TELEMETRY=0`,
+  `DO_NOT_TRACK=1` or `openspec config set telemetry.enabled false`).
+- Once adopted, OpenSpec owns the change and spec folders and its commands,
+  following the rule above: map these stages and gates onto its flow instead of
+  keeping a parallel change folder. Use this skill's checker only where its
+  overrides fit OpenSpec's layout.
+
 ## Sources
 
 - [RFC 2119: Key words for use in RFCs](https://www.rfc-editor.org/rfc/rfc2119)
 - [RFC 8174: Ambiguity of uppercase vs lowercase in RFC 2119 key words](https://www.rfc-editor.org/rfc/rfc8174)
 - [Gherkin reference](https://cucumber.io/docs/gherkin/reference/)
 - [CommonMark specification](https://spec.commonmark.org/)
+- [OpenSpec source, CLI reference and license](https://github.com/Fission-AI/OpenSpec)

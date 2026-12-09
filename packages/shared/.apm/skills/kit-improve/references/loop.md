@@ -8,10 +8,10 @@ source, and every project gets it on its next update.
 
 | Role | Does | Never does |
 | --- | --- | --- |
-| Agent in the consuming project | Traces the file, reproduces synthetically, edits the kit checkout, runs checks, commits on request | Edits the installed copy, pushes without approval, touches other repositories |
-| Owner | Approves the push and the merge, tags releases, changes repository settings | Skips the required checks |
+| Agent in the consuming project | Traces the file, reproduces synthetically, edits the kit checkout, runs checks, hands back the diff and operator commands | Edits the installed copy, runs Git mutations, touches other repositories |
+| Owner | Commits, pushes and merges, tags releases, changes repository settings | Skips the required checks |
 | Required checks | Block a merge until the kit's own gates pass | Are weakened to merge a change |
-| Separate agent identity and branch ruleset | Keep the agent a write-role account whose pull requests need the owner's approval before merging | Let the agent approve or bypass its own change |
+| Git guard and branch ruleset | Keep agents read-only in Git and require the owner's approval before merging | Let an agent commit, push, approve or bypass a change |
 
 ## Flow
 
@@ -28,9 +28,8 @@ source, and every project gets it on its next update.
    `task verify` in the checkout. For changed agent behavior, compare baseline
    and candidate using the capability evaluation loop linked from the
    [owning procedure](../SKILL.md).
-   Commit on a branch only when requested and permitted; otherwise return the
-   unstaged source diff and results.
-5. After approval, push the branch; the operator opens the pull request and
+   Return the unstaged source diff and results.
+5. The operator commits on a branch, pushes it, opens the pull request and
    enables auto-merge.
 6. After merge and release, change each consumer's pinned profile to the
    reviewed release and run `apm install` (or its user-scope equivalent).

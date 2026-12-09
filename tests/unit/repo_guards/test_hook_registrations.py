@@ -12,7 +12,6 @@ _HOOKS = Path(__file__).resolve().parents[3] / "packages/shared/.apm/hooks"
 _SCRIPTS = _HOOKS / "scripts"
 _REGISTRATIONS = sorted(_HOOKS.glob("*.json"))
 _COPILOT_DEFAULT_TIMEOUT_SECONDS = 30
-_PRE_TOOL_BUDGET_SECONDS = 10
 _EXIT_BLOCK = 2
 
 
@@ -49,14 +48,14 @@ def test_every_entry_names_both_shells(registration: Path) -> None:
 
 
 @pytest.mark.parametrize("registration", _REGISTRATIONS, ids=lambda path: path.name)
-def test_timeouts_are_explicit_and_below_the_host_default(registration: Path) -> None:
-    """A timed-out command hook fails open, so the budget stays small and explicit."""
+def test_timeouts_are_explicit_and_within_the_host_maximum(registration: Path) -> None:
+    """Interpreter start-up under on-access scanning can exceed 10 s; a hook that
+    times out errors and blocks every tool call, so allow the full host budget.
+    """
     for entry in _entries(registration):
         timeout = entry["timeoutSec"]
         assert type(timeout) is int
-        assert (
-            1 <= timeout <= _PRE_TOOL_BUDGET_SECONDS < _COPILOT_DEFAULT_TIMEOUT_SECONDS
-        )
+        assert 1 <= timeout <= _COPILOT_DEFAULT_TIMEOUT_SECONDS
 
 
 @pytest.mark.parametrize("registration", _REGISTRATIONS, ids=lambda path: path.name)

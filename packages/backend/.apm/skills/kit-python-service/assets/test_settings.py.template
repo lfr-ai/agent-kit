@@ -15,7 +15,6 @@ def test_defaults_apply_when_only_required_keys_are_set() -> None:
     assert settings.environment is Environment.DEVELOPMENT
     assert settings.request_timeout_seconds == 10.0
     assert settings.log_level == "INFO"
-    assert settings.json_logs is True
 
 
 def test_values_are_parsed_and_normalized() -> None:
@@ -26,13 +25,11 @@ def test_values_are_parsed_and_normalized() -> None:
             "SHOP_ENVIRONMENT": "production",
             "SHOP_REQUEST_TIMEOUT_SECONDS": "2.5",
             "SHOP_LOG_LEVEL": "debug",
-            "SHOP_JSON_LOGS": "off",
         }
     )
     assert settings.environment is Environment.PRODUCTION
     assert settings.request_timeout_seconds == 2.5
     assert settings.log_level == "DEBUG"
-    assert settings.json_logs is False
 
 
 def test_all_problems_are_reported_together() -> None:
@@ -42,11 +39,11 @@ def test_all_problems_are_reported_together() -> None:
             {
                 "SHOP_ENVIRONMENT": "staging-ish",
                 "SHOP_REQUEST_TIMEOUT_SECONDS": "-1",
-                "SHOP_JSON_LOGS": "maybe",
+                "SHOP_LOG_LEVEL": "loud",
             }
         )
     message = str(caught.value)
-    for key in ("DATABASE_DSN", "ENVIRONMENT", "REQUEST_TIMEOUT_SECONDS", "JSON_LOGS"):
+    for key in ("DATABASE_DSN", "ENVIRONMENT", "REQUEST_TIMEOUT_SECONDS", "LOG_LEVEL"):
         assert f"SHOP_{key}" in message
 
 

@@ -1,6 +1,15 @@
-"""RFC 9457 error mapping and one privacy-safe diagnostic per handled error."""
+"""RFC 9457 error mapping and one privacy-safe diagnostic per handled error.
+
+``problem_response`` is the single problem builder; feature modules such as
+identity pass their own code, detail, headers and ``ProblemLog``.
+
+Extend:
+    Add the next runtime code to ``ProblemCode`` and map it in a handler here;
+    a new log field goes in ``problem_response`` and the console allowlist.
+"""
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 from enum import StrEnum, auto, unique
 from http import HTTPMethod, HTTPStatus
 import logging
@@ -21,6 +30,8 @@ CACHE_CONTROL: Final[str] = "Cache-Control"
 NO_STORE: Final[str] = "no-store"
 
 _LOGGER = logging.getLogger(__name__)
+_GENERIC_DETAIL = "The request could not be completed."
+_NOT_READY_DETAIL = "The runtime is not ready."
 # RFC 9110's unquoted token syntax, not an authentication credential.
 _AUTH_ATOM = r"[!#$%&'*+.^_`|~0-9A-Za-z-]+"
 _AUTH_QUOTED = r'"(?:[\x20-\x21\x23-\x5b\x5d-\x7e]|\\[\x20-\x7e])*"'
@@ -46,14 +57,34 @@ class ProblemCode(StrEnum):
 
 
 class ProblemDocument(TypedDict):
-    """RFC 9457 wire fields plus the closed ``code`` extension."""
+    """RFC 9457 wire fields plus the closed ``code`` extension, in wire order."""
 
     type: str
     title: str
     status: int
     detail: str
-    code: ProblemCode
     instance: str
+    code: str
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ProblemLog:
+    """Destination of the single content-free record emitted per problem.
+
+    Attributes:
+        logger (logging.Logger): Logger that owns the handling boundary.
+        event (str): Stable dotted event name.
+        message (str): Fixed message; consoles drop it, so it carries no data.
+    """
+
+    logger: logging.Logger
+    event: str
+    message: str
+
+
+_RUNTIME_PROBLEM_LOG = ProblemLog(
+    logger=_LOGGER, event="runtime.problem", message="Runtime request failed"
+)
 
 
 def install_problem_handlers(*, app: FastAPI) -> None:
@@ -83,6 +114,7 @@ async def _readiness_error(_request: Request, error: Exception) -> JSONResponse:
     return problem_response(
         status=HTTPStatus.SERVICE_UNAVAILABLE,
         code=ProblemCode.NOT_READY,
+        detail=_NOT_READY_DETAIL,
         failure_reason=error.reason,
     )
 
@@ -184,38 +216,40 @@ def _challenge_header(*, headers: Mapping[str, str]) -> Mapping[str, str]:
 def problem_response(
     *,
     status: HTTPStatus,
-    code: ProblemCode,
+    code: StrEnum,
+    detail: str = _GENERIC_DETAIL,
     headers: Mapping[str, str] | None = None,
     failure_reason: str | None = None,
+    log: ProblemLog = _RUNTIME_PROBLEM_LOG,
 ) -> JSONResponse:
     """Build a no-store RFC 9457 problem and log one event with the same UUID.
 
-    Callers supply only validated headers and a safe failure category. This
-    boundary never inspects request data or exception diagnostics.
+    Callers supply only validated headers, fixed details and a safe failure
+    category. This boundary never inspects request data or exception diagnostics.
 
     Args:
         status (HTTPStatus): Error status; 5xx other than not-ready logs at
             ``ERROR``, everything else at ``WARNING``.
-        code (ProblemCode): Stable client-facing category.
+        code (StrEnum): Stable client-facing category, such as ``ProblemCode``.
+        detail (str): Fixed, content-free explanation.
         headers (Mapping[str, str] | None): Validated extra response headers.
-        failure_reason (str | None): Safe, closed failure category for the log.
+        failure_reason (str | None): Safe, closed failure category for the log;
+            omitted from the record when ``None``.
+        log (ProblemLog): Logger, event and message of the single record.
 
     Returns:
-        JSONResponse: ``application/problem+json`` body with a fresh
-            ``urn:uuid`` instance and ``Cache-Control: no-store``.
+        JSONResponse: ``application/problem+json`` body ordered ``type``,
+            ``title``, ``status``, ``detail``, ``instance``, ``code``, with a
+            fresh ``urn:uuid`` instance and ``Cache-Control: no-store``.
     """
     instance = f"urn:uuid:{uuid4()}"
     document: ProblemDocument = {
         "type": BLANK_PROBLEM_TYPE,
         "title": status.phrase,
         "status": status.value,
-        "detail": (
-            "The runtime is not ready."
-            if code is ProblemCode.NOT_READY
-            else "The request could not be completed."
-        ),
-        "code": code,
+        "detail": detail,
         "instance": instance,
+        "code": code,
     }
     level = (
         logging.ERROR
@@ -223,17 +257,15 @@ def problem_response(
         and code is not ProblemCode.NOT_READY
         else logging.WARNING
     )
-    _LOGGER.log(
-        level,
-        "Runtime request failed",
-        extra={
-            "event": "runtime.problem",
-            "http_status": status.value,
-            "problem_code": code.value,
-            "instance": instance,
-            "failure_reason": failure_reason,
-        },
-    )
+    fields: dict[str, object] = {
+        "event": log.event,
+        "http_status": status.value,
+        "problem_code": code.value,
+        "instance": instance,
+    }
+    if failure_reason is not None:
+        fields["failure_reason"] = failure_reason
+    log.logger.log(level, log.message, extra=fields)
     return JSONResponse(
         content=document,
         status_code=status.value,

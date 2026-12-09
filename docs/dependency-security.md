@@ -52,10 +52,44 @@ line annotations. This follows the existing fixture convention and keeps the
 explanation with portable assets instead of requiring a checkout-specific
 baseline entry. Never replace an annotated fixture with live credentials.
 
-No detector or directory scan was disabled, and the baseline is unchanged.
+No detector or directory scan was disabled.
 Unannotated values remain scanned. Review every new finding; do not bulk-update
 the baseline to make a hook pass. The hook deliberately rejects an unstaged
 baseline, and protected-branch checks remain enabled for commits.
+
+### Recover from a baseline update during commit
+
+The scanner can remove an obsolete synthetic finding or refresh line numbers.
+When it changes [.secrets.baseline](../.secrets.baseline), the commit stops so
+you can review that change. This is expected enforcement, not a broken hook.
+Review the diff, stage the reviewed baseline, and retry the commit. If the
+scanner changes it again, stop and investigate rather than skipping the hook.
+
+Run operator commands with explicit exit checks in PowerShell; a newline does
+not stop subsequent commands when a native command fails:
+
+```powershell
+& {
+    git diff -- .secrets.baseline
+    if (-not $?) { throw "Baseline review failed; stop here." }
+    git add -- .secrets.baseline
+    if (-not $?) { throw "Baseline staging failed; stop here." }
+    uv run --locked --no-sync pre-commit run detect-secrets --all-files
+    if (-not $?) { throw "Secret scan failed; review before retrying." }
+    git commit -m "chore: initial toolkit setup"
+    if (-not $?) { throw "Commit failed; do not push." }
+    git push
+    if (-not $?) { throw "Push failed; stop here." }
+}
+```
+
+Stage other intended changes before this sequence and choose a commit message
+that describes them. Do not reset the branch to retry a failed hook: it can
+leave the branch pointing at the base commit while changes remain staged.
+Pushing that state can close a pull request because its head equals its base.
+Confirm a successful local commit before pushing. If GitHub closed the pull
+request, push the repaired branch and reopen it if eligible, or open a new
+pull request against the intended base.
 
 ## Copier development tool
 
@@ -220,6 +254,12 @@ patch releases inherit it without shorter overrides. The zizmor policy and APM
 templates use the same minimum. Cooldown controls release age, not the polling
 schedule: with weekly checks, a version update may be proposed later than day 14.
 GitHub excludes security updates from cooldowns.
+
+Generated starter projects keep the same 14-day minimum. GitHub projects get
+Dependabot cooldowns and auto-merge only behind the ruleset's required CI checks;
+Azure DevOps projects that opt into Renovate get `minimumReleaseAge: "14 days"`,
+with OSV-reported security fixes exempt, and auto-complete behind the CI build
+validation policy. See the [starter guide](../packages/starter/README.md).
 
 uv's `uv audit` command is still classified as a preview feature by Astral, so the
 gate passes `--preview-features audit-command,json-output` explicitly and the

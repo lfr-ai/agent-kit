@@ -1,0 +1,35 @@
+# Runs Renovate against this repository on a schedule (configuration: renovate.json).
+# Renovate sets Azure DevOps auto-complete on each pull request, so an update
+# completes only after every required branch policy passes, including the ci.yml
+# build validation. Grant the project's build service identity Read, Contribute,
+# Create branch and Contribute to pull requests on this repository, and View
+# project-level information on the project (see README).
+# Renovate updates the digest-pinned image below through its own pull request.
+trigger: none
+pr: none
+
+schedules:
+  - cron: "0 3 * * 1-5"
+    displayName: Weekdays 03:00 UTC
+    branches:
+      include: [main]
+    always: true
+
+pool:
+  vmImage: ubuntu-24.04
+
+steps:
+  - checkout: none
+  - script: >-
+      docker run --rm
+      -e RENOVATE_PLATFORM=azure
+      -e RENOVATE_ENDPOINT
+      -e RENOVATE_TOKEN
+      -e RENOVATE_REPOSITORIES
+      -e RENOVATE_GIT_AUTHOR="Renovate Bot <renovate@noreply.invalid>"
+      ghcr.io/renovatebot/renovate:45.13.1@sha256:5a2c3aa9acabfc722e9bf5c94e752bdd9ac52d1e22b25716dba3ea6aa5b1abda
+    displayName: Renovate
+    env:
+      RENOVATE_ENDPOINT: $(System.CollectionUri)
+      RENOVATE_TOKEN: $(System.AccessToken)
+      RENOVATE_REPOSITORIES: $(System.TeamProject)/$(Build.Repository.Name)

@@ -40,6 +40,11 @@ Rules:
 - Use built-in exceptions for programming errors: `ValueError` for invalid
   arguments, `TypeError` for wrong types, `LookupError` subclasses for lookups.
 
+HTTP services use the framework-free `ServiceError` base from
+`kit-fastapi-service` (`exceptions.py`): each subclass adds a docstring and a
+snake_case `code`, carries a caller-safe `message`, and gets one row in the
+presentation layer's `errors.PROBLEMS` table.
+
 ## Where to raise, catch, and translate
 
 | Layer | Responsibility |

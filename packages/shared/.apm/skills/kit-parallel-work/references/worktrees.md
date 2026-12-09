@@ -5,6 +5,9 @@ repository. Each worktree has its own checked-out branch, index and files, and
 shares the object database, refs and configuration with the main working tree.
 Giving every concurrently writing agent its own worktree means formatters,
 generators, test caches and half-finished edits cannot collide on disk.
+All Git commands in this guide are operator-run; agents may plan the worktree
+but must leave Git inspection outside the read-only allowlist and all mutations
+to the operator.
 
 Creating worktrees and branches is a version-control operation. Do it only
 inside a workflow the operator has approved; an agent asked to "help in
@@ -24,7 +27,8 @@ parallel" has not thereby been authorized to create branches.
 
 The [worktree planner](../assets/new_worktree.py) validates a branch name, a
 base commit-ish and a target directory, then **prints** the Git commands it
-would run. Nothing changes until it is re-run with `--execute`.
+would run. Nothing changes until it is re-run with `--execute`. The shared Git
+guard keeps agents read-only, so the operator runs `--execute` and the cleanup.
 
 ```text
 python new_worktree.py --branch agent/orders-api --base main

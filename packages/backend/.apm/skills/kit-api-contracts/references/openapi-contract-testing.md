@@ -44,7 +44,10 @@ differs from the documented model (filtering an internal object), or set
 ## Contract test layers
 
 1. **Static validation**: validate the description against the OpenAPI 3.1
-   schema with the project's validator.
+   schema with the project's validator. Redocly CLI's `lint` checks structure
+   and the `recommended` rules; start from
+   [redocly.yaml.template](../assets/redocly.yaml.template), which names the
+   API and promotes the operation rules this skill's gates require to errors.
 2. **Compatibility diff**: compare the candidate with the released snapshot.
    [compare_openapi.py](../assets/compare_openapi.py) reports common breaking
    changes in JSON descriptions with only the standard library; use a dedicated
@@ -72,3 +75,7 @@ differs from the documented model (filtering an internal object), or set
 - [FastAPI: Response model](https://fastapi.tiangolo.com/tutorial/response-model/)
 - [FastAPI: Extending OpenAPI](https://fastapi.tiangolo.com/how-to/extending-openapi/)
 - [FastAPI: Testing](https://fastapi.tiangolo.com/tutorial/testing/)
+- [Redocly CLI: Installation (Docker image and standalone binaries)](https://redocly.com/docs/cli/installation)
+- [Redocly CLI: lint command](https://redocly.com/docs/cli/commands/lint)
+- [Redocly CLI: Recommended ruleset](https://redocly.com/docs/cli/rules/recommended)
+- [Redocly CLI: Usage data and opting out](https://redocly.com/docs/cli/usage-data)

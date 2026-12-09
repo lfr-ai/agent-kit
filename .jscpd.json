@@ -1,5 +1,5 @@
 {
-  "minLines": 8,
+  "threshold": 3,
   "format": [
     "python",
     "typescript",
@@ -11,8 +11,21 @@
   ],
   "ignore": [
     "**/.git/**",
-    "**/.agents/skills/**",
+    "**/.venv/**",
+    "**/.tox/**",
+    "**/__pycache__/**",
+    "**/dist/**",
+    "**/build/**",
+    "**/*.egg-info/**",
+    "**/uv.lock",
+    "**/jscpd-report/**",
+    "**/htmlcov/**",
+    "**/logs/**",
+    "**/.github/**",
     "**/.claude/**",
-    "**/.github/**"
+    "**/.agents/skills/**",
+    "**/docs/**",
+    "**/AGENTS.md",
+    "**/CLAUDE.md"
   ]
 }

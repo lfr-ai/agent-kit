@@ -10,7 +10,7 @@ license: MIT
 
 1. Read `manage.py`, the settings, URLs, middleware, apps, and tests. Confirm
    Django fits per the [guide](references/guide.md); target Django 5.2 LTS
-   (`django>=5.2.19,<5.3`) on Python 3.13 and move to the next LTS when it
+   (`django>=5.2.20,<5.3`) on Python 3.13 and move to the next LTS when it
    ships. Place modules per the [service layout](references/service-layout.md);
    keep feature apps, models, and querysets native. Extract plain modules for
    genuinely framework-independent policy, not mandatory service/repository
@@ -31,9 +31,12 @@ license: MIT
 4. Serve JSON with plain views and `JsonResponse`
    ([views](assets/views.py.template), [URLs](assets/urls.py.template)):
    parse, authorize, perform the operation, and serialize the result explicitly.
-   Register JSON `handler400/403/404/500`
-   and `CSRF_FAILURE_VIEW` so errors are `application/problem+json` without
-   exception text. Keep `CsrfViewMiddleware`: only views that verify bearer
+   Raise [`ServiceError`](assets/exceptions.py.template) subclasses; the one
+   `PROBLEMS` mapping in [errors.py](assets/errors.py.template) (MRO lookup,
+   `ServiceErrorMiddleware` last) turns them into RFC 9457 problems through
+   [problem_response](assets/problems.py.template), which adds a `urn:uuid`
+   `instance`, `Cache-Control: no-store` and one `app.problems` record. Point
+   `handler400/403/404/500` and `CSRF_FAILURE_VIEW` at `app.errors`. Keep `CsrfViewMiddleware`: only views that verify bearer
    headers and never accept cookie/session authentication may add `csrf_exempt`.
    Add DRF or Django Ninja only when serializers or generated OpenAPI justify
    it; see [API and DRF](references/api-and-drf.md).
@@ -41,7 +44,9 @@ license: MIT
 5. List the [request-context middleware](assets/middleware.py.template)
    first and the [health middleware](assets/health.py.template) second in
    `MIDDLEWARE`. The first keeps a safe inbound `X-Request-ID` or issues a
-   UUID4, echoes it, and writes one `app.access` record. The second answers
+   UUID4, echoes it, adds the API `Content-Security-Policy` and
+   `Cache-Control: no-store` unless a view set them, and writes one
+   `app.access` record. The second answers
    liveness without dependencies and readiness with a bounded `SELECT 1`
    (503 on failure) before host validation and the HTTPS redirect
    ([operations](references/operations.md)).
@@ -62,8 +67,10 @@ license: MIT
    paths, and scrubs raw URL attributes. Choose ASGI only when views are
    async end to end; never block inside `async def`.
 9. Log JSON lines to stdout through `LOGGING` with the
-   [request filter and formatter](assets/logging.py.template), so every
-   record carries `request_id` (and `trace_id` with telemetry). Never log
+   [request filter and formatter](assets/logging.py.template): `timestamp`
+   first, then `request_id` and `trace_id` bound by the middleware only, and
+   per-event fields from `EVENT_FIELDS`; every string passes
+   `mask_personal_data`, which masks CPR numbers. Never log
    headers, bodies, query strings, or tokens. Enforce rate limits at the edge
    (Front Door WAF or API Management), not in workers; see
    [settings and security](references/settings-and-security.md) for CORS,
@@ -99,4 +106,5 @@ prove runtime settings.
 - Every error response, including CSRF rejections, is JSON problem details;
   5xx bodies are generic.
 - `makemigrations --check` is clean and migrations run as a release step.
-- Logs and traces carry no headers, bodies, query strings, raw URLs, or tokens.
+- Logs and traces carry no headers, bodies, query strings, raw URLs, tokens,
+  or unmasked CPR numbers.

@@ -1,4 +1,12 @@
-"""WSGI entry point; the container image serves it with gunicorn."""
+"""WSGI entry point; the container image serves it with gunicorn.
+
+Tracing, when enabled, starts before ``get_wsgi_application()`` so Django's
+middleware chain is instrumented; ``app.telemetry`` owns the exporter.
+
+Extend:
+    Instrument another library (for example ``psycopg`` or ``httpx``) in
+    ``app.telemetry``, called, before ``get_wsgi_application()``.
+"""
 
 import os
 

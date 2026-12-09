@@ -19,9 +19,7 @@ from tests.integration.delivery.infra import iac
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
-ROOT: Final[Path] = (
-    Path(__file__).resolve().parents[4] / "packages/delivery/infra/container-apps"
-)
+ROOT: Final[Path] = iac.composition("container-apps")
 TIMEOUT_SECONDS: Final[int] = 300
 DIGEST: Final[str] = "a" * 64
 IMAGE: Final[str] = f"example.azurecr.io/sample@sha256:{DIGEST}"
@@ -342,13 +340,7 @@ def test_packaged_sources_are_self_contained(packaged: Path) -> None:
 def test_bicep_native_format_lint_compile_and_policy(
     packaged: Path, relocated: Path, compiled: dict
 ) -> None:
-    directory = packaged / "bicep"
-    for path in [*directory.rglob("*.bicep"), *directory.rglob("*.bicepparam")]:
-        formatted = iac.ok(_run("bicep", directory, "format", str(path), "--stdout"))
-        assert formatted == path.read_text(encoding="utf-8")
-    result = _run("bicep", directory, "lint", "main.bicep", "--no-restore")
-    iac.ok(result)
-    assert not result.stderr, result.stderr
+    iac.assert_bicep_clean(packaged / "bicep", _run)
     resources = list(compiled["resources"].values())
     types = [resource["type"] for resource in resources]
     assert types.count("Microsoft.App/containerApps") == 1

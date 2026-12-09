@@ -12,7 +12,10 @@ by Copier. Prerequisites: Python 3.13+, uv 0.12/0.13, Git and Task.
    CLI and profile, compiles {{ agent_provider | join(' and ') }}, and audits them.
 3. Review installed files and commit `uv.lock`, `apm.lock.yaml` and the Copier
    answers. Never edit generated capabilities or lockfile hashes by hand.
-4. Run `task verify` locally. CI runs `task ci` from committed locks.
+4. Run `task verify` locally. CI runs `task ci` from committed locks; it ends
+   with `task duplication`, which runs jscpd from a digest-pinned container
+   image and fails when duplicated lines exceed the `threshold` in `.jscpd.json`.
+   It scans the whole repository, so it runs in CI rather than as a commit hook.
 
 Keep the checkout outside OneDrive, Dropbox, iCloud Drive and other sync roots.
 Setup and development tasks run the read-only `scripts/check_workspace.py`
@@ -50,6 +53,86 @@ optional package is not automatically authorized by its presence in the toolkit.
 The APM manifest starts with a restrictive `LicenseRef-Proprietary` placeholder,
 not an open-source license grant. Choose your application's license explicitly,
 independently of whether it is hosted on GitHub or Azure DevOps.
+{%- set checks = (['Check / task ' ~ ('ci:python' if web == 'react' else 'ci')] if service == 'api' or web == 'react' else ['Check'])
+   + (['Web check / bun run check'] if web == 'react' else [])
+   + (['Verify IaC sources'] if service == 'api' and iac != 'none' else []) %}
+
+## Dependency updates
+{%- if ci == 'github' %}
+
+Dependabot (`.github/dependabot.yml`) opens weekly, grouped pull requests for
+GitHub Actions and the Python lock{% if web == 'react' %}, `web/bun.lock`{% endif %}{% if service == 'api' %}, the Dockerfile base image digests{% endif %}{% if service == 'api' and (data == 'postgresql' or cache == 'redis') %} and the
+Compose service image digests{% endif %}. Version updates wait 14 days after a
+release; security updates are exempt. `.github/workflows/dependabot-auto-merge.yml`
+requests squash auto-merge for every update, and GitHub merges it only after the
+required checks pass.
+{%- if service == 'api' %} No pull request check builds the image or runs the
+image workflow, so image digest and Actions updates rely on the remaining checks.
+{%- endif %}
+{%- if service != 'api' and web != 'react' %}
+The `Check` job in `.github/workflows/ci.yml` runs the `task ci` commands from
+the committed `uv.lock` and `apm.lock.yaml`, so commit both before the first
+pull request.
+{%- endif %}
+
+One-time repository setup by an administrator:
+
+1. *Settings > General*: enable **Allow auto-merge** and squash merging.
+2. *Settings > Rules > Rulesets > New ruleset > Import a ruleset*: import
+   `.github/rulesets/main.json`. On the default branch it requires pull requests
+   (squash merges, no approval) and these checks from GitHub Actions:
+{%- for check in checks %}
+   `{{ check }}`{{ '.' if loop.last else ',' }}
+{%- endfor %}
+   Add required approvals if your process needs them; auto-merge then waits
+   for them as well.
+3. *Settings > Advanced Security*: enable Dependabot alerts and security updates.
+4. Optional, *Settings > Secrets and variables > Dependabot*: add
+   `DEPENDABOT_MERGE_TOKEN`, a fine-grained personal access token with contents and
+   pull request write access. Merges queued with the default `GITHUB_TOKEN` do
+   not start the push workflows on the default branch.
+
+Until the default branch's active rules require every listed check, the
+auto-merge job fails and nothing is queued. Private repositories need a GitHub
+plan with rulesets. Checks are not strict, so a green update merges without a
+rebase; Dependabot rebases a pull request itself when it conflicts. After a
+`copier update` changes the checks, re-import the ruleset.
+{%- elif renovate %}
+
+`.azuredevops/pipelines/renovate.yml` runs Renovate on weekday mornings with
+`renovate.json`. It updates the Python lock{% if web == 'react' %}, `web/bun.lock`{% endif %}, the Dockerfile
+digests{% if data == 'postgresql' or cache == 'redis' %}, the Compose service image digests{% endif %}{% if deploys %}, Azure Pipelines task major
+versions{% endif %} and its own digest-pinned image, and refreshes lock files weekly.
+Version updates wait 14 days after a release; security fixes reported by OSV
+are exempt. Commits use `build(deps)` and, for pipelines, `ci(deps)`.
+Every update, including the weekly lock maintenance that refreshes every
+transitive pin at once without the 14-day wait, sets Azure DevOps auto-complete
+(squash), so it completes once every required branch policy passes. No check
+builds the image or runs the pipelines, so image, Compose, pipeline and Renovate
+image updates rely on the remaining policies.
+
+One-time project setup by an administrator:
+
+1. Create a pipeline from `.azuredevops/pipelines/renovate.yml`.
+2. In *Project settings > Repositories > {{ project_name }} > Security*, allow the
+   job's build service identity, `<project> Build Service (<organization>)`
+   (or `Project Collection Build Service (<organization>)` when job
+   authorization is not limited to the project), Read, Contribute, Create
+   branch and Contribute to pull requests. It also needs View project-level
+   information.
+3. On `main`, add required build validation policies for `ci.yml`{% if web == 'react' %}, `ci-web.yml`{% endif %}{% if iac != 'none' %} and
+   `iac.yml`{% endif %}. Azure Repos ignores the YAML `pr` trigger, so only these
+   policies make auto-complete wait for CI.
+
+A minimum-reviewer policy still applies: auto-complete then completes after a
+person approves. A work-item-linking policy blocks Renovate pull requests
+unless `azureWorkItemId` in `renovate.json` names an existing work item.
+{%- else %}
+
+Dependency updates are not automated. To add a Renovate pipeline whose pull
+requests auto-complete once branch policies pass, answer `renovate=true`
+through `copier update`.
+{%- endif %}
 {%- if web == 'react' %}
 
 ## Single-page app
@@ -86,6 +169,14 @@ admin, auth, sessions, templates or static files are installed; add the
 `django.contrib` apps you need. There is no business logic, model, migration or
 seed data. {% if web == 'react' %}The single-page app is in `web/`.{% else %}`kind=fullstack` still generates only the API.{% endif %}
 
+Views raise the framework-free errors in `src/app/exceptions.py` for expected
+failures. `src/app/errors.py` maps each `ServiceError` subclass to a status
+through one `PROBLEMS` table and names Django's error handlers. Every body is
+built by `src/app/problems.py`: `type`, `title`, `status`, `detail` (caller-safe,
+generic for 5xx), a fresh `urn:uuid` `instance` and a stable `code`, sent with
+`Cache-Control: no-store`. Each problem writes one `app.problems` record with
+the same `instance`. To add an error, add one subclass and one `PROBLEMS` row.
+
 ### Configuration
 
 `src/app/environment.py` alone reads environment values, from the process
@@ -115,7 +206,10 @@ Before loading production settings, `tests.settings` removes inherited
 application, Azure and telemetry variables and disables `.env`. Its synthetic
 configuration must not connect to a developer's database or export telemetry.
 
-Logs are JSON lines on stdout. `app.middleware.RequestContextMiddleware` keeps a
+Logs are JSON lines on stdout, configured once by the `LOGGING` dictConfig in
+`src/app/settings.py`; each line starts with `timestamp`, `level`, `logger`,
+`event`, `request_id` and `trace_id`. `src/app/logging.py` alone owns the
+request context. `app.middleware.RequestContextMiddleware` keeps a
 safe inbound `X-Request-ID` or issues a UUID4, returns it on every response, and
 writes one `app.access` record per request with the method, route template,
 status and duration, never the path or query string. Records include available

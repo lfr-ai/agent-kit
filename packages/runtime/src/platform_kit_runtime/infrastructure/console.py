@@ -1,5 +1,13 @@
-"""Small stdlib JSON formatter: identifiers, not messages or request content."""
+"""Small stdlib JSON formatter: identifiers, not messages or request content.
 
+Identifiers holding a CPR-shaped token are written as ``unknown``.
+
+Extend:
+    Add a runtime-owned scalar log field to ``_HTTP_FIELDS`` or an identifier
+    field to ``_DIAGNOSTIC_FIELDS``; never copy arbitrary ``extra`` keys.
+"""
+
+from datetime import UTC, datetime
 import json
 import logging
 import math
@@ -7,6 +15,7 @@ import re
 from typing import Protocol, runtime_checkable
 
 from platform_kit_runtime.core.correlation import is_request_id
+from platform_kit_runtime.core.personal_data import contains_cpr
 
 _MAX_IDENTIFIER_LENGTH = 160
 _MAX_TRACEBACK_FRAMES = 16
@@ -35,6 +44,7 @@ class ConsoleFormatter(logging.Formatter):
     """Serialize runtime-owned fields and bounded, content-free error attribution.
 
     Messages, exception text, source paths, source lines and locals are omitted.
+    Each line starts with an ISO 8601 UTC ``timestamp`` taken from the record.
     Configuration exceptions may expose ``fields`` and ``cause_type`` identifiers.
     HTTP metadata and diagnostic identifiers such as ``error_type`` are accepted
     only from the runtime's structured event producers.
@@ -43,6 +53,7 @@ class ConsoleFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:
         """Return one JSON event without raw messages, URLs or exception content."""
         payload: dict[str, object] = {
+            "timestamp": datetime.fromtimestamp(record.created, tz=UTC).isoformat(),
             "level": record.levelname,
             "event": _identifier(vars(record).get("event", "application.log")),
             "logger": _identifier(record.name),
@@ -66,9 +77,9 @@ class ConsoleFormatter(logging.Formatter):
 
 
 def _identifier(value: object) -> str:
-    return (
-        value if isinstance(value, str) and _IDENTIFIER.fullmatch(value) else "unknown"
-    )
+    if not isinstance(value, str) or contains_cpr(value):
+        return "unknown"
+    return value if _IDENTIFIER.fullmatch(value) else "unknown"
 
 
 def _runtime_fields(record: logging.LogRecord) -> dict[str, object]:

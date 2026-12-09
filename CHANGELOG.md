@@ -9,6 +9,21 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Remote-state guard:** the shared `git-guard` hook, delivered to every
+  profile, now denies SSH and remote sessions, Azure/Azure DevOps/Terraform/azd/
+  Kubernetes/Helm changes and credential reads, container registry pushes,
+  package publication, `glab`/`tea`/`hub` writes, mutating non-loopback HTTP
+  requests and GitHub, GitLab and Azure DevOps MCP write tools. Claude deny
+  rules and VS Code terminal approvals natively cover the usual spellings of
+  the shell rules from `scripts/checks/native.py`, with cross-host parity
+  tests; the hook stays authoritative. Reads stay available on every host:
+  `az … list`/`show`/`query`, GET-only `az rest` and `az devops invoke`,
+  `gh api` GET, `gh search`, `gh auth status`, `gh workflow view`, and local
+  `ssh-add -l`/`ssh-keygen -l`; `gh … --jq`/`--template` filters without a
+  shell separator are no longer denied.
+  The `github-readonly` and `encoded-payload` rules now scan in linear time
+  (a 60 KB `pwsh`/`gh api` command took 4–16 s, past the 10 s hook timeout
+  that Copilot treats as allow).
 - **Final-answer guard:** `scripts/answer_guard.py` sends a turn back when its
   Copilot Autopilot `task_complete` summary or Claude Stop message lacks the
   `tldr;` handoff or points to an answer "above" or "below", because hosts
@@ -134,6 +149,31 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Read-only Git for agents everywhere:** `git-guard.policy` drops the
+  `AGENT_KIT_DIR` Git-write exception, so staging, commits, stash, branches,
+  switch, restore, fetch, pull, push, merges and history changes are denied in
+  every checkout, consumers and the kit alike. `AGENT_KIT_DIR` now only lets
+  maintainers edit the guard sources. This repository registers the guard at
+  project scope in `.github/hooks/git-guard.json` and the Claude `PreToolUse`
+  hook. Claude and VS Code native rules also deny or prompt the common
+  spellings of Git and GitHub mutations; the hook stays authoritative. Agents
+  hand back the diff and exact operator commands.
+- **Aligned Claude and Copilot rules:** VS Code terminal prompts now use the
+  guard's own Git and `gh` inspection expressions, so they prompt for exactly
+  what the hook denies and leave `git --no-pager log` and `gh repo view` alone.
+  Claude's maintained deny list adds `git config`, `init`, `remote`,
+  `submodule`, `bisect`, `reflog` and `gh repo create`/`fork`/`clone`,
+  `pr checkout`/`update-branch`, `extension` and `gist`, and no longer refuses
+  read-only `git log --grep push`. Tests check that the guard, Claude and VS
+  Code agree and that the VS Code expressions equal the policy. Copilot hooks set
+  explicit timeouts that match Claude's, and the opt-in Copilot `tool_guard`
+  template now fails closed like the Claude one.
+- **Optional GitNexus and OpenSpec:** documented as strictly opt-in,
+  operator-installed backends for `kit-graph-analysis` (GitNexus, PolyForm
+  Noncommercial; index with `gitnexus analyze --index-only`) and
+  `kit-spec-workflow` (OpenSpec, MIT). Nothing is enabled, installed or required
+  by default, and the inactive GitNexus MCP examples stay identical for Claude
+  Code and Copilot.
 - **Faster PR feedback:** `main-checks.json` no longer requires an up-to-date
   branch, so one merge no longer restarts CI on every open PR. Every PR still
   runs the full OS and Python matrix in parallel before merge, and a daily run
@@ -244,6 +284,8 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Security
 
 - **Dependency fix:** GitPython 3.2.1 resolves CVE-2026-114145.
+- **Dependency fix:** filelock 4.3.0 resolves the 30 GitHub advisories
+  against 4.2.11, including GHSA-386w-3w6q-9c53.
 - **Supply-chain checks:** bootstrap audits locks before full installation.
   Dependency audits, license checks and immutable tool pins are enforced by
   the repository gates; version updates have a 14-day cooldown.

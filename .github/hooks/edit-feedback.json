@@ -4,7 +4,8 @@
     "postToolUse": [
       {
         "matcher": "edit|create|str_replace_editor|apply_patch|create_file|replace_string_in_file|multi_replace_string_in_file|insert_edit_into_file",
-        "command": "uv run --locked --no-sync python -m scripts.edit_feedback copilot"
+        "command": "uv run --locked --no-sync python -m scripts.edit_feedback copilot",
+        "timeoutSec": 30
       }
     ]
   }

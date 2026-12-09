@@ -11,7 +11,8 @@ license: MIT
 1. Read the existing entry point, settings, routers, middleware, and tests.
    Place every module in a layer with the
    [service layout](references/service-layout.md); keep business rules in the
-   core per `kit-hexagonal-architecture` and `kit-domain-model`.
+   core per `kit-hexagonal-architecture` and `kit-domain-model`. Logging, the
+   request id context and CPR masking come from `kit-python-service`.
 2. Build the app in one factory ([app.py](assets/app.py.template)) that takes
    validated settings, a container factory, and shared stores as keyword
    arguments. Serve it with `uvicorn --factory` from

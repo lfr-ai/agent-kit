@@ -43,7 +43,10 @@ license: MIT
    version and validate against that version. The supplied
    [template](assets/openapi.yml.template) and
    [contract-testing reference](references/openapi-contract-testing.md)
-   target 3.1; do not relabel a 3.0 generator's output as 3.1.
+   target 3.1; do not relabel a 3.0 generator's output as 3.1. Lint the
+   description with Redocly CLI and a committed `redocly.yaml` from
+   [redocly.yaml.template](assets/redocly.yaml.template), or with the
+   project's existing linter; run a pinned CLI as shown under Assets.
 9. Classify every difference from the released description with
    [compatibility rules](references/compatibility-rules.md), using
    [compare_openapi.py](assets/compare_openapi.py) or the project's diff tool,
@@ -65,7 +68,8 @@ license: MIT
 ## Acceptance gates
 
 - The published description validates at its declared OpenAPI version and every operation has an
-  `operationId`, documented success and error responses, and schemas.
+  `operationId`, documented success and error responses, and schemas; the
+  configured linter (`redocly lint`) reports no errors.
 - The compatibility diff shows no unapproved breaking change; approved ones
   have a version or deprecation plan and named consumers.
 - Application-generated 4xx and 5xx responses use the shared problem schema
@@ -94,6 +98,7 @@ adapter only while a real old consumer needs it, with a test and a removal date.
 | Asset | Purpose |
 | --- | --- |
 | [openapi.yml.template](assets/openapi.yml.template) | OpenAPI 3.1 contract with pagination, idempotency, and problem responses |
+| [redocly.yaml.template](assets/redocly.yaml.template) | Redocly CLI lint configuration extending `recommended` |
 | [problem-details.schema.json.template](assets/problem-details.schema.json.template) | RFC 9457 envelope as JSON Schema 2020-12 |
 | [router.py.template](assets/router.py.template) | FastAPI router with explicit models and problem handlers |
 | [test_router_contract.py.template](assets/test_router_contract.py.template) | FastAPI provider tests against the published schema |
@@ -111,6 +116,17 @@ python assets/check_response_model_redundancy.py src --require-type
 
 Both print one finding per line and exit 1 on findings. A path-only text diff
 cannot certify compatibility; neither can these scripts alone.
+
+Run Redocly from the directory holding `redocly.yaml`; it exits non-zero on
+errors. Use an exact `@redocly/cli` version from the project's locked Node
+tooling (`bun run redocly lint`) or, without Node tooling, the published image
+pinned by tag and digest:
+
+```text
+docker run --rm -v "$PWD:/spec" redocly/cli:<version>@sha256:<digest> lint
+```
+
+Never run an unpinned `npx` or `bunx @redocly/cli@latest`.
 
 ## References
 

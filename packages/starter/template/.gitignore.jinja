@@ -8,6 +8,10 @@ __pycache__/
 !.env.example
 !.env.*.example
 {%- endif %}
+{%- if service == 'api' and framework == 'fastapi' %}
+# `task api:lint` regenerates the OpenAPI export from the app.
+openapi.json
+{%- endif %}
 {%- if service == 'api' and iac == 'terraform' %}
 # Terraform state and plans never enter Git (the backend is remote).
 .terraform/

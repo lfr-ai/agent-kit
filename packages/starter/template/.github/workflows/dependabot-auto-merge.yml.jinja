@@ -1,0 +1,57 @@
+{%- set checks = (['Check / task ' ~ ('ci:python' if web == 'react' else 'ci')] if service == 'api' or web == 'react' else ['Check'])
+   + (['Web check / bun run check'] if web == 'react' else [])
+   + (['Verify IaC sources'] if service == 'api' and iac != 'none' else []) -%}
+# Queues GitHub auto-merge for Dependabot pull requests. GitHub merges only after
+# every required status check of the main ruleset passes, so a failing update never
+# lands. The job refuses to queue a merge unless the target branch requires the CI
+# checks below from GitHub Actions: import .github/rulesets/main.json and enable
+# "Allow auto-merge" in the repository settings (see README).
+# Every ecosystem merges unattended, including image digest and Actions updates that
+# no pull request check builds or runs.
+name: Dependabot auto-merge
+
+on: pull_request
+
+permissions: {}
+
+jobs:
+  enable:
+    # Dependabot's own branches in this repository.
+    if: >-
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Require the CI checks on the target branch
+        env:
+          GH_TOKEN: {% raw %}${{ github.token }}{% endraw %}
+          BASE_REF: {% raw %}${{ github.event.pull_request.base.ref }}{% endraw %}
+          # Each check must come from GitHub Actions (app 15368), as in the ruleset.
+          REQUIRED_CHECKS: |
+{%- for check in checks %}
+            {{ check }}
+{%- endfor %}
+        run: |
+          active="$(gh api --paginate "repos/$GITHUB_REPOSITORY/rules/branches/$BASE_REF" \
+            --jq '.[] | select(.type == "required_status_checks")
+              | .parameters.required_status_checks[]
+              | select(.integration_id == 15368) | .context')"
+          while IFS= read -r check; do
+            [[ -z "$check" ]] && continue
+            if ! grep -Fxq -- "$check" <<< "$active"; then
+              echo "::error::Require the '$check' check from GitHub Actions on $BASE_REF before auto-merge."
+              exit 1
+            fi
+          done <<< "$REQUIRED_CHECKS"
+      - name: Request squash auto-merge for this commit
+        env:
+          # A merge queued with GITHUB_TOKEN triggers no push workflows on main; a
+          # fine-grained personal access token stored as a Dependabot secret does.
+          GH_TOKEN: {% raw %}${{ secrets.DEPENDABOT_MERGE_TOKEN || github.token }}{% endraw %}
+          PR_URL: {% raw %}${{ github.event.pull_request.html_url }}{% endraw %}
+          HEAD_SHA: {% raw %}${{ github.event.pull_request.head.sha }}{% endraw %}
+        run: gh pr merge "$PR_URL" --auto --squash --match-head-commit "$HEAD_SHA"

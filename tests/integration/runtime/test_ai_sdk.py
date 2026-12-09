@@ -327,6 +327,7 @@ def test_gateway_does_not_enable_gateway_embeddings(wire: MockWire) -> None:
     assert not wire.requests
 
 
+@pytest.mark.parametrize("failure_type", [httpx.ConnectError, httpx.ReadTimeout])
 @pytest.mark.parametrize(
     ("model", "api_base"),
     [
@@ -334,34 +335,14 @@ def test_gateway_does_not_enable_gateway_embeddings(wire: MockWire) -> None:
         pytest.param("gateway/review-job", GATEWAY_BASE, id="gateway"),
     ],
 )
-def test_transport_failures_are_unavailable(
-    wire: MockWire, sdk_runner: asyncio.Runner, model: str, api_base: str
+def test_transport_failures_and_read_timeouts_are_unavailable(
+    wire: MockWire,
+    sdk_runner: asyncio.Runner,
+    model: str,
+    api_base: str,
+    failure_type: type[httpx.TransportError],
 ) -> None:
-    wire.failure = httpx.ConnectError(SENSITIVE_VALUE)
-    _generate(
-        runner=sdk_runner,
-        config=TextGenerationConfig(
-            model=model,
-            api_key=SENSITIVE_VALUE,
-            api_base=api_base,
-            timeout_seconds=_SDK_WIRE_TIMEOUT_SECONDS,
-        ),
-        error=AIUnavailableError,
-    )
-    assert len(wire.requests) == 1
-
-
-@pytest.mark.parametrize(
-    ("model", "api_base"),
-    [
-        ("openai/gpt-4o-mini", "https://provider.invalid/openai/v1/"),
-        pytest.param("gateway/review-job", GATEWAY_BASE, id="gateway"),
-    ],
-)
-def test_read_timeouts_are_unavailable(
-    wire: MockWire, sdk_runner: asyncio.Runner, model: str, api_base: str
-) -> None:
-    wire.failure = httpx.ReadTimeout(SENSITIVE_VALUE)
+    wire.failure = failure_type(SENSITIVE_VALUE)
     _generate(
         runner=sdk_runner,
         config=TextGenerationConfig(

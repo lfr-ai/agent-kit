@@ -230,6 +230,12 @@ Each handled error emits one stdlib log record with `event`, `http_status`,
 No exception text, cause, traceback, request data, or validation details appear
 in runtime logs or problem bodies.
 
+Danish CPR numbers are personal data. The root package exports `CPR` (a
+validated value object whose `str` and `repr` are masked), `CPRFormatError`
+(its message never repeats the input) and `mask_cprs` (replaces the digits of
+every standalone CPR-shaped token with `*`). The runtime replaces CPR-bearing
+`X-Request-ID` values and writes CPR-bearing console identifiers as `unknown`.
+
 Starlette re-raises unexpected exceptions after sending the 500 response; test
 that response with `ASGITransport(raise_app_exceptions=False)`. Configure
 deployment-owned server/access/error logs separately to prevent data leakage.

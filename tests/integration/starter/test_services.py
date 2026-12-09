@@ -917,6 +917,7 @@ def test_default_is_local_and_emits_sanitized_structured_access_logs(
         "module",
         "function",
         "line",
+        "timestamp",
         "request_id",
         "trace_id",
         "http_status",

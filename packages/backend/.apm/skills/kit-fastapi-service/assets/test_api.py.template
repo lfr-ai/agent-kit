@@ -6,6 +6,7 @@ so it overrides ``get_container`` instead. Requires ``httpx`` and the AnyIO
 pytest plugin that ships with ``anyio``.
 """
 
+import logging
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from typing import Annotated, Final
@@ -28,7 +29,7 @@ from shop.api.rate_limit import (
 )
 from shop.api.settings import HTTPSettings
 from shop.application.ports import Item
-from shop.core.exceptions import NotFoundError
+from shop.core.exceptions import AuthenticationRequiredError, NotFoundError
 
 PROBLEM: Final[str] = "application/problem+json"
 ITEM: Final[Item] = Item(item_id="sku-1", name="Lamp", price_cents=1999)
@@ -102,16 +103,65 @@ def test_get_item_returns_public_schema(client: TestClient) -> None:
     assert response.json() == {"id": "sku-1", "name": "Lamp", "price_cents": 1999}
 
 
-def test_missing_item_is_problem_with_request_instance(client: TestClient) -> None:
-    response = client.get(
-        "/api/v1/items/nope", headers={"X-Request-ID": "req-12345678"}
-    )
+def test_missing_item_is_problem_logged_once(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.WARNING, logger="shop.api.problems"):
+        response = client.get(
+            "/api/v1/items/nope", headers={"X-Request-ID": "req-12345678"}
+        )
     assert response.status_code == 404
     assert response.headers["content-type"] == PROBLEM
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.headers["X-Request-ID"] == "req-12345678"
     body = response.json()
     assert body["code"] == "not_found"
-    assert body["instance"] == "urn:request:req-12345678"
-    assert response.headers["X-Request-ID"] == "req-12345678"
+    assert body["instance"].startswith("urn:uuid:")
+    problems = [r for r in caplog.records if getattr(r, "event", None) == "http.problem"]
+    assert len(problems) == 1
+    assert getattr(problems[0], "instance", None) == body["instance"]
+
+
+def test_cpr_shaped_request_id_is_replaced(client: TestClient) -> None:
+    response = client.get("/health/live", headers={"X-Request-ID": "req-0101901234"})
+    assert response.headers["X-Request-ID"] != "req-0101901234"
+    assert "0101901234" not in response.headers["X-Request-ID"]
+
+
+def test_authentication_required_is_401_with_bearer_challenge() -> None:
+    app = build(Container(catalog=FakeCatalog()))
+
+    @app.get("/api/v1/private")
+    async def private() -> dict[str, str]:
+        raise AuthenticationRequiredError("sign in to continue")
+
+    with TestClient(app) as test_client:
+        response = test_client.get("/api/v1/private")
+    assert response.status_code == 401
+    assert response.headers["WWW-Authenticate"] == "Bearer"
+    assert response.json()["code"] == "authentication_required"
+
+
+def test_unexpected_error_is_generic_500_logged_once(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    app = build(Container(catalog=FakeCatalog()))
+
+    @app.get("/api/v1/broken")
+    async def broken() -> dict[str, str]:
+        raise RuntimeError("secret detail")
+
+    with (
+        caplog.at_level(logging.ERROR, logger="shop.api"),
+        TestClient(app, raise_server_exceptions=False) as test_client,
+    ):
+        response = test_client.get("/api/v1/broken")
+    assert response.status_code == 500
+    assert response.json()["code"] == "internal_error"
+    assert "secret detail" not in response.text
+    events = [getattr(r, "event", None) for r in caplog.records]
+    assert events.count("http.unhandled_error") == 1
+    assert events.count("http.problem") == 1
 
 
 def test_unknown_route_and_validation_use_problem_details(client: TestClient) -> None:
@@ -228,6 +278,7 @@ def test_subject_limit_keys_by_the_verified_subject() -> None:
         200,
     )
     assert second.headers["content-type"] == PROBLEM
+    assert second.json()["code"] == "rate_limited"
     assert int(second.headers["Retry-After"]) >= 1
 
 

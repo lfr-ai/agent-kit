@@ -36,8 +36,8 @@ Development loop, cheapest first:
 | Each agent edit | Ruff and convention checks on the edited file (bounded, advisory) | Claude/Copilot edit hook |
 | While iterating | One test file or node | `task test -- <path>` |
 | Before committing | Format and lint fixes, ty, import contracts, unit and property tests not marked `slow` | `task check` |
-| `git commit` | File-scoped hygiene, secrets, Ruff, commit message | pre-commit hooks |
-| `git push` | Every static gate (ty, imports, contracts, pins, drift, docs; as many at once as test workers), duplication report (never fails) | pre-push hooks (`task verify -- static`) |
+| Operator `git commit` | File-scoped hygiene, secrets, Ruff, commit message | pre-commit hooks |
+| Operator `git push` | Nothing locally; CI runs every gate | none |
 | Before handoff and in CI | Lock check, every static gate, every test tier including `slow`, coverage | `task verify` |
 
 - `task check`: the fast inner loop; it may rewrite formatting and skips
@@ -46,8 +46,7 @@ Development loop, cheapest first:
   installs, so run `task bootstrap` after pulling a `uv.lock` change.
 - `task verify`: runs `uv lock --check` first, then the read-only static gates
   in parallel with a pass/fail and timing summary, then tests only after every
-  static gate passes; `task verify -- static` runs only the static gates (the
-  pre-push hook). Worker and gate limits are in
+  static gate passes; `task verify -- static` runs only the static gates. Worker and gate limits are in
   [tests/README.md](tests/README.md#running). The static gates cover formatting, lint, types,
   import architecture, source and profile contracts, native roles and drift,
   capability coverage, conventions, suppression reasons, governance, delivery
@@ -104,8 +103,8 @@ Development loop, cheapest first:
   [bunfig.toml](bunfig.toml) (locked JavaScript tooling), and
   [.secrets.baseline](.secrets.baseline) (detect-secrets).
 - `task precommit`: pre-commit-stage hooks on all files (requires a git repository
-  and Node.js for upstream Node hooks). The duplication check (Bun) runs at
-  pre-push and in CI.
+  and Node.js for upstream Node hooks). Duplication runs in CI; locally:
+  `bun run --bun jscpd -c .jscpd.json .`.
 - `task commit`: Conventional Commits; `uv run --locked cz bump --dry-run --yes`
   previews the next version without changing files.
 - Versioning, release builds and operator publication (`task version:preview`,
@@ -148,12 +147,12 @@ Development loop, cheapest first:
   hosted service. See [GitHub setup](docs/github-setup.md).
 - `task verify -- conventions`: shared AST checker for toolkit Python rules and
   named numeric values and double-backtick docstrings across the toolkit,
-  portable assets, and production Python templates; it also runs through the
-  pre-push static gate. See [hook stages](.pre-commit-config.yaml) and
+  portable assets, and production Python templates; it also runs in the
+  static gates of `task verify` and CI. See [hook stages](.pre-commit-config.yaml) and
   [comment review and gate limits](docs/devtools.md#convention-ownership).
 - `task verify -- suppressions`: checks active suppression comments in authored
   source and templates for explanatory reasons; the same checker runs in
-  the pre-push static gate. Reviewers assess the justification, and native tools
+  the static gates. Reviewers assess the justification, and native tools
   still own directive validity and stale-suppression diagnostics.
 - Task exposes recurring workflows plus a `default` target that lists them,
   not aliases for every maintainer script.

@@ -112,7 +112,7 @@ the default for documentation lookups.
 | Sentry (official remote and stdio) | the documented stdio token needs write scopes and no read-only switch was found |
 | Datadog (official remote) | OAuth and toolset selection are documented, but no read-only mode was found in the reviewed pages; it is per site and not available for GovCloud |
 | `azure-devops` | organization-specific endpoint and identity |
-| `gitnexus` | non-commercial license |
+| `gitnexus` | [PolyForm Noncommercial 1.0.0](https://github.com/abhigyanpatwari/GitNexus) license and an operator-built local index; kept as an inactive opt-in editor template, off by default |
 | Database and Temporal-endpoint servers | need the consumer's own endpoint and credentials; use the [editor templates](../packages/shared/.apm/skills/kit-editor/references/mcp.md) |
 
 Sentry and Datadog may be added later, with an adoption review, once an

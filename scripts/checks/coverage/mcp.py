@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 from agent_kit.core.guards import is_json_object, is_str_list
 from scripts.checks.coverage.inputs import read_json
+from scripts.checks.filesystem import RunCache
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -110,12 +111,13 @@ def _mcp_template_servers(
     return servers, failures
 
 
-def _mcp_templates(root: Path, names: set[str]) -> list[str]:
+def _mcp_templates(root: Path, names: set[str], cache: RunCache) -> list[str]:
     """Compare complete inactive native inventories without claiming tool safety.
 
     Args:
         root (Path): Repository root that holds the editor assets.
         names (set[str]): Server names every native template must define.
+        cache (RunCache): Run cache that decodes each template once.
 
     Returns:
         list[str]: Template failures; empty when the templates agree and are valid.
@@ -128,14 +130,17 @@ def _mcp_templates(root: Path, names: set[str]) -> list[str]:
         ("mcp-claude.json.template", "mcpServers"),
     ):
         servers, template_failures = _mcp_template_servers(
-            filename, read_json(home / filename), wrapper=wrapper, names=names
+            filename,
+            read_json(home / filename, cache=cache),
+            wrapper=wrapper,
+            names=names,
         )
         failures.extend(template_failures)
         if servers is not None:
             definitions.append(servers)
     if any(item != definitions[0] for item in definitions):
         failures.append("native MCP template server definitions disagree")
-    optional = read_json(home / "mcp-optional.json.template")
+    optional = read_json(home / "mcp-optional.json.template", cache=cache)
     optional_servers = {
         name: _ACTIVE_MCP_SERVERS[name] for name in ("context7", "microsoft-learn")
     }
@@ -159,13 +164,18 @@ def active_mcp_manifests(root: Path) -> list[str]:
 
 
 def integration_failures(
-    root: Path, sections: dict[str, dict[str, object]]
+    root: Path,
+    sections: dict[str, dict[str, object]],
+    *,
+    cache: RunCache | None = None,
 ) -> list[str]:
     """Check integration, MCP template, and hook migration inventories.
 
     Args:
         root (Path): Repository root that holds the editor assets.
         sections (dict[str, dict[str, object]]): Validated baseline sections.
+        cache (RunCache | None): Run cache whose decoded templates are reused;
+            ``None`` reads afresh.
 
     Returns:
         list[str]: One failure per violated integration, template, or hook rule.
@@ -186,7 +196,7 @@ def integration_failures(
         failures.append(
             "integration source inventory must match the baseline with no implicit active servers"
         )
-    failures.extend(_mcp_templates(root, set(sections["mcp"])))
+    failures.extend(_mcp_templates(root, set(sections["mcp"]), cache or RunCache()))
     if set(sections["hooks"]) != {
         "session-context",
         "tool-guardian",

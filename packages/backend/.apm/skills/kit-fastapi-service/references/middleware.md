@@ -33,14 +33,15 @@ stack, so they carry no CORS or security headers; keep expected failures as
 
 ## Templates
 
-- [middleware.py.template](../assets/middleware.py.template): request id with a
-  `ContextVar`, access log, security headers, body size limit.
+- [middleware.py.template](../assets/middleware.py.template): request id bound
+  through `bind_request_id` from `logging_setup`, access log, security
+  headers, body size limit.
 - [rate_limit.py.template](../assets/rate_limit.py.template): rate limiter
   middleware and per-subject dependency over a `RateLimitStore` port, with
   route policies, failure modes, and an in-memory fixed-window store; the
   Redis store and algorithms are in [rate limiting](rate-limiting.md).
 - [problems.py.template](../assets/problems.py.template): the problem response
-  every middleware rejection uses.
+  every middleware rejection uses; it logs one record per problem.
 
 Write middleware as pure ASGI classes. `BaseHTTPMiddleware` buffers
 `call_next`, has historically broken `ContextVar` propagation and background
@@ -52,7 +53,8 @@ tasks, and cannot change the `receive` channel cleanly.
   pattern and length; otherwise generate one. Echo it in the response. Prefer
   W3C `traceparent` when a tracing system is present and keep `X-Request-ID`
   for humans.
-- Access log: method, path without query string, status, duration, request id.
+- Access log: one `http.request` record with method, path without query
+  string, status, and duration; the logging filter adds the request id.
   Never headers, cookies, query strings, bodies, or tokens. Log one line per
   request; let the server log tracebacks.
 - CORS: list explicit origins (scheme, host, optional port; no path or

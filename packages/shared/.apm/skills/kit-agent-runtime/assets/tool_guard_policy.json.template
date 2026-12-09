@@ -17,11 +17,11 @@
       "reason": "file commonly holds tokens or state with secrets; confirm before access"
     },
     {
-      "id": "force-push",
+      "id": "git-readonly",
       "decision": "deny",
-      "match": "segment",
-      "pattern": "\\bgit\\b.*\\bpush\\b.*(\\s--force(?![-\\w])|\\s-[a-z]*f[a-z]*\\b|\\s\\+[^\\s]+)",
-      "reason": "force push rewrites shared history; an operator performs it outside the agent"
+      "match": "command",
+      "pattern": "\\bgit(?:\\.exe)?(?![\\w.])(?!\\s+(?:(?:--no-pager|--no-optional-locks)\\s+)*(?:diff|status|log|show|blame|ls-files|rev-parse)(?:\\s|$))",
+      "reason": "agents only inspect Git (diff, status, log, show, blame, ls-files, rev-parse); every other Git command belongs to the operator"
     },
     {
       "id": "recursive-root-delete",
@@ -66,17 +66,10 @@
       "reason": "relaxes the PowerShell script execution policy"
     },
     {
-      "id": "history-rewrite",
-      "decision": "ask",
-      "match": "segment",
-      "pattern": "\\bgit\\b.*\\b(reset\\s+--hard|clean\\s+-[a-z]*f|filter-branch|filter-repo|push\\b.*\\s--force-(with-lease|if-includes)|push\\b.*\\s(--delete|-d)\\b|branch\\s+-d\\b|tag\\s+-d\\b|stash\\s+(drop|clear)|update-ref\\s+-d\\b|reflog\\s+expire)",
-      "reason": "discards local work or rewrites history; confirm the target first"
-    },
-    {
       "id": "remote-publication",
       "decision": "ask",
       "match": "segment",
-      "pattern": "\\bgit\\b.*\\bpush\\b|\\b(npm|pnpm|yarn)\\s+publish\\b|\\b(twine|uv)\\s+(upload|publish)\\b|\\b(poetry|cargo|dotnet\\s+nuget)\\s+(publish|push)\\b|\\b(docker|podman)\\s+push\\b|\\bgh\\s+(release\\s+(create|upload|delete)|pr\\s+merge|repo\\s+(create|delete|edit))\\b|\\bterraform\\s+(apply|destroy|import)\\b|\\bkubectl\\s+(apply|delete|replace|patch|scale)\\b|\\bhelm\\s+(install|upgrade|uninstall|rollback)\\b|\\baz\\b.*\\s(create|delete|deploy|update)\\b|\\bbicep\\b.*\\bdeploy\\b",
+      "pattern": "\\b(npm|pnpm|yarn)\\s+publish\\b|\\b(twine|uv)\\s+(upload|publish)\\b|\\b(poetry|cargo|dotnet\\s+nuget)\\s+(publish|push)\\b|\\b(docker|podman)\\s+push\\b|\\bgh\\s+(release\\s+(create|upload|delete)|pr\\s+merge|repo\\s+(create|delete|edit))\\b|\\bterraform\\s+(apply|destroy|import)\\b|\\bkubectl\\s+(apply|delete|replace|patch|scale)\\b|\\bhelm\\s+(install|upgrade|uninstall|rollback)\\b|\\baz\\b.*\\s(create|delete|deploy|update)\\b|\\bbicep\\b.*\\bdeploy\\b",
       "reason": "publishes or changes remote resources; this is an operator-approved action"
     },
     {

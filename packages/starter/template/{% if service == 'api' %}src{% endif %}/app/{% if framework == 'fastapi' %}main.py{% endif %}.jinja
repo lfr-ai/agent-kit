@@ -1,4 +1,10 @@
-"""ASGI entry point for the {{ project_name }} service."""
+"""ASGI entry point and composition root for the {{ project_name }} service.
+
+Extend:
+    Read new configuration in ``app.settings``; open a new resource in the
+    lifespan's ``AsyncExitStack`` and publish it on ``app.state``; add a route
+    as its own ``APIRouter`` module included here after ``create_app``.
+"""
 
 {% if data != 'none' or cache != 'none' or auth != 'none' or ai_service != 'none' -%}
 from collections.abc import AsyncGenerator

@@ -11,6 +11,10 @@ Usage::
 
     @router.get("/items")
     async def list_items(principal: ItemsReader) -> ItemPage: ...
+
+Extend:
+    Add an authorization rule in ``policy.py`` and reuse ``require``; keep
+    token handling in ``authenticate`` so failures share one response shape.
 """
 
 import logging

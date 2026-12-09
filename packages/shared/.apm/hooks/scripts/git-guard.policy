@@ -1,43 +1,13 @@
 {
   "schema_version": 1,
-  "description": "Agent safety guard, not a sandbox. Git is read-only outside AGENT_KIT_DIR; inside it, local changes, fetch, pull and explicit non-default-branch pushes reach native approval. Named tooling and metadata changes require explicit authorization and approval. Credential access, dangerous operations and unaudited installation are denied. Unmatched calls keep the host's approval rules.",
+  "description": "Agent safety guard, not a sandbox. Git is read-only for agents in every checkout: staging, commits, stash, branches, fetch, pull, push and history changes belong to the operator. Named tooling and metadata changes require explicit authorization and approval. Credential access, dangerous operations and unaudited installation are denied. Unmatched calls keep the host's approval rules.",
   "rules": [
     {
       "id": "git-readonly",
       "decision": "deny",
       "match": "command",
-      "except_in": "AGENT_KIT_DIR",
       "pattern": "\\bgit(?:\\.exe)?(?![\\w.])(?!\\s+(?:(?:--no-pager|--no-optional-locks)\\s+)*(?:diff|status|log|show|blame|ls-files|rev-parse)(?:\\s|$))",
-      "reason": "only diff, status, log, show, blame, ls-files and rev-parse are available; staging, commits, branches, fetch, pull and push belong to the operator"
-    },
-    {
-      "id": "git-kit-writes",
-      "decision": "deny",
-      "match": "command",
-      "only_in": "AGENT_KIT_DIR",
-      "pattern": "\\bgit(?:\\.exe)?(?![\\w.])(?!\\s+(?:(?:--no-pager|--no-optional-locks)\\s+)*(?:diff|status|log|show|blame|ls-files|rev-parse|add|commit|switch|restore|fetch|pull|push)(?:\\s|$))",
-      "reason": "in the registered kit checkout, inspect, stage, commit, switch, restore, fetch, pull and explicit safe pushes reach native approval; other Git commands remain operator-only"
-    },
-    {
-      "id": "git-bypass-hooks",
-      "decision": "deny",
-      "match": "command",
-      "pattern": "(?:^|(?<=\\n))(?>[^\\n]*?\\bgit(?:\\.exe)?(?![\\w.]))(?>[^\\n]*?\\s(?:commit|push)\\b)[^\\n]*(?:\\s--no-v[\\w-]*|\\s-[a-z]*n[a-z]*)(?:\\s|$)",
-      "reason": "commit and push hooks must run; bypassing them is an operator decision"
-    },
-    {
-      "id": "git-push-target",
-      "decision": "deny",
-      "match": "command",
-      "pattern": "\\bgit(?:\\.exe)?\\s+(?:(?:--no-pager|--no-optional-locks)\\s+)*push\\b(?!\\s+[a-z0-9][a-z0-9_-]*\\s+(?!(?:main|master|trunk|head)(?:\\s|$))(?!(?:refs|heads|tags)/)(?!v?[0-9]+(?:\\.[0-9]+)+)[a-z0-9][a-z0-9_./-]*\\s*$)",
-      "reason": "push needs an explicit remote and branch other than main/master/trunk/HEAD, with no force, deletion, wildcard, tag, version-like name, refspec or hook-bypass options; confirm the actual default branch and obtain native approval"
-    },
-    {
-      "id": "git-fetch-refspec",
-      "decision": "deny",
-      "match": "command",
-      "pattern": "\\bgit(?:\\.exe)?\\s+(?:(?:--no-pager|--no-optional-locks)\\s+)*(?:fetch|pull)\\b(?!(?:\\s+(?:--(?!(?:refmap|upload-pack|force)(?![\\w-]))\\S*|-[^-\\sf][^\\sf]*)(?:\\s+[0-9]+)?)*+(?:\\s+[a-z0-9][a-z0-9_-]*(?:\\s+(?!tag(?:\\s|$))[a-z0-9][a-z0-9_./-]*)?)?(?:\\s+(?:--(?!(?:refmap|upload-pack|force)(?![\\w-]))\\S*|-[^-\\sf][^\\sf]*)(?:\\s+[0-9]+)?)*+\\s*$)|(?:^|(?<=\\n))(?>[^\\n]*?\\bgit(?:\\.exe)?\\s+(?:(?:--no-pager|--no-optional-locks)\\s+)*(?:fetch|pull)\\b)[^\\n]*?\\s--(?:f|fo|for|forc|force|r|re|ref|refm|refma|refmap|u|up|upl|uplo|uploa|upload|upload-|upload-p|upload-pa|upload-pac|upload-pack|prune-t|prune-ta|prune-tag|prune-tags)(?:=|\\s|$)",
-      "reason": "fetch and pull take only options, a named remote and one branch; refspecs, URLs, paths, tags, force, refmap, upload-pack and tag-pruning options, including abbreviations, are operator decisions"
+      "reason": "agents only inspect Git (diff, status, log, show, blame, ls-files, rev-parse); staging, commits, stash, branches, fetch, pull, push and history changes belong to the operator"
     },
     {
       "id": "git-unsafe-options",
@@ -57,8 +27,8 @@
       "id": "github-readonly",
       "decision": "deny",
       "match": "command",
-      "pattern": "\\bgh(?:\\.exe)?(?![\\w.])(?!\\s+(?:pr|issue|run|release|repo)\\s+(?:view|list|diff|checks|status)(?:\\s|$))|\\bgh(?:\\.exe)?(?![\\w.]).*(?:\\s--(?:jq|template|web)(?:=|\\s|$)|[;&|<>])",
-      "reason": "only literal read-only GitHub CLI commands are available; API, authentication and publication belong to the operator"
+      "pattern": "\\bgh(?:\\.exe)?(?![\\w.])(?!\\s+(?:(?:pr|issue|run|release|repo|workflow|label|cache|ruleset)\\s+(?:view|list|diff|checks|status|watch)|search\\s+(?:repos|issues|prs|code|commits)|auth\\s+status(?!(?:(?!\\bgh(?:\\.exe)?(?![\\w.])\\s+auth\\s+status)[^\\n])*\\s(?:-[a-zA-Z]*t|--show-token(?:[=\\s]|$)))|api(?=\\s)(?!(?:(?!\\bgh(?:\\.exe)?(?![\\w.])\\s+api(?=\\s))[^\\n])*\\s(?:(?:-[a-zA-Z]*X|--method)(?:[=\\s](?!\\s*[gG][eE][tT](?:\\s|$))|(?![=\\s])(?![gG][eE][tT](?:\\s|$)))|-[a-zA-Z]*[fFH]|--(?:field|raw-field|input|header)(?:[=\\s]|$)|graphql(?:\\s|$))))(?:\\s|$))|\\bgh(?:\\.exe)?(?![\\w.])(?:(?!\\bgh(?:\\.exe)?(?![\\w.]))[^\\n])*(?:\\s--web(?:=|\\s|$)|[;&|<>])",
+      "reason": "only read-only GitHub CLI commands are available (view, list, search, auth status and GET-only api); writes, credentials and publication belong to the operator"
     },
     {
       "id": "git-metadata-shell-access",
@@ -171,8 +141,58 @@
       "id": "repository-write-tools",
       "decision": "deny",
       "match": "tool",
-      "pattern": "push_files|create_or_update_file|delete_file|create_branch|create_commit|create_ref|update_ref|create_tree|create_pull_request|update_pull_request|merge_pull_request",
-      "reason": "repository writes through MCP remain operator-only; the scoped Git exception does not authorize MCP publication"
+      "pattern": "push_files|create_or_update_file|delete_file|create_branch|create_commit|create_ref|update_ref|create_tree|create_pull_request|update_pull_request|merge_pull_request|create_repository|fork_repository|create_issue|update_issue|add_issue_comment|add_sub_issue|remove_sub_issue|reprioritize_sub_issue|assign_copilot_to_issue|request_copilot_review|create_gist|update_gist|run_workflow|rerun_workflow_run|rerun_failed_jobs|cancel_workflow_run|delete_workflow_run_logs|dismiss_notification|mark_all_notifications_read|manage_notification_subscription|manage_repository_notification_subscription|star_repository|unstar_repository|add_comment_to_pending_review|create_pending_pull_request_review|submit_pending_pull_request_review|delete_pending_pull_request_review|create_and_submit_pull_request_review|(?:issue|sub_issue|label|projects|pull_request_review|discussion)_write|(?:create|update|merge)_merge_request|(?:^|[_/.-])(?:repo|wit|pipelines|build|release|wiki|testplan|work)_(?:create|update|add|delete|remove|run|link|unlink|reply|vote|assign|set|queue|cancel|retry|resolve)",
+      "reason": "repository, issue, review, workflow, pipeline and work-item writes through GitHub, GitLab or Azure DevOps MCP servers belong to the operator, like Git mutations"
+    },
+    {
+      "id": "forge-mcp-writes",
+      "decision": "deny",
+      "match": "tool",
+      "tools": ".*(?:^|[_./-])(?:github|gitlab|ado|azure-?devops|azuredevops)(?:[_./-]|$).*",
+      "pattern": "(?:^|[_./-])(?:create|update|delete|merge(?!_requests?(?:_|$))|add|remove|link|unlink|rerun|retry|cancel|trigger|reply|resolve|vote|push|fork|star|unstar|assign|play|dismiss|submit|approve|close|reopen|lock|unlock|transfer|archive|upload|publish|edit|write|set|mark|reprioritize)(?:[_-]|$)",
+      "reason": "GitHub, GitLab and Azure DevOps MCP tools that create, change or trigger remote state belong to the operator; read, list, get and search tools stay available"
+    },
+    {
+      "id": "remote-access",
+      "decision": "deny",
+      "match": "segment",
+      "pattern": "^(?:(?:\\w+=\\S*|env|nohup|time|command|exec|call|sudo|&|(?:pwsh|powershell|bash|sh|zsh|cmd)(?:\\.exe)?(?:\\s+(?:-(?:executionpolicy|ep|windowstyle|w|workingdirectory|wd|outputformat|of|inputformat|if|configurationname)\\s+[^\\s-]\\S*|[-/]\\S+))*+|uv(?:\\.exe)?\\s+run(?:\\s+-\\S+)*+)\\s+)*+(?:\\S*[\\\\/])?(?!ssh-add(?:\\.exe)?\\s+-[lL]\\s*$|ssh-keygen(?:\\.exe)?\\s+-l[fEv]*(?:\\s+(?:-[fEv]+|[^\\s-]\\S*))*\\s*$)(?:ssh|scp|sftp|mosh|ssh-copy-id|ssh-add|ssh-keygen|ssh-keyscan|telnet|ngrok|devtunnel|enter-pssession|new-pssession|etsn|nsn)(?:\\.exe)?(?:\\s|$)|^(?:(?:\\w+=\\S*|env|nohup|time|command|exec|call|sudo|&|(?:pwsh|powershell|bash|sh|zsh|cmd)(?:\\.exe)?(?:\\s+(?:-(?:executionpolicy|ep|windowstyle|w|workingdirectory|wd|outputformat|of|inputformat|if|configurationname)\\s+[^\\s-]\\S*|[-/]\\S+))*+|uv(?:\\.exe)?\\s+run(?:\\s+-\\S+)*+)\\s+)*+(?:\\S*[\\\\/])?code(?:-insiders)?(?:\\.exe|\\.cmd)?\\s+tunnel(?:\\s|$)|^(?:(?:\\w+=\\S*|env|nohup|time|command|exec|call|sudo|&|(?:pwsh|powershell|bash|sh|zsh|cmd)(?:\\.exe)?(?:\\s+(?:-(?:executionpolicy|ep|windowstyle|w|workingdirectory|wd|outputformat|of|inputformat|if|configurationname)\\s+[^\\s-]\\S*|[-/]\\S+))*+|uv(?:\\.exe)?\\s+run(?:\\s+-\\S+)*+)\\s+)*+(?:\\S*[\\\\/])?rsync(?:\\.exe)?\\s(?:.*\\s)?(?:rsync://|(?:[\\w.-]+@)?[\\w.-]{2,}:)|^(?:(?:\\w+=\\S*|env|nohup|time|command|exec|call|sudo|&|(?:pwsh|powershell|bash|sh|zsh|cmd)(?:\\.exe)?(?:\\s+(?:-(?:executionpolicy|ep|windowstyle|w|workingdirectory|wd|outputformat|of|inputformat|if|configurationname)\\s+[^\\s-]\\S*|[-/]\\S+))*+|uv(?:\\.exe)?\\s+run(?:\\s+-\\S+)*+)\\s+)*+(?:\\S*[\\\\/])?(?:invoke-command|icm)\\s(?:.*\\s)?-(?:computername|cn|session|hostname|vmname)(?:\\s|$)",
+      "reason": "remote shells, file transfer to other hosts, SSH key changes and public tunnels belong to the operator"
+    },
+    {
+      "id": "cloud-mutations",
+      "decision": "deny",
+      "match": "segment",
+      "pattern": "^(?:(?:\\w+=\\S*|env|nohup|time|command|exec|call|sudo|&|(?:pwsh|powershell|bash|sh|zsh|cmd)(?:\\.exe)?(?:\\s+(?:-(?:executionpolicy|ep|windowstyle|w|workingdirectory|wd|outputformat|of|inputformat|if|configurationname)\\s+[^\\s-]\\S*|[-/]\\S+))*+|uv(?:\\.exe)?\\s+run(?:\\s+-\\S+)*+)\\s+)*+(?:\\S*[\\\\/])?(?:az(?:\\.cmd|\\.exe)?|python[\\d.]*(?:\\.exe)?\\s+-m\\s+azure\\.cli)(?:\\s+--(?:debug|verbose|only-show-errors)|\\s+--?(?:subscription|output|o|query)\\s+[^\\s-]\\S*)*+(?:\\s+[^\\s-]\\S*+)*?\\s+(?:abandon|add|apply|approve|assign|attach|acr\\s+(?:pack\\s+)?build|cancel|checkout|clear|complete|config-zip|configure|create|deallocate|delete|deploy|detach|disable|secret\\s+download|enable|failover|generate|grant|import|install|(?<!devops\\s)invoke|login|logout|move|open-port|publish|purge|reactivate|redeploy|regenerate|reimage|reject|remove|renew|reset|resize|restart|restore|revoke|rotate|run|scale|set|ssh|start|stop|swap|sync|tag|up|update|upgrade|upload|get-access-token|get-credentials|list-keys|list-secrets|list-credentials|list-publishing-\\w+|show-connection-string|secret\\s+show|keys\\s+list|credential\\s+(?:list|show)|build\\s+queue|get-shared-keys|key\\s+list|connection-string\\s+show|admin-key\\s+show)(?:-\\w+)*+(?:\\s+-|\\s*$|\\s+[^\\s-]*[^\\w\\s-]\\S*)|^(?:(?:\\w+=\\S*|env|nohup|time|command|exec|call|sudo|&|(?:pwsh|powershell|bash|sh|zsh|cmd)(?:\\.exe)?(?:\\s+(?:-(?:executionpolicy|ep|windowstyle|w|workingdirectory|wd|outputformat|of|inputformat|if|configurationname)\\s+[^\\s-]\\S*|[-/]\\S+))*+|uv(?:\\.exe)?\\s+run(?:\\s+-\\S+)*+)\\s+)*+(?:\\S*[\\\\/])?(?:az(?:\\.cmd|\\.exe)?|python[\\d.]*(?:\\.exe)?\\s+-m\\s+azure\\.cli)(?:\\s+--(?:debug|verbose|only-show-errors)|\\s+--?(?:subscription|output|o|query)\\s+[^\\s-]\\S*)*+\\s+rest(?=\\s|$)(?=.*\\s(?:(?:--m\\w*(?:\\s+|=)|-m\\s*)(?!get(?:\\s|$))\\S|--?b)|.*(?:vault|managedhsm)\\.(?:azure\\.net|azure\\.cn|usgovcloudapi\\.net|microsoftazure\\.de))|^(?:(?:\\w+=\\S*|env|nohup|time|command|exec|call|sudo|&|(?:pwsh|powershell|bash|sh|zsh|cmd)(?:\\.exe)?(?:\\s+(?:-(?:executionpolicy|ep|windowstyle|w|workingdirectory|wd|outputformat|of|inputformat|if|configurationname)\\s+[^\\s-]\\S*|[-/]\\S+))*+|uv(?:\\.exe)?\\s+run(?:\\s+-\\S+)*+)\\s+)*+(?:\\S*[\\\\/])?(?:az(?:\\.cmd|\\.exe)?|python[\\d.]*(?:\\.exe)?\\s+-m\\s+azure\\.cli)(?:\\s+--(?:debug|verbose|only-show-errors)|\\s+--?(?:subscription|output|o|query)\\s+[^\\s-]\\S*)*+\\s+devops\\s+invoke(?=.*\\s(?:--ht[\\w-]*(?:\\s+|=)(?!get(?:\\s|$))\\S|--i[\\w-]*(?:[\\s=]|$)))|^(?:(?:\\w+=\\S*|env|nohup|time|command|exec|call|sudo|&|(?:pwsh|powershell|bash|sh|zsh|cmd)(?:\\.exe)?(?:\\s+(?:-(?:executionpolicy|ep|windowstyle|w|workingdirectory|wd|outputformat|of|inputformat|if|configurationname)\\s+[^\\s-]\\S*|[-/]\\S+))*+|uv(?:\\.exe)?\\s+run(?:\\s+-\\S+)*+)\\s+)*+(?:\\S*[\\\\/])?(?:(?:new|set|remove|update|start|stop|restart|invoke|publish|import|move|grant|revoke|reset|register|unregister|connect|disconnect|add|enable|disable|suspend|resume|restore|backup|sync|install|uninstall|deploy)-az\\w*|get-az(?:accesstoken|\\w*(?:accountkey|secret|credential|sastoken|connectionstring|publishingprofile)\\w*))(?:\\s|$)|^(?:(?:\\w+=\\S*|env|nohup|time|command|exec|call|sudo|&|(?:pwsh|powershell|bash|sh|zsh|cmd)(?:\\.exe)?(?:\\s+(?:-(?:executionpolicy|ep|windowstyle|w|workingdirectory|wd|outputformat|of|inputformat|if|configurationname)\\s+[^\\s-]\\S*|[-/]\\S+))*+|uv(?:\\.exe)?\\s+run(?:\\s+-\\S+)*+)\\s+)*+(?:\\S*[\\\\/])?(?:terraform|tofu|terragrunt)(?:\\.exe|\\.cmd)?(?:\\s+-\\S+)*+\\s+(?:apply|destroy|import|taint|untaint|force-unlock|login|logout|run-all|state\\s+(?:rm|mv|push|replace-provider)|workspace\\s+(?:new|delete|select))(?:\\s|$)|^(?:(?:\\w+=\\S*|env|nohup|time|command|exec|call|sudo|&|(?:pwsh|powershell|bash|sh|zsh|cmd)(?:\\.exe)?(?:\\s+(?:-(?:executionpolicy|ep|windowstyle|w|workingdirectory|wd|outputformat|of|inputformat|if|configurationname)\\s+[^\\s-]\\S*|[-/]\\S+))*+|uv(?:\\.exe)?\\s+run(?:\\s+-\\S+)*+)\\s+)*+(?:\\S*[\\\\/])?(?:azd)(?:\\.exe|\\.cmd)?(?:\\s+-\\S+)*+\\s+(?:up|provision|deploy|down|publish|env\\s+(?:new|set|refresh|select|remove)|auth\\s+(?:login|logout)|pipeline\\s+config|hooks\\s+run|config\\s+(?:set|unset|reset))(?:\\s|$)|^(?:(?:\\w+=\\S*|env|nohup|time|command|exec|call|sudo|&|(?:pwsh|powershell|bash|sh|zsh|cmd)(?:\\.exe)?(?:\\s+(?:-(?:executionpolicy|ep|windowstyle|w|workingdirectory|wd|outputformat|of|inputformat|if|configurationname)\\s+[^\\s-]\\S*|[-/]\\S+))*+|uv(?:\\.exe)?\\s+run(?:\\s+-\\S+)*+)\\s+)*+(?:\\S*[\\\\/])?(?:kubectl|oc)(?:\\.exe)?(?:\\s+(?:--?(?:n|namespace|context|kubeconfig|cluster|user|server|s|token)\\s+\\S+|-\\S+))*+\\s+(?:apply|create|delete|edit|patch|replace|scale|autoscale|set|label|annotate|taint|cordon|uncordon|drain|exec|cp|run|expose|port-forward|proxy|attach|debug|rollout\\s+(?:restart|undo|pause|resume)|config\\s+(?:set|set-context|set-cluster|set-credentials|unset|use-context|use|delete-context|delete-cluster|delete-user|rename-context))(?:\\s|$)|^(?:(?:\\w+=\\S*|env|nohup|time|command|exec|call|sudo|&|(?:pwsh|powershell|bash|sh|zsh|cmd)(?:\\.exe)?(?:\\s+(?:-(?:executionpolicy|ep|windowstyle|w|workingdirectory|wd|outputformat|of|inputformat|if|configurationname)\\s+[^\\s-]\\S*|[-/]\\S+))*+|uv(?:\\.exe)?\\s+run(?:\\s+-\\S+)*+)\\s+)*+(?:\\S*[\\\\/])?helm(?:\\.exe)?(?:\\s+(?:--?(?:n|namespace|kube-context|kubeconfig)\\s+\\S+|-\\S+))*+\\s+(?:install|upgrade|uninstall|delete|rollback|push|registry\\s+(?:login|logout)|repo\\s+(?:add|remove|update)|plugin\\s+(?:install|uninstall|update))(?:\\s|$)|^(?:(?:\\w+=\\S*|env|nohup|time|command|exec|call|sudo|&|(?:pwsh|powershell|bash|sh|zsh|cmd)(?:\\.exe)?(?:\\s+(?:-(?:executionpolicy|ep|windowstyle|w|workingdirectory|wd|outputformat|of|inputformat|if|configurationname)\\s+[^\\s-]\\S*|[-/]\\S+))*+|uv(?:\\.exe)?\\s+run(?:\\s+-\\S+)*+)\\s+)*+(?:\\S*[\\\\/])?(?:bicep)(?:\\.exe|\\.cmd)?(?:\\s+-\\S+)*+\\s+(?:publish)(?:\\s|$)",
+      "reason": "Azure, Azure DevOps, infrastructure and cluster changes, sign-ins, remote execution and credential reads belong to operator workflows; inspect with list, show, get or plan"
+    },
+    {
+      "id": "container-registry",
+      "decision": "deny",
+      "match": "segment",
+      "pattern": "^(?:(?:\\w+=\\S*|env|nohup|time|command|exec|call|sudo|&|(?:pwsh|powershell|bash|sh|zsh|cmd)(?:\\.exe)?(?:\\s+(?:-(?:executionpolicy|ep|windowstyle|w|workingdirectory|wd|outputformat|of|inputformat|if|configurationname)\\s+[^\\s-]\\S*|[-/]\\S+))*+|uv(?:\\.exe)?\\s+run(?:\\s+-\\S+)*+)\\s+)*+(?:\\S*[\\\\/])?(?:docker|podman|nerdctl|buildah)(?:\\.exe)?(?:\\s+(?:--?(?:context|c|host|h|config)\\s+\\S+|-\\S+))*+\\s+(?:(?:image\\s+|manifest\\s+)?push|login|logout|trust|swarm|secret\\s+(?:create|rm)|volume\\s+rm|(?:\\w+\\s+)?prune|plugin\\s+install|(?:buildx\\s+)?imagetools\\s+create|compose\\s+push|context\\s+(?:create|use|update|rm|import))(?:\\s|$)|^(?:(?:\\w+=\\S*|env|nohup|time|command|exec|call|sudo|&|(?:pwsh|powershell|bash|sh|zsh|cmd)(?:\\.exe)?(?:\\s+(?:-(?:executionpolicy|ep|windowstyle|w|workingdirectory|wd|outputformat|of|inputformat|if|configurationname)\\s+[^\\s-]\\S*|[-/]\\S+))*+|uv(?:\\.exe)?\\s+run(?:\\s+-\\S+)*+)\\s+)*+(?:\\S*[\\\\/])?(?:docker|podman|nerdctl|buildah)(?:\\.exe)?\\s(?:.*\\s)?(?:--push|--output[=\\s]type=registry\\S*|--privileged|--(?:pid|network|net|ipc|userns|uts)[=\\s]host|(?:-v|--volume)[=\\s]/:\\S*)(?:[\\s=]|$)|^(?:(?:\\w+=\\S*|env|nohup|time|command|exec|call|sudo|&|(?:pwsh|powershell|bash|sh|zsh|cmd)(?:\\.exe)?(?:\\s+(?:-(?:executionpolicy|ep|windowstyle|w|workingdirectory|wd|outputformat|of|inputformat|if|configurationname)\\s+[^\\s-]\\S*|[-/]\\S+))*+|uv(?:\\.exe)?\\s+run(?:\\s+-\\S+)*+)\\s+)*+(?:\\S*[\\\\/])?(?:oras|crane|skopeo|regctl)(?:\\.exe|\\.cmd)?(?:\\s+-\\S+)*+\\s+(?:push|copy|cp|login|logout|delete|tag|mutate|append|attach|sync)(?:\\s|$)",
+      "reason": "image publication, registry sign-in, host-privileged containers and destructive container cleanup belong to the operator"
+    },
+    {
+      "id": "package-publication",
+      "decision": "deny",
+      "match": "segment",
+      "pattern": "^(?:(?:\\w+=\\S*|env|nohup|time|command|exec|call|sudo|&|(?:pwsh|powershell|bash|sh|zsh|cmd)(?:\\.exe)?(?:\\s+(?:-(?:executionpolicy|ep|windowstyle|w|workingdirectory|wd|outputformat|of|inputformat|if|configurationname)\\s+[^\\s-]\\S*|[-/]\\S+))*+|uv(?:\\.exe)?\\s+run(?:\\s+-\\S+)*+)\\s+)*+(?:\\S*[\\\\/])?(?:npm|pnpm|yarn|bun)(?:\\.exe|\\.cmd)?(?:\\s+(?:(?:-w|--workspace|--filter|-f|--dir|-c|--prefix)\\s+(?!(?:npm|publish)(?:\\s|$))[^\\s-]\\S*|-\\S+))*+\\s+(?:workspace\\s+\\S+\\s+)?(?:npm\\s+)?(?:publish|unpublish|deprecate|dist-tag|owner|access|login|logout|adduser|token)(?:\\s|$)|^(?:(?:\\w+=\\S*|env|nohup|time|command|exec|call|sudo|&|(?:pwsh|powershell|bash|sh|zsh|cmd)(?:\\.exe)?(?:\\s+(?:-(?:executionpolicy|ep|windowstyle|w|workingdirectory|wd|outputformat|of|inputformat|if|configurationname)\\s+[^\\s-]\\S*|[-/]\\S+))*+|uv(?:\\.exe)?\\s+run(?:\\s+-\\S+)*+)\\s+)*+(?:\\S*[\\\\/])?(?:uv|poetry|hatch|flit|cargo|gem|vsce|ovsx|maturin)(?:\\.exe|\\.cmd)?(?:\\s+-\\S+)*+\\s+(?:publish|upload|push|yank|owner|login)(?:\\s|$)|^(?:(?:\\w+=\\S*|env|nohup|time|command|exec|call|sudo|&|(?:pwsh|powershell|bash|sh|zsh|cmd)(?:\\.exe)?(?:\\s+(?:-(?:executionpolicy|ep|windowstyle|w|workingdirectory|wd|outputformat|of|inputformat|if|configurationname)\\s+[^\\s-]\\S*|[-/]\\S+))*+|uv(?:\\.exe)?\\s+run(?:\\s+-\\S+)*+)\\s+)*+(?:\\S*[\\\\/])?(?:python[\\d.]*(?:\\.exe)?\\s+-m\\s+)?twine(?:\\.exe)?\\s+upload(?:\\s|$)|^(?:(?:\\w+=\\S*|env|nohup|time|command|exec|call|sudo|&|(?:pwsh|powershell|bash|sh|zsh|cmd)(?:\\.exe)?(?:\\s+(?:-(?:executionpolicy|ep|windowstyle|w|workingdirectory|wd|outputformat|of|inputformat|if|configurationname)\\s+[^\\s-]\\S*|[-/]\\S+))*+|uv(?:\\.exe)?\\s+run(?:\\s+-\\S+)*+)\\s+)*+(?:\\S*[\\\\/])?(?:dotnet(?:\\.exe)?\\s+)?nuget(?:\\.exe)?(?:\\s+-\\S+)*+\\s+(?:push|delete)(?:\\s|$)|^(?:(?:\\w+=\\S*|env|nohup|time|command|exec|call|sudo|&|(?:pwsh|powershell|bash|sh|zsh|cmd)(?:\\.exe)?(?:\\s+(?:-(?:executionpolicy|ep|windowstyle|w|workingdirectory|wd|outputformat|of|inputformat|if|configurationname)\\s+[^\\s-]\\S*|[-/]\\S+))*+|uv(?:\\.exe)?\\s+run(?:\\s+-\\S+)*+)\\s+)*+(?:\\S*[\\\\/])?(?:mvn|mvnw|gradle|gradlew)(?:\\.cmd|\\.bat)?\\s(?:.*\\s)?(?:deploy|publish)(?:\\s|$)",
+      "reason": "publishing packages or extensions and registry sign-in belong to an operator release workflow"
+    },
+    {
+      "id": "forge-readonly",
+      "decision": "deny",
+      "match": "segment",
+      "pattern": "^(?:(?:\\w+=\\S*|env|nohup|time|command|exec|call|sudo|&|(?:pwsh|powershell|bash|sh|zsh|cmd)(?:\\.exe)?(?:\\s+(?:-(?:executionpolicy|ep|windowstyle|w|workingdirectory|wd|outputformat|of|inputformat|if|configurationname)\\s+[^\\s-]\\S*|[-/]\\S+))*+|uv(?:\\.exe)?\\s+run(?:\\s+-\\S+)*+)\\s+)*+(?:\\S*[\\\\/])?(?:glab|tea|hub)(?:\\.exe)?(?![\\w.-])(?!\\s+(?:mr|pr|pulls|issue|issues|ci|pipeline|release|releases|repo|repos)\\s+(?:view|list|ls|diff|status)(?:\\s|$))",
+      "reason": "GitLab, Gitea and hub CLIs are read-only like gh: only literal view, list, diff and status commands"
+    },
+    {
+      "id": "http-write-requests",
+      "decision": "deny",
+      "match": "segment",
+      "pattern": "^(?!(?=.*(?:^|[\\s'\\\"=])(?:https?://(?:localhost|127\\.0\\.0\\.1|\\[::1\\])(?::\\d+)?(?:[/?#]\\S*+)?|(?:localhost|127\\.0\\.0\\.1|\\[::1\\])(?::\\d+(?:[/?#]\\S*+)?|[/?#]\\S*+))['\\\"]?(?:\\s|$))(?!.*://(?!(?:localhost|127\\.0\\.0\\.1|\\[::1\\])(?::\\d+)?(?:[/?#'\\\"\\s]|$)))(?!.*(?:^|\\s)(?!(?:localhost|127\\.0\\.0\\.1|\\[::1\\])(?![\\w.-]))[\\w-]+(?:\\.[\\w-]+)+(?::\\d+|/)))(?:(?:(?:\\w+=\\S*|env|nohup|time|command|exec|call|sudo|&|(?:pwsh|powershell|bash|sh|zsh|cmd)(?:\\.exe)?(?:\\s+(?:-(?:executionpolicy|ep|windowstyle|w|workingdirectory|wd|outputformat|of|inputformat|if|configurationname)\\s+[^\\s-]\\S*|[-/]\\S+))*+|uv(?:\\.exe)?\\s+run(?:\\s+-\\S+)*+)\\s+)*+(?:\\S*[\\\\/])?curl(?:\\.exe)?\\s(?:.*\\s)?(?:-[a-z]*x\\s*(?:post|put|patch|delete)|--request[=\\s](?:post|put|patch|delete)|-[a-z]*d|--data(?:-[\\w-]+)?|--json|--form(?:-string)?|-t|--upload-file)(?:[\\s=]|$)|(?:(?:\\w+=\\S*|env|nohup|time|command|exec|call|sudo|&|(?:pwsh|powershell|bash|sh|zsh|cmd)(?:\\.exe)?(?:\\s+(?:-(?:executionpolicy|ep|windowstyle|w|workingdirectory|wd|outputformat|of|inputformat|if|configurationname)\\s+[^\\s-]\\S*|[-/]\\S+))*+|uv(?:\\.exe)?\\s+run(?:\\s+-\\S+)*+)\\s+)*+(?:\\S*[\\\\/])?wget(?:\\.exe)?\\s(?:.*\\s)?--(?:post-data|post-file|body-data|body-file|method[=\\s](?:post|put|patch|delete))(?:[\\s=]|$)|(?:(?:\\w+=\\S*|env|nohup|time|command|exec|call|sudo|&|(?:pwsh|powershell|bash|sh|zsh|cmd)(?:\\.exe)?(?:\\s+(?:-(?:executionpolicy|ep|windowstyle|w|workingdirectory|wd|outputformat|of|inputformat|if|configurationname)\\s+[^\\s-]\\S*|[-/]\\S+))*+|uv(?:\\.exe)?\\s+run(?:\\s+-\\S+)*+)\\s+)*+(?:\\S*[\\\\/])?(?:invoke-restmethod|invoke-webrequest|irm|iwr)\\s(?:.*\\s)?-(?:method[:\\s]\\s*(?:post|put|patch|delete|merge)|body|infile|form)(?:\\s|$)|(?:(?:\\w+=\\S*|env|nohup|time|command|exec|call|sudo|&|(?:pwsh|powershell|bash|sh|zsh|cmd)(?:\\.exe)?(?:\\s+(?:-(?:executionpolicy|ep|windowstyle|w|workingdirectory|wd|outputformat|of|inputformat|if|configurationname)\\s+[^\\s-]\\S*|[-/]\\S+))*+|uv(?:\\.exe)?\\s+run(?:\\s+-\\S+)*+)\\s+)*+(?:\\S*[\\\\/])?(?:http|https|xh|xhs)(?:\\.exe)?(?:\\s+-\\S+)*+\\s+(?:post|put|patch|delete)(?:\\s|$))",
+      "reason": "mutating HTTP requests (POST, PUT, PATCH, DELETE, bodies and uploads) to remote services belong to the operator; loopback endpoints stay available for local development"
     },
     {
       "id": "secret-files",
@@ -241,7 +261,7 @@
       "id": "encoded-payload",
       "decision": "deny",
       "match": "command",
-      "pattern": "\\b(?:pwsh|powershell)(?:\\.exe)?\\b.*\\s-(?:e|ec|enc|enco|encod|encode|encoded|encodedc\\w*)\\s+\\S{8,}|\\bbase64\\b.*\\s(?:-d|--decode)\\b.*\\|\\s*(?:sh|bash|zsh|pwsh|powershell|iex)\\b",
+      "pattern": "\\b(?:pwsh|powershell)\\b(?:\\.exe)?\\b(?:(?!\\b(?:pwsh|powershell)\\b)[^\\n])*\\s-(?:e|ec|enc|enco|encod|encode|encoded|encodedc\\w*)\\s+\\S{8,}|\\bbase64\\b(?:(?!\\bbase64\\b)[^\\n])*\\s(?:-d|--decode)\\b(?:(?!\\s(?:-d|--decode)\\b)[^\\n])*\\|\\s*(?:sh|bash|zsh|pwsh|powershell|iex)\\b",
       "reason": "encoded executable payloads hide the operation from review"
     },
     {

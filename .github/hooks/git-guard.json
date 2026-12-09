@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "hooks": {
+    "preToolUse": [
+      {
+        "bash": "if [ -x .venv/bin/python ]; then .venv/bin/python -I packages/shared/.apm/hooks/scripts/git_guard.py; else uv run --no-project --offline --no-config python -I packages/shared/.apm/hooks/scripts/git_guard.py; fi",
+        "powershell": "if (Test-Path .venv/Scripts/python.exe) { .venv/Scripts/python.exe -I packages/shared/.apm/hooks/scripts/git_guard.py } else { uv run --no-project --offline --no-config python -I packages/shared/.apm/hooks/scripts/git_guard.py }",
+        "timeoutSec": 30,
+        "onFailure": "block"
+      }
+    ]
+  }
+}

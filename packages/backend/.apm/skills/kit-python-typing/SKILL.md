@@ -9,7 +9,9 @@ license: MIT
 1. Trace the value from its decoded boundary to every consumer. Pin accepted,
    rejected, empty, and missing values before changing annotations.
 2. Select concrete records and predicate semantics using the
-   [typing guide](references/typing.md). Keep runtime validation explicit.
+   [typing guide](references/typing.md). Validate once at the trust boundary,
+   then narrow and trust the types internally; do not add runtime checks or
+   casts only for the type checker.
 3. Use a `TypedDict` for existing dictionaries with stable keys; preserve the
    runtime dictionary and JSON shape. Do not introduce a record wrapper solely
    to make a type checker happy.

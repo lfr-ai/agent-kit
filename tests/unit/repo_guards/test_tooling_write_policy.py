@@ -1,5 +1,6 @@
 """Approval boundaries for development tooling and repository metadata."""
 
+from collections.abc import Mapping
 import io
 import json
 from pathlib import Path
@@ -26,6 +27,65 @@ _REVIEW_CPU_SECONDS = 5.0
 _PATH_INPUT_LIMIT = 65536
 _REVIEW_PATH_REPETITIONS = 3000
 _OVERSIZED_PATH_REPETITIONS = 11000
+_SHELL_LIMIT_MESSAGE = "shell commands exceed 65536 characters"
+
+
+def _run_hook(
+    payload: Mapping[str, object],
+    *,
+    runtime: str = "claude",
+    policy_path: Path = _SCRIPTS / "git-guard.policy",
+) -> tuple[int, str, str]:
+    stdout = io.StringIO()
+    stderr = io.StringIO()
+    status = _GUARD["run_hook"](
+        policy_path=policy_path,
+        runtime=runtime,
+        fail_mode="closed",
+        audit_log=None,
+        stdin=io.BytesIO(json.dumps(payload).encode()),
+        stdout=stdout,
+        stderr=stderr,
+    )
+    return status, stdout.getvalue(), stderr.getvalue()
+
+
+def _policy_with_fail_mode(tmp_path: Path, fail_mode: str) -> Path:
+    policy = json.loads((_SCRIPTS / "git-guard.policy").read_text(encoding="utf-8"))
+    policy["fail_mode"] = fail_mode
+    path = tmp_path / "policy.json"
+    path.write_text(json.dumps(policy), encoding="utf-8")
+    return path
+
+
+def _decision(
+    tool: str,
+    *,
+    commands: tuple[str, ...] = (),
+    paths: tuple[str, ...] = (),
+    cwd: str | None = None,
+) -> str:
+    call = _GUARD["ToolCall"](tool_name=tool, commands=commands, paths=paths, cwd=cwd)
+    return _GUARD["evaluate"](_POLICY, call, {}).decision
+
+
+def _budgeted_decision(
+    tool: str, *, commands: tuple[str, ...] = (), paths: tuple[str, ...] = ()
+) -> str:
+    call = _GUARD["ToolCall"](tool_name=tool, commands=commands, paths=paths)
+    started = time.process_time()
+    decision = _GUARD["evaluate"](_POLICY, call, {}).decision
+    assert time.process_time() - started < _REVIEW_CPU_SECONDS
+    return decision
+
+
+def _assert_shell_limit_rejected(
+    status: int, stdout: str, stderr: str, command: str
+) -> None:
+    assert status == 2
+    assert stdout == ""
+    assert _SHELL_LIMIT_MESSAGE in stderr
+    assert command not in stderr
 
 
 @pytest.mark.parametrize(
@@ -153,9 +213,7 @@ def test_tooling_file_edits_require_approval(tool: str, path: str) -> None:
     ],
 )
 def test_pipeline_directory_operations_require_approval(tool: str, path: str) -> None:
-    call = _GUARD["ToolCall"](tool_name=tool, commands=(), paths=(path,))
-
-    assert _GUARD["evaluate"](_POLICY, call, {}).decision == "ask"
+    assert _decision(tool, paths=(path,)) == "ask"
 
 
 @pytest.mark.parametrize(
@@ -267,24 +325,13 @@ def test_pipeline_directory_operations_require_approval(tool: str, path: str) ->
 def test_tooling_approval_uses_the_host_hook_protocol(
     payload: dict[str, object], nested: bool
 ) -> None:
-    stdout = io.StringIO()
-    stderr = io.StringIO()
+    status, stdout, stderr = _run_hook(payload, runtime="auto")
 
-    status = _GUARD["run_hook"](
-        policy_path=_SCRIPTS / "git-guard.policy",
-        runtime="auto",
-        fail_mode="closed",
-        audit_log=None,
-        stdin=io.BytesIO(json.dumps(payload).encode()),
-        stdout=stdout,
-        stderr=stderr,
-    )
-
-    output = json.loads(stdout.getvalue())
+    output = json.loads(stdout)
     body = output["hookSpecificOutput"] if nested else output
     assert status == 0
     assert body["permissionDecision"] == "ask"
-    assert stderr.getvalue() == ""
+    assert stderr == ""
 
 
 @pytest.mark.parametrize(
@@ -306,24 +353,14 @@ def test_explicit_runtime_selects_output_for_ambiguous_pascal_case_payloads(
             )
         },
     }
-    stdout = io.StringIO()
-    stderr = io.StringIO()
 
-    status = _GUARD["run_hook"](
-        policy_path=_SCRIPTS / "git-guard.policy",
-        runtime=runtime,
-        fail_mode="closed",
-        audit_log=None,
-        stdin=io.BytesIO(json.dumps(payload).encode()),
-        stdout=stdout,
-        stderr=stderr,
-    )
+    status, stdout, stderr = _run_hook(payload, runtime=runtime)
 
-    output = json.loads(stdout.getvalue())
+    output = json.loads(stdout)
     body = output["hookSpecificOutput"] if nested else output
     assert status == 0
     assert body["permissionDecision"] == "ask"
-    assert stderr.getvalue() == ""
+    assert stderr == ""
 
 
 @pytest.mark.parametrize(
@@ -459,9 +496,7 @@ def test_azure_devops_config_paths_inside_cwd_require_approval(path: str) -> Non
     ],
 )
 def test_file_uris_match_protected_paths(cwd: str, uri: str) -> None:
-    call = _GUARD["ToolCall"](tool_name="Edit", commands=(), paths=(uri,), cwd=cwd)
-
-    assert _GUARD["evaluate"](_POLICY, call, {}).decision == "ask"
+    assert _decision("Edit", paths=(uri,), cwd=cwd) == "ask"
 
 
 @pytest.mark.parametrize(
@@ -503,24 +538,13 @@ def test_encoded_uri_cannot_bypass_hook_denial(uri: str) -> None:
 def test_guard_denial_uses_the_host_hook_protocol(
     runtime: str, payload: dict[str, object]
 ) -> None:
-    stdout = io.StringIO()
-    stderr = io.StringIO()
+    status, stdout, stderr = _run_hook(payload, runtime=runtime)
 
-    status = _GUARD["run_hook"](
-        policy_path=_SCRIPTS / "git-guard.policy",
-        runtime=runtime,
-        fail_mode="closed",
-        audit_log=None,
-        stdin=io.BytesIO(json.dumps(payload).encode()),
-        stdout=stdout,
-        stderr=stderr,
-    )
-
-    output = json.loads(stdout.getvalue())
+    output = json.loads(stdout)
     body = output if runtime == "copilot-cli" else output["hookSpecificOutput"]
     assert status == 0
     assert body["permissionDecision"] == "deny"
-    assert stderr.getvalue() == ""
+    assert stderr == ""
 
 
 @pytest.mark.parametrize(
@@ -541,23 +565,13 @@ def test_invalid_file_uri_follows_hook_failure_mode() -> None:
         "tool_name": "Edit",
         "tool_input": {"uri": "file:///C:/repo/%FF"},
     }
-    stdout = io.StringIO()
-    stderr = io.StringIO()
 
-    status = _GUARD["run_hook"](
-        policy_path=_SCRIPTS / "git-guard.policy",
-        runtime="claude",
-        fail_mode="closed",
-        audit_log=None,
-        stdin=io.BytesIO(json.dumps(payload).encode()),
-        stdout=stdout,
-        stderr=stderr,
-    )
+    status, stdout, stderr = _run_hook(payload)
 
     assert status == 2
-    assert stdout.getvalue() == ""
-    assert "utf-8" in stderr.getvalue()
-    assert payload["tool_input"]["uri"] not in stderr.getvalue()
+    assert stdout == ""
+    assert "utf-8" in stderr
+    assert payload["tool_input"]["uri"] not in stderr
 
 
 def test_percent_escapes_in_non_uri_paths_remain_literal() -> None:
@@ -630,10 +644,7 @@ def test_git_checkout_discovery_failure_follows_policy(
     fail_mode: str,
     expected_status: int,
 ) -> None:
-    policy = json.loads((_SCRIPTS / "git-guard.policy").read_text(encoding="utf-8"))
-    policy["fail_mode"] = fail_mode
-    policy_path = tmp_path / "policy.json"
-    policy_path.write_text(json.dumps(policy), encoding="utf-8")
+    policy_path = _policy_with_fail_mode(tmp_path, fail_mode)
     payload = {
         "tool_name": "Edit",
         "tool_input": {"file_path": "src/app.py"},
@@ -647,21 +658,11 @@ def test_git_checkout_discovery_failure_follows_policy(
     monkeypatch.setitem(
         _GUARD["evaluate"].__globals__, "_has_git_marker", broken_marker
     )
-    stdout = io.StringIO()
-    stderr = io.StringIO()
-    status = _GUARD["run_hook"](
-        policy_path=policy_path,
-        runtime="claude",
-        fail_mode="closed",
-        audit_log=None,
-        stdin=io.BytesIO(json.dumps(payload).encode()),
-        stdout=stdout,
-        stderr=stderr,
-    )
+    status, stdout, stderr = _run_hook(payload, policy_path=policy_path)
 
     assert status == expected_status
-    assert stdout.getvalue() == ""
-    assert "Git marker access denied" in stderr.getvalue()
+    assert stdout == ""
+    assert "Git marker access denied" in stderr
 
 
 def test_interpreter_indirection_is_not_mistaken_for_enforced_containment() -> None:
@@ -691,27 +692,16 @@ def test_editor_view_does_not_count_as_a_write(
         "tool_name": editor,
         "tool_input": {"command": operation, "path": "pyproject.toml"},
     }
-    stdout = io.StringIO()
-    stderr = io.StringIO()
 
-    status = _GUARD["run_hook"](
-        policy_path=_SCRIPTS / "git-guard.policy",
-        runtime="claude",
-        fail_mode="closed",
-        audit_log=None,
-        stdin=io.BytesIO(json.dumps(payload).encode()),
-        stdout=stdout,
-        stderr=stderr,
-    )
+    status, stdout, stderr = _run_hook(payload)
 
     assert status == 0
-    assert stderr.getvalue() == ""
+    assert stderr == ""
     if expected is None:
-        assert stdout.getvalue() == ""
+        assert stdout == ""
     else:
         assert (
-            json.loads(stdout.getvalue())["hookSpecificOutput"]["permissionDecision"]
-            == expected
+            json.loads(stdout)["hookSpecificOutput"]["permissionDecision"] == expected
         )
 
 
@@ -788,9 +778,7 @@ def test_editor_view_does_not_count_as_a_write(
 def test_literal_shell_boundaries_respect_quotes_and_option_tokens(
     tool: str, command: str, expected: str
 ) -> None:
-    call = _GUARD["ToolCall"](tool_name=tool, commands=(command,), paths=())
-
-    assert _GUARD["evaluate"](_POLICY, call, {}).decision == expected
+    assert _decision(tool, commands=(command,)) == expected
 
 
 @pytest.mark.parametrize(("fail_mode", "expected"), [("closed", 2), ("open", 0)])
@@ -806,28 +794,15 @@ def test_literal_shell_boundaries_respect_quotes_and_option_tokens(
 def test_unparseable_shell_syntax_reports_policy_failure(
     tmp_path: Path, fail_mode: str, expected: int, tool: str, command: str
 ) -> None:
-    policy = json.loads((_SCRIPTS / "git-guard.policy").read_text(encoding="utf-8"))
-    policy["fail_mode"] = fail_mode
-    path = tmp_path / "policy.json"
-    path.write_text(json.dumps(policy), encoding="utf-8")
+    path = _policy_with_fail_mode(tmp_path, fail_mode)
     payload = {"tool_name": tool, "tool_input": {"command": command}}
-    stdout = io.StringIO()
-    stderr = io.StringIO()
 
-    status = _GUARD["run_hook"](
-        policy_path=path,
-        runtime="claude",
-        fail_mode="closed",
-        audit_log=None,
-        stdin=io.BytesIO(json.dumps(payload).encode()),
-        stdout=stdout,
-        stderr=stderr,
-    )
+    status, stdout, stderr = _run_hook(payload, policy_path=path)
 
     assert status == expected
-    assert stdout.getvalue() == ""
-    assert "cannot safely inspect shell syntax" in stderr.getvalue()
-    assert "unfinished" not in stderr.getvalue()
+    assert stdout == ""
+    assert "cannot safely inspect shell syntax" in stderr
+    assert "unfinished" not in stderr
 
 
 @pytest.mark.parametrize(
@@ -843,25 +818,15 @@ def test_shell_processing_has_a_normalized_cumulative_size_limit(
     commands: tuple[str, ...], expected_status: int
 ) -> None:
     payload = {"tool_name": "Bash", "tool_input": {"command": commands}}
-    stdout = io.StringIO()
-    stderr = io.StringIO()
 
-    status = _GUARD["run_hook"](
-        policy_path=_SCRIPTS / "git-guard.policy",
-        runtime="claude",
-        fail_mode="closed",
-        audit_log=None,
-        stdin=io.BytesIO(json.dumps(payload).encode()),
-        stdout=stdout,
-        stderr=stderr,
-    )
+    status, stdout, stderr = _run_hook(payload)
 
     assert status == expected_status
-    assert stdout.getvalue() == ""
+    assert stdout == ""
     if expected_status:
-        assert "shell commands exceed 65536 characters" in stderr.getvalue()
+        assert _SHELL_LIMIT_MESSAGE in stderr
     else:
-        assert stderr.getvalue() == ""
+        assert stderr == ""
 
 
 @pytest.mark.parametrize(
@@ -880,26 +845,15 @@ def test_internal_comma_markers_do_not_reduce_the_shell_size_limit(
 ) -> None:
     command = prefix + "," * (size - len(prefix) - len(suffix)) + suffix
     payload = {"tool_name": tool, "tool_input": {"command": command}}
-    stdout = io.StringIO()
-    stderr = io.StringIO()
 
-    status = _GUARD["run_hook"](
-        policy_path=_SCRIPTS / "git-guard.policy",
-        runtime="claude",
-        fail_mode="closed",
-        audit_log=None,
-        stdin=io.BytesIO(json.dumps(payload).encode()),
-        stdout=stdout,
-        stderr=stderr,
-    )
+    status, stdout, stderr = _run_hook(payload)
 
-    assert status == expected_status
-    assert stdout.getvalue() == ""
     if expected_status:
-        assert "shell commands exceed 65536 characters" in stderr.getvalue()
-        assert command not in stderr.getvalue()
+        _assert_shell_limit_rejected(status, stdout, stderr, command)
     else:
-        assert stderr.getvalue() == ""
+        assert status == 0
+        assert stdout == ""
+        assert stderr == ""
 
 
 def test_powershell_combined_paths_share_the_shell_size_limit() -> None:
@@ -909,23 +863,8 @@ def test_powershell_combined_paths_share_the_shell_size_limit() -> None:
         + " -ItemType File"
     )
     payload = {"tool_name": "PowerShell", "tool_input": {"command": command}}
-    stdout = io.StringIO()
-    stderr = io.StringIO()
 
-    status = _GUARD["run_hook"](
-        policy_path=_SCRIPTS / "git-guard.policy",
-        runtime="claude",
-        fail_mode="closed",
-        audit_log=None,
-        stdin=io.BytesIO(json.dumps(payload).encode()),
-        stdout=stdout,
-        stderr=stderr,
-    )
-
-    assert status == 2
-    assert stdout.getvalue() == ""
-    assert "shell commands exceed 65536 characters" in stderr.getvalue()
-    assert command not in stderr.getvalue()
+    _assert_shell_limit_rejected(*_run_hook(payload), command)
 
 
 @pytest.mark.parametrize(
@@ -1011,9 +950,7 @@ def test_powershell_combined_paths_share_the_shell_size_limit() -> None:
     ],
 )
 def test_literal_shell_writes_require_approval(tool: str, command: str) -> None:
-    call = _GUARD["ToolCall"](tool_name=tool, commands=(command,), paths=())
-
-    assert _GUARD["evaluate"](_POLICY, call, {}).decision == "ask"
+    assert _decision(tool, commands=(command,)) == "ask"
 
 
 @pytest.mark.parametrize(
@@ -1094,9 +1031,7 @@ def test_shell_reads_and_source_writes_stay_in_normal_permission_flow(
     ],
 )
 def test_known_metadata_generators_require_approval(command: str) -> None:
-    call = _GUARD["ToolCall"](tool_name="Bash", commands=(command,), paths=())
-
-    assert _GUARD["evaluate"](_POLICY, call, {}).decision == "ask"
+    assert _decision("Bash", commands=(command,)) == "ask"
 
 
 @pytest.mark.parametrize(
@@ -1112,9 +1047,7 @@ def test_known_metadata_generators_require_approval(command: str) -> None:
     ],
 )
 def test_read_only_generator_neighbors_do_not_request_approval(command: str) -> None:
-    call = _GUARD["ToolCall"](tool_name="Bash", commands=(command,), paths=())
-
-    assert _GUARD["evaluate"](_POLICY, call, {}).decision == "allow"
+    assert _decision("Bash", commands=(command,)) == "allow"
 
 
 @pytest.mark.parametrize(
@@ -1168,16 +1101,12 @@ def test_read_only_generator_neighbors_do_not_request_approval(command: str) -> 
 def test_installed_guard_and_git_metadata_denials_take_precedence(
     tool: str, commands: tuple[str, ...], paths: tuple[str, ...]
 ) -> None:
-    call = _GUARD["ToolCall"](tool_name=tool, commands=commands, paths=paths)
-
-    assert _GUARD["evaluate"](_POLICY, call, {}).decision == "deny"
+    assert _decision(tool, commands=commands, paths=paths) == "deny"
 
 
 @pytest.mark.parametrize("command", ["uv add example", "uv remove example"])
 def test_dependency_changes_that_sync_remain_operator_only(command: str) -> None:
-    call = _GUARD["ToolCall"](tool_name="Bash", commands=(command,), paths=())
-
-    assert _GUARD["evaluate"](_POLICY, call, {}).decision == "deny"
+    assert _decision("Bash", commands=(command,)) == "deny"
 
 
 @pytest.mark.parametrize(
@@ -1331,9 +1260,7 @@ def test_dependency_changes_that_sync_remain_operator_only(command: str) -> None
 def test_reviewed_shell_parser_regressions(
     tool: str, command: str, expected: str
 ) -> None:
-    call = _GUARD["ToolCall"](tool_name=tool, commands=(command,), paths=())
-
-    assert _GUARD["evaluate"](_POLICY, call, {}).decision == expected
+    assert _decision(tool, commands=(command,)) == expected
 
 
 @pytest.mark.parametrize(
@@ -1350,11 +1277,8 @@ def test_relative_writes_in_hook_directory_are_denied(
 ) -> None:
     directory = tmp_path / ".github" / "hooks"
     directory.mkdir(parents=True)
-    call = _GUARD["ToolCall"](
-        tool_name="Bash", commands=(command,), paths=(), cwd=str(directory)
-    )
 
-    assert _GUARD["evaluate"](_POLICY, call, {}).decision == "deny"
+    assert _decision("Bash", commands=(command,), cwd=str(directory)) == "deny"
 
 
 def test_relative_edit_in_configuration_directory_asks(tmp_path: Path) -> None:
@@ -1388,11 +1312,8 @@ def test_writes_outside_hook_directory_do_not_match_cwd(
 ) -> None:
     directory = tmp_path / ".github" / "hooks"
     directory.mkdir(parents=True)
-    call = _GUARD["ToolCall"](
-        tool_name="Bash", commands=(command,), paths=(), cwd=str(directory)
-    )
 
-    assert _GUARD["evaluate"](_POLICY, call, {}).decision == "allow"
+    assert _decision("Bash", commands=(command,), cwd=str(directory)) == "allow"
 
 
 def test_cwd_relative_candidates_have_a_fail_closed_size_limit() -> None:
@@ -1484,50 +1405,27 @@ def test_named_paths_have_a_normalized_cumulative_size_limit(
     }
     if cwd is not None:
         payload["cwd"] = cwd
-    stdout = io.StringIO()
-    stderr = io.StringIO()
 
-    status = _GUARD["run_hook"](
-        policy_path=_SCRIPTS / "git-guard.policy",
-        runtime="claude",
-        fail_mode="closed",
-        audit_log=None,
-        stdin=io.BytesIO(json.dumps(payload).encode()),
-        stdout=stdout,
-        stderr=stderr,
-    )
+    status, stdout, stderr = _run_hook(payload)
 
     assert status == expected_status
     if expected_status:
-        assert stdout.getvalue() == ""
-        assert "named paths and cwd" in stderr.getvalue()
-        assert paths[0] not in stderr.getvalue()
+        assert stdout == ""
+        assert "named paths and cwd" in stderr
+        assert paths[0] not in stderr
 
 
 def test_repeated_absolute_pipeline_paths_stay_within_hook_budget() -> None:
     path = "C:/" + "azure-devops/steps/" * _REVIEW_PATH_REPETITIONS + "file.txt"
-    call = _GUARD["ToolCall"](
-        tool_name="Edit",
-        commands=(),
-        paths=(path, ".github/hooks/config.json"),
-    )
+    paths = (path, ".github/hooks/config.json")
 
-    started = time.process_time()
-    decision = _GUARD["evaluate"](_POLICY, call, {})
-
-    assert decision.decision == "deny"
-    assert time.process_time() - started < _REVIEW_CPU_SECONDS
+    assert _budgeted_decision("Edit", paths=paths) == "deny"
 
 
 def test_repeated_pipeline_prefixes_stay_within_hook_budget() -> None:
     path = "azure-devops-backup/" * _REVIEW_PATH_REPETITIONS + "azure-devops/ci.yml"
-    call = _GUARD["ToolCall"](tool_name="Edit", commands=(), paths=(path,))
 
-    started = time.process_time()
-    decision = _GUARD["evaluate"](_POLICY, call, {})
-
-    assert decision.decision == "ask"
-    assert time.process_time() - started < _REVIEW_CPU_SECONDS
+    assert _budgeted_decision("Edit", paths=(path,)) == "ask"
 
 
 @pytest.mark.parametrize(
@@ -1550,13 +1448,7 @@ def test_repeated_pipeline_prefixes_stay_within_hook_budget() -> None:
 def test_repeated_conditional_paths_stay_within_hook_budget(
     path: str, expected: str
 ) -> None:
-    call = _GUARD["ToolCall"](tool_name="Edit", commands=(), paths=(path,))
-
-    started = time.process_time()
-    decision = _GUARD["evaluate"](_POLICY, call, {})
-
-    assert decision.decision == expected
-    assert time.process_time() - started < _REVIEW_CPU_SECONDS
+    assert _budgeted_decision("Edit", paths=(path,)) == expected
 
 
 @pytest.mark.parametrize(
@@ -1572,23 +1464,8 @@ def test_decoded_shell_file_uri_has_a_fail_closed_size_limit(
 ) -> None:
     command = prefix + "file:///C:/repo/" + "%EF%B7%BA" * 4000 + suffix
     payload = {"tool_name": "Bash", "tool_input": {"command": command}}
-    stdout = io.StringIO()
-    stderr = io.StringIO()
 
-    status = _GUARD["run_hook"](
-        policy_path=_SCRIPTS / "git-guard.policy",
-        runtime="claude",
-        fail_mode="closed",
-        audit_log=None,
-        stdin=io.BytesIO(json.dumps(payload).encode()),
-        stdout=stdout,
-        stderr=stderr,
-    )
-
-    assert status == 2
-    assert stdout.getvalue() == ""
-    assert "shell commands exceed 65536 characters" in stderr.getvalue()
-    assert command not in stderr.getvalue()
+    _assert_shell_limit_rejected(*_run_hook(payload), command)
 
 
 def test_oversized_path_blocks_before_denied_path_can_time_out() -> None:
@@ -1597,23 +1474,13 @@ def test_oversized_path_blocks_before_denied_path_can_time_out() -> None:
         "tool_name": "Edit",
         "tool_input": {"file_paths": [path, ".github/hooks/config.json"]},
     }
-    stdout = io.StringIO()
-    stderr = io.StringIO()
 
     started = time.process_time()
-    status = _GUARD["run_hook"](
-        policy_path=_SCRIPTS / "git-guard.policy",
-        runtime="claude",
-        fail_mode="closed",
-        audit_log=None,
-        stdin=io.BytesIO(json.dumps(payload).encode()),
-        stdout=stdout,
-        stderr=stderr,
-    )
+    status, stdout, stderr = _run_hook(payload)
 
     assert status == 2
-    assert stdout.getvalue() == ""
-    assert "named paths and cwd" in stderr.getvalue()
+    assert stdout == ""
+    assert "named paths and cwd" in stderr
     assert time.process_time() - started < _REVIEW_CPU_SECONDS
 
 
@@ -1668,9 +1535,7 @@ def test_reviewed_git_fetch_regressions(command: str, tmp_path: Path) -> None:
     ],
 )
 def test_reviewed_dependency_denial_regressions(command: str) -> None:
-    call = _GUARD["ToolCall"](tool_name="Bash", commands=(command,), paths=())
-
-    assert _GUARD["evaluate"](_POLICY, call, {}).decision == "deny"
+    assert _decision("Bash", commands=(command,)) == "deny"
 
 
 @pytest.mark.parametrize(
@@ -1704,9 +1569,7 @@ def test_reviewed_dependency_denial_regressions(command: str) -> None:
 def test_reviewed_generator_and_read_only_neighbors(
     command: str, expected: str
 ) -> None:
-    call = _GUARD["ToolCall"](tool_name="Bash", commands=(command,), paths=())
-
-    assert _GUARD["evaluate"](_POLICY, call, {}).decision == expected
+    assert _decision("Bash", commands=(command,)) == expected
 
 
 @pytest.mark.parametrize(
@@ -1725,9 +1588,7 @@ def test_reviewed_generator_and_read_only_neighbors(
     ],
 )
 def test_dependency_option_limit_fails_closed(command: str, expected: str) -> None:
-    call = _GUARD["ToolCall"](tool_name="Bash", commands=(command,), paths=())
-
-    assert _GUARD["evaluate"](_POLICY, call, {}).decision == expected
+    assert _decision("Bash", commands=(command,)) == expected
 
 
 @pytest.mark.parametrize(
@@ -1754,28 +1615,13 @@ def test_dependency_option_limit_fails_closed(command: str, expected: str) -> No
 def test_repeated_dependency_prefixes_stay_within_hook_budget(
     prefix: str, repetitions: int
 ) -> None:
-    call = _GUARD["ToolCall"](
-        tool_name="Bash",
-        commands=(prefix * repetitions,),
-        paths=(),
-    )
-
-    started = time.process_time()
-    decision = _GUARD["evaluate"](_POLICY, call, {})
-
-    assert decision.decision == "allow"
-    assert time.process_time() - started < _REVIEW_CPU_SECONDS
+    assert _budgeted_decision("Bash", commands=(prefix * repetitions,)) == "allow"
 
 
 def test_reviewed_repeated_apm_commands_stay_within_hook_budget() -> None:
     command = "apm lock " * _REVIEW_APM_REPETITIONS + "; printf x > pytest.ini"
-    call = _GUARD["ToolCall"](tool_name="Bash", commands=(command,), paths=())
 
-    started = time.process_time()
-    decision = _GUARD["evaluate"](_POLICY, call, {})
-
-    assert decision.decision == "ask"
-    assert time.process_time() - started < _REVIEW_CPU_SECONDS
+    assert _budgeted_decision("Bash", commands=(command,)) == "ask"
 
 
 def test_repeated_powershell_options_stay_within_hook_budget() -> None:
@@ -1784,13 +1630,8 @@ def test_repeated_powershell_options_stay_within_hook_budget() -> None:
         + "-unknown " * _REVIEW_APM_REPETITIONS
         + "-Path azure-devops/steps -Name ci.yml -ItemType File"
     )
-    call = _GUARD["ToolCall"](tool_name="PowerShell", commands=(command,), paths=())
 
-    started = time.process_time()
-    decision = _GUARD["evaluate"](_POLICY, call, {})
-
-    assert decision.decision == "ask"
-    assert time.process_time() - started < _REVIEW_CPU_SECONDS
+    assert _budgeted_decision("PowerShell", commands=(command,)) == "ask"
 
 
 def test_shared_guidance_requires_authorization_and_preserves_correct_comments() -> (

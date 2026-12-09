@@ -58,7 +58,7 @@ not abuse protection.
 | "too many connections" | `CONN_MAX_AGE` times replicas, workers, threads exceeds the limit | Lower threads or age; size the server |
 | Start-up stalls or crash-loops on deploy | `migrate` in the web start command | Release job |
 | Latency spikes under ASGI | Sync ORM views or blocking calls in async views | WSGI, or async end to end |
-| Paths or tokens in logs or traces | `django.request` warnings, raw URL attributes | `ERROR` level; scrub hook |
+| Paths or tokens in logs or traces | `django.request` records, raw URL attributes | `CRITICAL` level (`app.problems` logs each problem once); scrub hook |
 
 ## Anti-patterns
 

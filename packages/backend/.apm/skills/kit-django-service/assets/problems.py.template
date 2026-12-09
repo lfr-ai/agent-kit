@@ -1,0 +1,107 @@
+"""The one RFC 9457 problem details builder for every error response.
+
+Copy into ``src/app/problems.py``. Error handlers, middleware and probes build
+every error body here, so the envelope and its log record have one owner. The
+request context belongs to ``app.logging``, whose filter adds ``request_id``
+and ``trace_id`` to the problem record. The member catalog follows the problem
+details reference of the ``kit-api-contracts`` skill.
+
+Extend:
+    Pass new members through ``Problem.extensions``; add a response header to
+    ``_FIXED_HEADERS`` only when every problem must carry it.
+"""
+
+import logging
+from collections.abc import Mapping
+from dataclasses import dataclass
+from http import HTTPStatus
+from types import MappingProxyType
+from typing import Final
+from uuid import uuid4
+
+from django.http import JsonResponse
+
+PROBLEM_MEDIA_TYPE: Final[str] = "application/problem+json"
+PROBLEM_EVENT: Final[str] = "http.problem"
+_FIXED_HEADERS = MappingProxyType({"Cache-Control": "no-store"})
+_NO_EXTENSIONS = MappingProxyType[str, object]({})
+_CORE_MEMBERS = frozenset({"type", "title", "status", "detail", "instance", "code"})
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Problem:
+    """Members of one RFC 9457 problem; response headers travel beside it.
+
+    Attributes:
+        status (HTTPStatus): HTTP status; repeated in the ``status`` member.
+        code (str): Stable snake_case code clients branch on.
+        title (str | None): Stable summary; defaults to the status phrase.
+        detail (str | None): Caller-safe explanation; generic for 5xx.
+        problem_type (str): URI identifying the problem type.
+        extensions (Mapping[str, object]): Extra caller-safe members.
+    """
+
+    status: HTTPStatus
+    code: str
+    title: str | None = None
+    detail: str | None = None
+    problem_type: str = "about:blank"
+    extensions: Mapping[str, object] = _NO_EXTENSIONS
+
+    def __post_init__(self) -> None:
+        """Reject an extension that would replace a core member.
+
+        Raises:
+            ValueError: An extension would replace a core member.
+        """
+        clashes = _CORE_MEMBERS & set(self.extensions)
+        if clashes:
+            msg = f"extensions must not replace core members: {sorted(clashes)}"
+            raise ValueError(msg)
+
+
+def problem_response(
+    problem: Problem, *, headers: Mapping[str, str] | None = None
+) -> JsonResponse:
+    """Build an ``application/problem+json`` response and log it once.
+
+    Args:
+        problem (Problem): Members of the response body.
+        headers (Mapping[str, str] | None): Response headers to keep, such as
+            ``Allow`` or ``Retry-After``.
+
+    Returns:
+        JsonResponse: The problem with a fresh ``urn:uuid`` ``instance``.
+    """
+    status, code = problem.status, problem.code
+    instance = f"urn:uuid:{uuid4()}"
+    body: dict[str, object] = {
+        "type": problem.problem_type,
+        "title": problem.title or status.phrase,
+        "status": int(status),
+    }
+    if problem.detail is not None:
+        body["detail"] = problem.detail
+    body |= {"instance": instance, "code": code, **problem.extensions}
+    logger.log(
+        logging.ERROR
+        if status >= HTTPStatus.INTERNAL_SERVER_ERROR
+        else logging.WARNING,
+        "problem %d %s",
+        int(status),
+        code,
+        extra={
+            "event": PROBLEM_EVENT,
+            "http_status": int(status),
+            "problem_code": code,
+            "instance": instance,
+        },
+    )
+    return JsonResponse(
+        body,
+        status=int(status),
+        content_type=PROBLEM_MEDIA_TYPE,
+        headers={**(headers or {}), **_FIXED_HEADERS},
+    )

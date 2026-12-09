@@ -439,6 +439,7 @@ With `ci=azure-devops`, no `.github/` directory is generated. Instead:
 | `.azuredevops/pipelines/iac.yml` | For IaC selections: check-only Bicep or Terraform gate |
 | `.azuredevops/pipelines/image.yml` | Manual build and push to the selected or existing environment's ACR; prints the digest |
 | `.azuredevops/pipelines/deploy.yml` | IaC preview/deploy or, with the existing target, image-only update of the existing app |
+| `.azuredevops/pipelines/renovate.yml` and `renovate.json` (`renovate=true` only) | Scheduled Renovate run; Python and web updates set auto-complete, which waits for the required build policies |
 
 With `deployment_target=existing-container-app`, the generated `image.yml` and
 `deploy.yml` are manual and main-only; `iac.yml` is not generated. Create a
@@ -501,7 +502,12 @@ and `pool` parameters of the selected Delivery template.
    Register the web pipeline separately and supply its reviewed `BUN_SHA256`;
    the generated web README specifies the archive/version. Require its success
    for the same commit before manual image delivery; emitting it does not
-   automatically create a cross-pipeline deployment dependency.
+   automatically create a cross-pipeline deployment dependency. With
+   `renovate=true`, these policies are what Renovate's auto-complete waits for;
+   the approver policy keeps a person in the loop, and the work-item policy
+   needs `azureWorkItemId` in `renovate.json`. Grant the pipeline's build
+   service identity Read, Contribute, Create branch and Contribute to pull
+   requests on the repository, as the generated README describes.
 7. To deploy, run `image.yml` on `main` for the environment (select an agent pool
    with private-registry access for staging/prod), copy the printed digest, then
    run `deploy.yml` with that `image` and, for staging/prod, the same private

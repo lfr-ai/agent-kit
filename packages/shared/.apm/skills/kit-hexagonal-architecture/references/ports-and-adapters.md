@@ -52,6 +52,19 @@ Keep ports small and cohesive:
 A plain callable type is often enough for one-method collaborators:
 `type Clock = Callable[[], datetime]` is a complete port.
 
+## Apply SOLID without speculative layers
+
+| Principle | Concrete review question |
+| --- | --- |
+| Single responsibility | Do these rules change for the same reason? Keep policy, transport mapping and persistence concerns with their respective owners; do not split merely to get one class per file. |
+| Open/closed | Can a current alternate adapter satisfy the existing port without changing stable policy? Introduce an extension point for demonstrated variation, not hypothetical future implementations. |
+| Liskov substitution | Can every adapter and fake preserve the port's accepted inputs, results, errors and side effects? Do not strengthen preconditions or weaken guarantees; prove behavior with the same contract tests, not signatures alone. |
+| Interface segregation | Does each caller depend only on the cohesive operations it needs? Avoid broad service interfaces and methods that an adapter can only reject as unsupported. |
+| Dependency inversion | Does policy own the abstraction while adapters depend inward and composition supplies implementations? Dependency injection alone does not fix a port that exposes SDK or ORM types. |
+
+These are design checks for functions, modules and structural protocols as well
+as classes, not a requirement for inheritance, a framework or extra layers.
+
 ## The dependency rule
 
 Source-code imports point inward: entrypoints and adapters import the
@@ -108,6 +121,7 @@ arguments to one adapter and is never substituted, faked or contract-tested.
 
 ## Sources
 
+- Robert C. Martin, [SOLID relevance](https://blog.cleancoder.com/uncle-bob/2020/10/18/Solid-Relevance.html)
 - Alistair Cockburn, [Hexagonal architecture](https://alistair.cockburn.us/hexagonal-architecture/)
 - Python typing specification, [Protocols](https://typing.python.org/en/latest/spec/protocol.html)
 - [PEP 544: Protocols: Structural subtyping](https://peps.python.org/pep-0544/)

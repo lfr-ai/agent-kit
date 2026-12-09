@@ -6,10 +6,13 @@ from the platform arrive over HTTP with the replica address as host, so they
 are answered before ``SecurityMiddleware`` redirects to HTTPS and before
 ``CommonMiddleware`` validates ``ALLOWED_HOSTS``. Liveness touches no
 dependency; readiness runs one bounded ``SELECT 1`` and answers a failure with
-the same 503 problem document as every other error.
+the same 503 problem document as every other error, logged once there.
+
+Extend:
+    Add a readiness dependency as one more bounded check beside
+    ``_database_ready`` and require both; keep liveness dependency-free.
 """
 
-import logging
 from collections.abc import Callable
 from http import HTTPStatus
 from typing import Final
@@ -17,13 +20,12 @@ from typing import Final
 from django.db import DatabaseError, connections
 from django.http import HttpRequest, HttpResponse, JsonResponse
 
-from app.views import problem
+from app.errors import http_problem
 
 LIVE_PATH: Final[str] = "/health/live"
 READY_PATH: Final[str] = "/health/ready"
 
 _PROBE_METHODS = frozenset({"GET", "HEAD"})
-_logger = logging.getLogger(__name__)
 
 
 class HealthMiddleware:
@@ -42,7 +44,7 @@ class HealthMiddleware:
                 return (
                     _status("ready")
                     if _database_ready()
-                    else problem(HTTPStatus.SERVICE_UNAVAILABLE)
+                    else http_problem(HTTPStatus.SERVICE_UNAVAILABLE)
                 )
         return self._get_response(request)
 
@@ -59,6 +61,5 @@ def _database_ready() -> bool:
             cursor.execute("SELECT 1")
             cursor.fetchone()
     except DatabaseError:
-        _logger.warning("readiness probe failed: database unavailable")
         return False
     return True

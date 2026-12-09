@@ -7,24 +7,23 @@
 
 ARG NODE_BASE=node:26-trixie-slim@sha256:PIN_IMAGE_DIGEST
 
-# ---- deps: install exactly what the lockfile records ----
 FROM ${NODE_BASE} AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
-# --ignore-scripts blocks install-time code from dependencies; remove it only
-# for reviewed packages that need native builds.
+# Install from package-lock.json and reuse downloads to keep builds reproducible
+# and fast. --ignore-scripts blocks install-time code from dependencies; remove
+# it only for reviewed packages that need native builds.
 RUN --mount=type=cache,target=/root/.npm \
     npm ci --ignore-scripts --no-audit --no-fund
 
-# ---- build: compile, then drop development dependencies ----
 FROM deps AS build
 COPY . .
 RUN npm run build \
     && npm prune --omit=dev --ignore-scripts
 
-# ---- runtime: production files only, non-root ----
 FROM ${NODE_BASE} AS runtime
 
+# Label CI builds with their source and commit; local builds use the defaults.
 ARG SOURCE_URL=https://example.invalid/documents
 ARG REVISION=unknown
 # CI passes the repository URL as SOURCE_URL; hadolint cannot expand ARG values.
@@ -40,14 +39,15 @@ COPY --from=build --chown=root:root /app/package.json ./package.json
 COPY --from=build --chown=root:root /app/node_modules ./node_modules
 COPY --from=build --chown=root:root /app/dist ./dist
 
-# The official image ships a 'node' user with UID 1000.
+# The official image ships a 'node' user with UID 1000; it cannot change the
+# root-owned application files.
 USER node
 ARG PORT=3000
+# Document the port; Compose or `docker run -p 3000:3000` publishes it.
 EXPOSE ${PORT}
 
-# Keeps the 30s interval and 3 retries; a probe fails after 3s (not 30s) and
-# failures in the first 15s do not count. Docker does not expand variables in
-# HEALTHCHECK, so its flags and port stay literal.
+# Keeps the default 30s interval and 3 retries. Docker does not expand
+# variables in HEALTHCHECK, so its flags and port stay literal.
 HEALTHCHECK --timeout=3s --start-period=15s \
     CMD ["node", "-e", "fetch('http://127.0.0.1:3000/health/live').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
 

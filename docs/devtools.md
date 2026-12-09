@@ -59,7 +59,10 @@ Notes:
   disk and local administrator rights. To move, clone fresh (or delete `.venv`
   and `.tox`, whose launchers hold absolute paths), then run `task bootstrap`;
   on Windows it also re-registers the checkout. `task verify` warns, without
-  failing, while the clone is inside a OneDrive folder.
+  failing, while the clone is inside a OneDrive folder, and the session-start
+  hook tells agents to report it. The git guard hook starts Python on every
+  agent tool call, so a synced folder turns each call into seconds of latency
+  and can trip the hook timeout ("hook errored" denials).
 - Microsoft Defender also scans every file open and process start in real time,
   and the test suite starts hundreds of Terraform, Bicep, Git, Bash and Python
   processes. Several agent sessions or editors running suites at once multiply
@@ -72,7 +75,11 @@ Notes:
   `uv cache prune` reclaims unused cache entries.
 - Workload queue, worker sizing (`AGENT_KIT_TEST_WORKERS` overrides it) and
   session deadlines: [tests/README.md](../tests/README.md#running). Iterate with
-  `task check`; run `task verify` once before handoff.
+  `task check`, then the touched gates; the full `task verify` runs in CI.
+- Clone outside OneDrive, ideally onto a Windows
+  [Dev Drive](https://learn.microsoft.com/windows/dev-drive/), which scans files
+  with Defender in asynchronous performance mode. Under a synced folder, sync and
+  real-time scanning slow every `.venv`, render and test file operation.
 - During local workload scopes, unset `GOMAXPROCS` and `RAYON_NUM_THREADS`
   default to at most two for child tools that honor those settings. Existing
   values remain unchanged, and CI receives no new defaults. These are
@@ -90,14 +97,12 @@ Notes:
 
 [.pre-commit-config.yaml](../.pre-commit-config.yaml) owns hook order, frozen
 SHAs, image digests and stages: **pre-commit** by default for fast
-file-scoped checks, **pre-push** for one `toolkit-static` hook running
-`scripts/verify.py static` (every read-only gate, including ty, import
-contracts and pins; as many at once as test workers) plus duplication,
-**commit-msg** for Commitizen, no manual stage. CI runs both stages on every
-file. Its pre-commit stage skips `no-commit-to-branch`, `uv-lock`,
-`dependency-audit` and `dependency-licenses`, which guard local commits or run
-in the audit job and verify matrix; its pre-push stage skips `toolkit-static`,
-because the verify matrix runs the same registry.
+file-scoped checks and **commit-msg** for Commitizen. There is no pre-push or
+manual stage: repository-wide gates (ty, import contracts, pins, drift, docs)
+run in `task verify` before handoff and in the CI verify matrix, so pushes stay
+instant. CI runs the pre-commit stage on every file and skips
+`no-commit-to-branch`, `uv-lock`, `dependency-audit` and `dependency-licenses`,
+which guard local commits or run in the audit job and verify matrix.
 
 The local `executables-have-shebangs` hook reads Git index modes instead of
 working-tree permissions, which differ on Windows and Linux. It checks text
@@ -105,8 +110,8 @@ files marked executable in Git, preserves literal filenames, and decodes Git's
 NUL-delimited paths as UTF-8. The reverse shebang-to-executable check remains
 the upstream hook.
 
-Existing clones run `task bootstrap` again to
-install the pre-push hook. Local hooks reuse the bootstrapped environment
+Existing clones may delete a stale `.git/hooks/pre-push` left by an older
+bootstrap. Local hooks reuse the bootstrapped environment
 (`uv run --locked --no-sync`); only `dependency-licenses` syncs, and only after
 `dependency-audit` has audited a changed lock; see
 [dependency security](dependency-security.md).
@@ -234,7 +239,7 @@ Every active suppression needs a short, specific reason. Name the narrow rule
 and explain why it does not apply; a rule code or “reviewed exception” is not a
 reason. Remove obsolete suppressions rather than justifying them after the fact.
 The [suppression gate](../scripts/checks/suppressions.py) runs in `task verify`
-and the pre-push static gate. It checks authored code and templates,
+and CI. It checks authored code and templates,
 not dependencies or generated projections. It checks for an explanatory reason,
 not its capitalization or punctuation; reviewers still decide whether the
 exception is justified.
@@ -252,7 +257,7 @@ their exclusions list only tracked paths.
 | Configuration | Exception and reason |
 | --- | --- |
 | [cspell.json](../cspell.json) | `useGitignore` skips ignored dependencies, caches and reports. CSpell's default dictionaries (including companies, softwareTerms, public-licenses and filetypes) stay active; the file adds bash, django, powershell, python and the project word list. Word lists, generated projections and locks are not authored prose. Regexes skip literal newline/tab escapes before a word, Unicode and URL percent escapes, color codes and regex character classes such as `[Ss]ecret`. Only in `git-guard.policy`, skip the `pattern` values because they are executable regex syntax; descriptions and reasons stay checked. |
-| [.jscpd.json](../.jscpd.json) | Generated adapters and projections duplicate canonical code; check authored Python, TypeScript/JavaScript, HCL and Bicep instead. `minLines` filters trivial syntax. No `threshold` is set (jscpd has none by default), so the pre-push `jscpd` hook never fails, and pre-commit prints a hook's output only when it fails, so its report is not shown either. Run `bun run --bun jscpd` to see the report. |
+| [.jscpd.json](../.jscpd.json) | Same structure as master-worktree: `threshold` first, then the ignore set for environments, build output, reports, docs and generated agent adapters. `format` limits the scan to authored Python, TypeScript/JavaScript, HCL and Bicep; `minLines` filters trivial syntax. The `jscpd` CI step (toolkit-ci `precommit` job) fails when duplicated lines exceed `threshold` percent; it is repository-wide, so it is not a commit hook (locally: `bun run --bun jscpd -c .jscpd.json .`). Fix by extracting shared code, and lower the threshold as duplication falls. |
 | [ty.toml](../ty.toml) | Only include roots are configured; ty's default exclusions and `.gitignore` skip caches, environments and build output. `src`, tests, scripts, guards and portable package Python remain checked. |
 | [.coveragerc](../.coveragerc) | coverage.py's default exclusions already skip `if TYPE_CHECKING:` blocks, `...` placeholders and `pragma: no cover`; the file adds only the `__main__` launch guard. Executable implementations and CLI behavior remain test obligations. `[paths]` maps the runtime installed in a temporary directory back to its source. Data goes to `build/coverage/.coverage` and the XML report to `build/coverage/coverage.xml`, which CI uploads. |
 | [.coderabbit.yaml](../.coderabbit.yaml) | Review canonical source rather than generated projections; CodeRabbit already skips `*.lock` files, so only other lock files (`apm.lock.yaml` and the `.agents/agentic-setup` ledgers) are listed. Ruff replaces overlapping Flake8/Pylint feedback. Hosted configuration is not proof the service is active. |

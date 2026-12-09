@@ -1,4 +1,9 @@
-"""Request correlation identifiers bound to the current execution context."""
+"""Request correlation identifiers bound to the current execution context.
+
+Extend:
+    Tighten what may be echoed in ``is_request_id``; the console formatter
+    reuses it, so the logged and echoed identifiers stay identical.
+"""
 
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager
@@ -6,6 +11,8 @@ from contextvars import ContextVar
 import re
 from typing import Final
 from uuid import uuid4
+
+from platform_kit_runtime.core.personal_data import contains_cpr
 
 REQUEST_ID_HEADER: Final[str] = "X-Request-ID"
 MAX_REQUEST_ID_LENGTH: Final[int] = 128
@@ -18,15 +25,17 @@ _REQUEST_ID = ContextVar[str | None]("platform_kit_runtime_request_id", default=
 
 
 def is_request_id(value: object) -> bool:
-    """Return whether ``value`` is a request ID the runtime would echo."""
-    return isinstance(value, str) and _REQUEST_ID_PATTERN.fullmatch(value) is not None
+    """Return whether ``value`` is a request ID the runtime would echo and log."""
+    if not isinstance(value, str) or contains_cpr(value):
+        return False
+    return _REQUEST_ID_PATTERN.fullmatch(value) is not None
 
 
 def resolve_request_id(*, values: Sequence[str]) -> str:
     """Return the single well-formed inbound ID, otherwise a fresh UUID4.
 
-    Missing, repeated, oversized or malformed ``X-Request-ID`` values are
-    replaced, never echoed.
+    Missing, repeated, oversized, malformed or CPR-bearing ``X-Request-ID``
+    values are replaced, never echoed.
     """
     if len(values) == 1 and is_request_id(values[0]):
         return values[0]

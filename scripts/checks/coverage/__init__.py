@@ -20,6 +20,7 @@ from scripts.checks.coverage.editor import editor_task_failures
 from scripts.checks.coverage.inputs import read_json
 from scripts.checks.coverage.mcp import active_mcp_manifests, integration_failures
 from scripts.checks.coverage.policy import policy_failures
+from scripts.checks.filesystem import RunCache
 from scripts.checks.resources import check as check_resources
 
 _ROOT = Path(__file__).resolve().parents[3]
@@ -35,7 +36,9 @@ def check(root: Path, *, source_root: Path | None = None) -> list[str]:
     Returns:
         list[str]: Human-readable failures; empty when coverage is complete.
     """
-    raw = read_json(root / ".agents/agentic-setup/coverage.json")
+    # One cache per run: files are read, decoded and resolved once, never across runs.
+    cache = RunCache()
+    raw = read_json(root / ".agents/agentic-setup/coverage.json", cache=cache)
     if (
         not is_json_object(raw)
         or set(raw) != COVERAGE_FIELDS
@@ -57,8 +60,8 @@ def check(root: Path, *, source_root: Path | None = None) -> list[str]:
     assets = read_asset_index(root)
     if assets is None:
         return ["asset index is invalid"]
-    failures = asset_failures(root, assets, sections["assets"])
-    bundles, bundle_failures = scan_bundles(root)
+    failures = asset_failures(root, assets, sections["assets"], cache=cache)
+    bundles, bundle_failures = scan_bundles(root, cache=cache)
     failures.extend(bundle_failures)
     failures.extend(
         replacement_failures(
@@ -67,14 +70,15 @@ def check(root: Path, *, source_root: Path | None = None) -> list[str]:
             exclusions=exclusions,
             prompt_files=raw["prompt_files"],
             bundles=bundles,
+            cache=cache,
         )
     )
-    failures.extend(integration_failures(root, sections))
+    failures.extend(integration_failures(root, sections, cache=cache))
     failures.extend(live_source_failures(source_root, sections))
     failures.extend(editor_task_failures(root))
     failures.extend(active_mcp_manifests(root))
-    failures.extend(policy_failures(root))
-    failures.extend(check_resources(root))
+    failures.extend(policy_failures(root, cache=cache))
+    failures.extend(check_resources(root, cache=cache))
     return failures
 
 

@@ -2,12 +2,13 @@
 # enforces this. Tool settings live in their own files.
 # Local hooks use `language: unsupported`, added in pre-commit 4.4.
 minimum_pre_commit_version: "4.4"
-# Also install the commit-message and push hooks (default: pre-commit only).
-default_install_hook_types: [pre-commit, commit-msg, pre-push]
+# Also install the commit-message hook (default: pre-commit only). Repository-wide
+# gates run in `task verify` and CI, not on push, so pushes stay instant.
+default_install_hook_types: [pre-commit, commit-msg]
 # Hook environments use the .python-version interpreter, not whichever runs pre-commit.
 default_language_version:
   python: python3.13
-# Hooks without `stages` run on commit only, not again at commit-msg and pre-push.
+# Hooks without `stages` run on commit only, not again at commit-msg.
 default_stages: [pre-commit]
 
 repos:
@@ -54,8 +55,8 @@ repos:
         # Shared harnesses are imported by test modules, not collected.
         exclude: |
           (?x)^tests/(
-            integration/(delivery/infra/iac|runtime/probes|starter/rendering)|
-            unit/runtime/openai_fakes
+            integration/(delivery/infra/(guards|iac)|runtime/probes|starter/rendering)|
+            unit/(repo_guards/skill_docs|runtime/openai_fakes)
           )\.py$
 
   # Configuration schemas: workflows, Dependabot, Taskfile and hosted-app files.
@@ -189,24 +190,6 @@ repos:
         entry: uv run --locked --no-sync cz check --allow-abort --commit-msg-file
         language: unsupported
         stages: [commit-msg]
-      # Repository-wide gates (pins, types, import contracts, toolkit contracts,
-      # drift, docs) run once per push through the same parallel registry as
-      # `task verify` and CI, keeping each commit to file-scoped checks.
-      - id: toolkit-static
-        name: Repository-wide static gates (scripts/verify.py static)
-        entry: uv run --locked --no-sync python scripts/verify.py static
-        language: unsupported
-        pass_filenames: false
-        always_run: true
-        stages: [pre-push]
-      # Duplication across authored languages.
-      - id: jscpd
-        name: jscpd copy-paste detection
-        entry: bun run --bun jscpd
-        language: unsupported
-        pass_filenames: false
-        always_run: true
-        stages: [pre-push]
 
   - repo: meta
     hooks:

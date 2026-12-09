@@ -1,0 +1,25 @@
+{
+  "threshold": 3,
+  "minLines": 8,
+  "ignore": [
+    "**/.git/**",
+    "**/.venv/**",
+    "**/.tox/**",
+    "**/__pycache__/**",
+    "**/dist/**",
+    "**/build/**",
+    "**/*.egg-info/**",
+    "**/uv.lock",
+    "**/jscpd-report/**",
+    "**/htmlcov/**",
+    "**/logs/**",
+    "**/.github/**",
+    "**/.claude/**",
+    "**/.agents/**",
+    "**/.azuredevops/**",
+    "**/node_modules/**",
+    "**/docs/**",
+    "**/AGENTS.md",
+    "**/CLAUDE.md"
+  ]
+}

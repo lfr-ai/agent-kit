@@ -1,0 +1,43 @@
+"""Tests for the CPR value object and masking template.
+
+Replace ``shop.core.personal_data`` with the module that holds the copy.
+"""
+
+import pytest
+from shop.core.personal_data import CPR, MASKED_CPR, CPRFormatError, mask_cprs
+
+
+def test_parse_normalizes_and_masks_the_number() -> None:
+    """Hyphenated input is stored compact; ``str`` and ``repr`` hide it."""
+    cpr = CPR.parse(" 010190-1234 ")
+    assert cpr.digits == "0101901234"
+    assert cpr.hyphenated == "010190-1234"
+    assert str(cpr) == MASKED_CPR
+    assert "0101901234" not in repr(cpr)
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["", "010190123", "01019012345", "010190_1234"],
+    ids=["empty", "short", "long", "separator"],
+)
+def test_parse_rejects_malformed_numbers(text: str) -> None:
+    """Malformed text raises ``CPRFormatError`` without echoing the input."""
+    with pytest.raises(CPRFormatError) as raised:
+        CPR.parse(text)
+    assert "0101" not in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("cpr 0101901234 found", "cpr ********** found"),
+        ("cpr=010190-1234", f"cpr={MASKED_CPR}"),
+        ("replacement 6101901234", "replacement **********"),
+        ("order 10101901234", "order 10101901234"),
+    ],
+    ids=["compact", "hyphenated", "replacement", "longer-number"],
+)
+def test_mask_cprs_replaces_only_standalone_numbers(text: str, expected: str) -> None:
+    """Standalone CPR shapes are masked digit by digit; longer numbers stay."""
+    assert mask_cprs(text) == expected

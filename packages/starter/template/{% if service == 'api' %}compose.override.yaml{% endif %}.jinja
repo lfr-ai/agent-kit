@@ -5,7 +5,7 @@ services:
   app:
     env_file:
       - path: .env
-        required: false
+        required: false # Allow the app to run without local overrides.
     ports:
       # LOCAL_APP_PORT in .env moves the host port if 8080 is taken.
       - "127.0.0.1:${LOCAL_APP_PORT:-8080}:8080"

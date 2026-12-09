@@ -16,6 +16,8 @@ naming rules are in the [lifecycle overview](references/lifecycle.md).
 1. Read the consumer's contributing guide, existing living specs and open change
    folders. If the project already runs a spec tool, follow its commands and
    folder layout; use this skill's contract only where the project has none.
+   OpenSpec is an optional, operator-installed backend; see
+   [lifecycle](references/lifecycle.md#optional-openspec).
 2. Choose one change identifier: kebab-case, verb first, one outcome
    (`add-invoice-export`, not `invoice-stuff`). One change, one folder, one
    reviewable outcome; split anything that needs two independent approvals.

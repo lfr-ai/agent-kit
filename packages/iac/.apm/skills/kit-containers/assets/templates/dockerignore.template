@@ -1,6 +1,7 @@
-# Copy to .dockerignore next to the Dockerfile. The build context should
-# contain only what the image needs. For a stricter allow-list, start with
-# '*' and re-include paths with '!src', '!pyproject.toml', and so on.
+# Copy to .dockerignore next to the Dockerfile.
+# Send only files needed to build the image, reducing context size and exposure.
+# For a stricter allow-list, start with '*' and re-include paths with '!src',
+# '!pyproject.toml', and so on.
 
 # Version control and CI metadata
 .git

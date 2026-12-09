@@ -4,6 +4,10 @@ Copy into ``src/shop/api/app.py``. The factory takes validated settings and an
 async context manager that builds the container, so production (``main.py``) and
 tests construct the same app with different adapters. Nothing happens at
 import time.
+
+Extend:
+    Include each new router in ``create_app``; add middleware at its documented
+    position and error mappings in ``errors.PROBLEMS``, not here.
 """
 
 from collections.abc import AsyncIterator, Callable
@@ -19,12 +23,12 @@ from shop.api.errors import install_exception_handlers
 from shop.api.health import router as health_router
 from shop.api.items import router as items_router
 from shop.api.middleware import (
+    REQUEST_ID_HEADER,
     AccessLogMiddleware,
     BodySizeLimitMiddleware,
     RequestIdMiddleware,
     SecurityHeadersMiddleware,
 )
-from shop.api.problems import REQUEST_ID_HEADER
 from shop.api.rate_limit import (
     FailureMode,
     RateLimitMiddleware,

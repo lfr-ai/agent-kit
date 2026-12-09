@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from agent_kit.application.catalog import CatalogService
+from agent_kit.core.models import CatalogSnapshot
 from agent_kit.infrastructure.catalog import FileCatalogAdapter
 
 _ROOT = Path(__file__).resolve().parents[3]
@@ -34,8 +35,15 @@ _SUPPORTED = (
 )
 
 
-def _selection(profile: str, features: tuple[str, ...]) -> dict[str, object]:
-    snapshot = FileCatalogAdapter().load(_ROOT)
+@pytest.fixture(scope="module")
+def snapshot() -> CatalogSnapshot:
+    """Read the catalog once per worker; composition only reads the snapshot."""
+    return FileCatalogAdapter().load(_ROOT)
+
+
+def _selection(
+    snapshot: CatalogSnapshot, profile: str, features: tuple[str, ...]
+) -> dict[str, object]:
     plan = CatalogService().compose(snapshot, profile, features, ("copilot",))
     files = {item.relative_path: item.content for item in plan.files}
     selection = json.loads(files[".apm/selection.json"])
@@ -45,10 +53,10 @@ def _selection(profile: str, features: tuple[str, ...]) -> dict[str, object]:
 
 @pytest.mark.parametrize(("profile", "features"), _SUPPORTED, ids=str)
 def test_supported_combination_composes_within_budget(
-    profile: str, features: tuple[str, ...]
+    snapshot: CatalogSnapshot, profile: str, features: tuple[str, ...]
 ) -> None:
     """Composition rejects an over-budget selection, so composing proves the fit."""
-    selection = _selection(profile, features)
+    selection = _selection(snapshot, profile, features)
     catalog = json.loads((_ROOT / "catalog.json").read_text(encoding="utf-8"))
 
     assert isinstance(selection["description_chars"], int)
@@ -58,13 +66,15 @@ def test_supported_combination_composes_within_budget(
     )
 
 
-def test_cloud_tool_skills_load_only_with_their_feature() -> None:
+def test_cloud_tool_skills_load_only_with_their_feature(
+    snapshot: CatalogSnapshot,
+) -> None:
     """The infrastructure core never pays discovery cost for an unused tool."""
-    core = _selection("fullstack", ("iac",))["skills"]
+    core = _selection(snapshot, "fullstack", ("iac",))["skills"]
     assert isinstance(core, list)
     assert not set(_TOOL_SKILLS.values()) & set(core)
     for feature, skill in _TOOL_SKILLS.items():
-        selected = _selection("iac", (feature,))["skills"]
+        selected = _selection(snapshot, "iac", (feature,))["skills"]
         assert isinstance(selected, list)
         assert skill in selected
         others = set(_TOOL_SKILLS.values()) - {skill}

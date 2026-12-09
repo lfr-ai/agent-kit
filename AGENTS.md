@@ -34,14 +34,14 @@ Read [PROJECT.md](PROJECT.md) for commands and [llms.txt](llms.txt) for context.
   `uv add --no-sync` (Claude denies it, so have an operator run it), then
   `task verify -- dependencies` before syncing. Never run
   ad-hoc installers or package runners such as `pip install`, `npx`, or `uvx`.
-- In this repository only: read-only git is always allowed. Create a branch and
-  commit only for a change the user requested in this session. Push a
-  non-default branch, open a pull request, or enable auto-merge only after the
-  user approves the exact command. Never push or merge to the default branch,
-  force-push, rewrite pushed history, tag, release, or change repository settings.
-- Write commit messages as Conventional Commits (`fix(catalog): reject unknown
+- Git is read-only for agents in every repository, this one included: use only
+  `diff`, `status`, `log`, `show`, `blame`, `ls-files` and `rev-parse`. Staging,
+  commits, stash, branches, fetch, pull, push, pull requests and merges belong to
+  the operator; hand back the diff and the exact commands. The shared git guard
+  hook enforces this for Copilot and Claude.
+- Propose commit messages as Conventional Commits (`fix(catalog): reject unknown
   fields`); the `commit-msg` hook runs `cz check` and rejects other shapes.
-- Version control in any other repository, remote publication, user-global setup
+- Remote publication, user-global setup
   changes, resource deployment, and production data belong to approved operator
   workflows.
 - The session hook is advisory context, not authorization or a sandbox.
@@ -60,8 +60,10 @@ Read [PROJECT.md](PROJECT.md) for commands and [llms.txt](llms.txt) for context.
 
 ## Verification and handoff
 
-- Run `task verify` once before handoff, not after each edit; run
-  `task apm:smoke` after APM-facing changes.
+- Before handoff run `task check` plus the tests and `task verify -- <gate>`
+  covering the touched paths; run `task apm:smoke` after APM-facing changes.
+  The full `task verify` belongs to CI and the operator: never block a
+  session on it, and never rerun a passing suite to re-confirm it.
 - Then have the read-only `kit-code-reviewer` role review the diff as a second
   pass; fix each finding or record why it stands.
 - Audit existing owned outputs before any regeneration.

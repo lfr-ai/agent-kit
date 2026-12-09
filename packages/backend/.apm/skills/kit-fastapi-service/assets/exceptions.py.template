@@ -3,6 +3,10 @@
 Copy into ``src/shop/core/exceptions.py``. Services raise these classes; only the
 HTTP layer (``errors.py``) maps them to status codes and problem types. Messages
 must be safe to show to the caller: no secrets, SQL, or provider responses.
+
+Extend:
+    Add one subclass with a docstring and a unique snake_case ``code``, then one
+    row in ``errors.PROBLEMS``; the core never knows HTTP.
 """
 
 from typing import ClassVar
@@ -45,6 +49,12 @@ class PermissionDeniedError(ServiceError):
     """The authenticated caller may not perform this operation."""
 
     code: ClassVar[str] = "permission_denied"
+
+
+class AuthenticationRequiredError(ServiceError):
+    """The caller presented no valid credentials."""
+
+    code: ClassVar[str] = "authentication_required"
 
 
 class DependencyUnavailableError(ServiceError):

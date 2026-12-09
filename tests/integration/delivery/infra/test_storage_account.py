@@ -2,22 +2,17 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
-from pathlib import Path
 import re
-import shutil
 from typing import TYPE_CHECKING, Final
 
 import pytest
-from tests.integration.delivery.infra import iac
+from tests.integration.delivery.infra import guards, iac
 
 if TYPE_CHECKING:
-    import subprocess
+    from pathlib import Path
 
-SOURCE: Final[Path] = (
-    Path(__file__).resolve().parents[4] / "packages/delivery/infra/storage-account"
-)
+SOURCE: Final[Path] = iac.composition("storage-account")
 TIMEOUT_SECONDS: Final[int] = 900
 ACCOUNT_SCOPE: Final[str] = (
     "[resourceId('Microsoft.Storage/storageAccounts', parameters('name'))]"
@@ -75,7 +70,7 @@ MESSAGES: Final[dict[str, str]] = {
     "workspace_empty": "logAnalyticsWorkspaceId must be omitted or non-empty.",
 }
 _PRIVATE = (SUBNET, ZONE)
-NETWORK_CASES: Final[tuple[tuple[str, tuple[str, str] | None, str | None], ...]] = (
+NETWORK_CASES: Final[guards.NetworkCases] = (
     ("dev", None, None),
     ("test", _PRIVATE, None),
     ("staging", _PRIVATE, None),
@@ -89,20 +84,8 @@ NETWORK_CASES: Final[tuple[tuple[str, tuple[str, str] | None, str | None], ...]]
     ("dev", (SUBNET.replace("/subnets/", "/subnet/"), ZONE), "zone"),
     ("dev", (SUBNET.rsplit("/subnets/", 1)[0], ZONE), "zone"),
 )
-_PublicCase = tuple[str, tuple[str, str] | None, bool, list[str], str | None]
-PUBLIC_CASES: Final[tuple[_PublicCase, ...]] = (
-    ("dev", None, False, [], None),
-    ("test", None, True, [], None),
-    ("dev", None, True, ["203.0.113.0/24", "198.51.100.7"], None),
-    ("prod", _PRIVATE, True, [], "public_stage"),
-    ("staging", _PRIVATE, True, [], "public_stage"),
-    ("dev", _PRIVATE, True, [], "public_stage"),
-    ("dev", None, False, ["203.0.113.0/24"], "ranges_need_public"),
-    ("dev", None, True, ["203.0.113"], "ip_range"),
-    ("test", None, True, ["203.0.113.0/"], "ip_range"),
-    ("dev", None, True, ["2001:db8::/32"], "ip_range"),
-)
-WORKSPACE_CASES: Final[tuple[tuple[str, str | None, str | None], ...]] = (
+PUBLIC_CASES: Final[guards.PublicCases] = guards.public_cases(_PRIVATE)
+WORKSPACE_CASES: Final[tuple[guards.WorkspaceCase, ...]] = (
     ("dev", None, None),
     ("test", WORKSPACE, None),
     ("staging", WORKSPACE, None),
@@ -114,57 +97,28 @@ WORKSPACE_CASES: Final[tuple[tuple[str, str | None, str | None], ...]] = (
 )
 
 
-def _run(name: str, folder: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
-    return iac.run_isolated(name, folder, *arguments, timeout=TIMEOUT_SECONDS)
-
-
-def _ok(result: subprocess.CompletedProcess[str]) -> str:
-    assert result.returncode == 0, f"{result.stdout}\n{result.stderr}"
-    return result.stdout
+_run: Final[iac.Run] = iac.runner(TIMEOUT_SECONDS, isolated=True)
 
 
 @pytest.fixture
 def relocated(tmp_path: Path) -> Path:
     """Relocate the byte-identical source closure without borrowing sibling modules."""
-    target = tmp_path / "consumer/storage-account"
-    shutil.copytree(SOURCE, target)
-
-    def digests(root: Path) -> dict[str, str]:
-        return {
-            path.relative_to(root).as_posix(): hashlib.sha256(
-                path.read_bytes()
-            ).hexdigest()
-            for path in root.rglob("*")
-            if path.is_file()
-        }
-
-    assert digests(target) == digests(SOURCE)
-    return target
+    return iac.relocate(SOURCE, tmp_path / "consumer/storage-account")
 
 
 def test_sources_are_complete_pinned_and_entra_only(relocated: Path) -> None:
     for required in ("README.md", "REFERENCE.md", "terraform/variables.tf"):
         assert (relocated / required).is_file(), required
-    bicep = (relocated / "bicep/main.bicep").read_text(encoding="utf-8")
-    terraform = "\n".join(
-        path.read_text(encoding="utf-8")
-        for path in sorted((relocated / "terraform").glob("*.tf"))
-    )
-    assert not list(relocated.rglob("*.tfstate*"))
-    assert "module " not in bicep
-    assert 'module "' not in terraform
+    bicep, terraform = iac.self_contained_sources(relocated, MESSAGES)
     assert 'provider "azapi"' not in terraform
     assert 'backend "' not in terraform
-    assert 'version = ">= 2.13.0, < 3.0.0"' in terraform
     assert "allowSharedKeyAccess: false" in bicep
     assert "allowSharedKeyAccess         = false" in terraform
     for forbidden in ("listKeys", "listAccountSas", "listServiceSas"):
         assert forbidden not in bicep + terraform
     for forbidden in ("azapi_resource_action", 'response_export_values = ["*"]'):
         assert forbidden not in terraform
-    types = re.compile(r"""(?:resource \w+ '|type\s*=\s*")([\w./]+@[\w-]+)""")
-    assert set(types.findall(bicep)) == set(types.findall(terraform))
-    assert len(set(types.findall(bicep))) == 8
+    assert len(iac.shared_resource_types(bicep, terraform)) == 8
     assert BLOB_CONTRIBUTOR_ROLE in bicep
     assert BLOB_CONTRIBUTOR_ROLE in terraform
     assert terraform.count('"ServicePrincipal"') == 2
@@ -175,10 +129,6 @@ def test_sources_are_complete_pinned_and_entra_only(relocated: Path) -> None:
     assert terraform.count("days = local.soft_delete_retention_days }") == 2
     assert "days: 30 }" not in bicep
     assert "days = 30 }" not in terraform
-    variables = (relocated / "terraform/variables.tf").read_text(encoding="utf-8")
-    for message in MESSAGES.values():
-        assert message in bicep
-        assert message in variables
 
 
 def _assert_blob_contract(resources: dict[str, dict[str, object]]) -> None:
@@ -230,25 +180,23 @@ def _assert_private_contract(resources: dict[str, dict[str, object]]) -> None:
     assert dns["condition"] == endpoint["condition"]
     assert "variables('network').privateDnsZoneId" in str(dns["properties"])
     diagnostics = resources["diagnostics"]
-    assert diagnostics["condition"] == (
-        "[not(equals(variables('workspaceId'), null()))]"
-    )
     assert diagnostics["scope"] == (
         "[resourceId('Microsoft.Storage/storageAccounts/blobServices', "
         "parameters('name'), 'default')]"
     )
-    assert diagnostics["properties"] == {
-        "workspaceId": "[variables('workspaceId')]",
-        "logs": [
-            {"category": category, "enabled": True}
-            for category in ("StorageRead", "StorageWrite", "StorageDelete")
-        ],
-        "metrics": [{"category": "Transaction", "enabled": True}],
-    }
+    guards.assert_diagnostics(
+        diagnostics,
+        {
+            "logs": [
+                {"category": category, "enabled": True}
+                for category in ("StorageRead", "StorageWrite", "StorageDelete")
+            ],
+            "metrics": [{"category": "Transaction", "enabled": True}],
+        },
+    )
     lock = resources["protection"]
-    assert lock["condition"] == "[equals(parameters('stage'), 'prod')]"
+    guards.assert_production_lock(lock)
     assert lock["scope"] == ACCOUNT_SCOPE
-    assert lock["properties"] == {"level": "CanNotDelete"}
 
 
 def _assert_role_contract(resources: dict[str, dict[str, object]]) -> None:
@@ -288,16 +236,7 @@ def _assert_role_contract(resources: dict[str, dict[str, object]]) -> None:
 
 def test_bicep_format_lint_build_and_examples(relocated: Path) -> None:
     folder = relocated / "bicep"
-    for source in sorted([*folder.rglob("*.bicep"), *folder.rglob("*.bicepparam")]):
-        assert _ok(_run("bicep", folder, "format", str(source), "--stdout")) == (
-            source.read_text(encoding="utf-8")
-        )
-    lint = _run("bicep", folder, "lint", "main.bicep", "--no-restore")
-    assert _ok(lint) == ""
-    assert lint.stderr == ""
-    template = json.loads(
-        _ok(_run("bicep", folder, "build", "main.bicep", "--no-restore", "--stdout"))
-    )
+    template = json.loads(iac.clean_build(folder, _run))
     assert len(template["resources"]) == 9
     assert template["variables"]["blobContributorRoleId"] == BLOB_CONTRIBUTOR_ROLE
     assert template["variables"]["softDeleteRetentionDays"] == 30
@@ -309,25 +248,12 @@ def test_bicep_format_lint_build_and_examples(relocated: Path) -> None:
         parameters["name"]["minLength"],
         parameters["name"]["maxLength"],
     ) == NAME_LENGTH
-    assert parameters["stage"]["allowedValues"] == ["dev", "test", "staging", "prod"]
     assert parameters["containers"]["defaultValue"] == []
     assert "defaultValue" not in parameters["principalId"]
     assert parameters["principalId"]["minLength"] == PRINCIPAL_LENGTH
     assert parameters["principalId"]["maxLength"] == PRINCIPAL_LENGTH
-    assert parameters["privateEndpoint"]["nullable"] is True
-    assert parameters["allowPublicNetworkAccess"]["defaultValue"] is False
-    assert parameters["allowedIpRanges"]["defaultValue"] == []
-    # Omitted means no diagnostics; an empty string is rejected, never "absent".
-    workspace_parameter = parameters["logAnalyticsWorkspaceId"]
-    assert workspace_parameter["nullable"] is True
-    assert workspace_parameter["minLength"] == 1
-    assert "defaultValue" not in workspace_parameter
-    guarded = {
-        name
-        for name, value in template["variables"].items()
-        if "__bicep.require" in str(value)
-    }
-    assert guarded == {"network", "ipRanges", "workspaceId"}
+    guards.assert_guarded_parameters(parameters)
+    assert iac.guarded(template["variables"]) == {"network", "ipRanges", "workspaceId"}
     assert set(template["outputs"]) == {
         "storageAccountId",
         "blobEndpoint",
@@ -336,36 +262,12 @@ def test_bicep_format_lint_build_and_examples(relocated: Path) -> None:
     iac.build_examples(folder, _run)
 
 
-def _bicep_string(value: str | None) -> str:
-    return "null" if value is None else f"'{value}'"
-
-
 def test_bicep_shared_input_guards(relocated: Path) -> None:
-    folder = relocated / "bicep"
-    cases = []
-    for stage, network, error in NETWORK_CASES:
-        value = (
-            "null"
-            if network is None
-            else (f"{{ subnetId: '{network[0]}', privateDnsZoneId: '{network[1]}' }}")
-        )
-        cases.append((f"requirePrivateEndpoint('{stage}', {value})", error))
-    cases.extend(
-        (
-            (
-                f"requirePublicAccess('{stage}', "
-                f"{str(network is not None).lower()}, {str(allow).lower()}, {ranges!r})"
-            ),
-            error,
-        )
-        for stage, network, allow, ranges, error in PUBLIC_CASES
-    )
-    cases.extend(
-        (f"requireWorkspace('{stage}', {_bicep_string(workspace)})", error)
-        for stage, workspace, error in WORKSPACE_CASES
-    )
     imports = ("requirePrivateEndpoint", "requirePublicAccess", "requireWorkspace")
-    iac.assert_bicep_guards(folder, _run, imports, cases, MESSAGES)
+    cases = guards.bicep_cases(
+        NETWORK_CASES, PUBLIC_CASES, WORKSPACE_CASES, render=iac.bicep_network
+    )
+    iac.assert_bicep_guards(relocated / "bicep", _run, imports, cases, MESSAGES)
 
 
 def test_bicep_guid_matches_terraform_assignment_names(relocated: Path) -> None:
@@ -382,7 +284,7 @@ def test_bicep_guid_matches_terraform_assignment_names(relocated: Path) -> None:
         encoding="utf-8",
     )
     result = json.loads(
-        _ok(
+        iac.ok(
             _run(
                 "bicep",
                 folder,
@@ -433,15 +335,12 @@ def test_bicep_production_example_rejects_unsafe_inputs(
     assert MESSAGES[error] in stderr, stderr
 
 
-def _terraform_cases() -> list[tuple[dict[str, object], str | None]]:
-    private = {"subnet_id": SUBNET, "private_dns_zone_id": ZONE}
-    cases: list[tuple[dict[str, object], str | None]] = [
+def _terraform_cases() -> list[iac.VariableCase]:
+    cases: list[iac.VariableCase] = [
         (
             {
                 "stage": stage,
-                "private_endpoint": None
-                if network is None
-                else {"subnet_id": network[0], "private_dns_zone_id": network[1]},
+                "private_endpoint": iac.terraform_network(network),
                 "log_analytics_workspace_id": WORKSPACE,
             },
             "private_endpoint" if error else None,
@@ -452,7 +351,7 @@ def _terraform_cases() -> list[tuple[dict[str, object], str | None]]:
         (
             {
                 "stage": stage,
-                "private_endpoint": private,
+                "private_endpoint": iac.terraform_network(_PRIVATE),
                 "log_analytics_workspace_id": workspace,
             },
             "log_analytics_workspace_id" if error else None,
@@ -463,18 +362,12 @@ def _terraform_cases() -> list[tuple[dict[str, object], str | None]]:
         (
             {
                 "stage": stage,
-                "private_endpoint": None
-                if network is None
-                else {"subnet_id": network[0], "private_dns_zone_id": network[1]},
+                "private_endpoint": iac.terraform_network(network),
                 "allow_public_network_access": allow,
                 "allowed_ip_ranges": ranges,
                 "log_analytics_workspace_id": WORKSPACE,
             },
-            None
-            if error is None
-            else "allow_public_network_access"
-            if error == "public_stage"
-            else "allowed_ip_ranges",
+            guards.public_variable(error),
         )
         for stage, network, allow, ranges, error in PUBLIC_CASES
     )
@@ -506,7 +399,6 @@ def _terraform_cases() -> list[tuple[dict[str, object], str | None]]:
 
 
 def test_terraform_variable_contract_without_provider(tmp_path: Path) -> None:
-    shutil.copyfile(SOURCE / "terraform/variables.tf", tmp_path / "variables.tf")
     baseline = {
         "resource_group_id": RESOURCE_GROUP,
         "location": "westeurope",
@@ -514,28 +406,13 @@ def test_terraform_variable_contract_without_provider(tmp_path: Path) -> None:
         "stage": "dev",
         "principal_id": PRINCIPAL,
     }
-    (tmp_path / "inputs.auto.tfvars.json").write_text(
-        json.dumps(baseline), encoding="utf-8"
+    iac.assert_variable_contract(
+        tmp_path, SOURCE / "terraform/variables.tf", _run, baseline, _terraform_cases()
     )
-    blocks = []
-    cases = _terraform_cases()
-    for index, (overrides, failure) in enumerate(cases):
-        assignments = "".join(
-            f"    {key} = {json.dumps(value)}\n" for key, value in overrides.items()
-        )
-        expected = f"  expect_failures = [var.{failure}]\n" if failure else ""
-        blocks.append(
-            f'run "case{index}" {{\n  command = plan\n  variables {{\n{assignments}  }}\n{expected}}}\n'
-        )
-    (tmp_path / "contract.tftest.hcl").write_text("".join(blocks), encoding="utf-8")
-    _ok(_run("terraform", tmp_path, "validate", "-json"))
-    output = _ok(_run("terraform", tmp_path, "test", "-no-color"))
-    assert f"Success! {len(cases)} passed, 0 failed." in output
-    assert not list(tmp_path.glob("*.tfstate*"))
 
 
 def test_terraform_sources_are_canonically_formatted(relocated: Path) -> None:
-    _ok(_run("terraform", relocated / "terraform", "fmt", "-check", "-recursive"))
+    iac.assert_terraform_formatted(relocated / "terraform", _run)
 
 
 @pytest.fixture
@@ -553,17 +430,8 @@ def test_terraform_lock_depends_on_every_protected_child(
 ) -> None:
     # Native configuration graph, not a mock-plan assertion. Terraform destroys
     # dependants before their dependencies; reachability excludes sibling races.
-    graph = _ok(_run("terraform", initialized_terraform, "graph"))
-    edges: dict[str, set[str]] = {}
-    for dependent, prerequisite in re.findall(r'"([^"]+)" -> "([^"]+)"', graph):
-        edges.setdefault(dependent, set()).add(prerequisite)
-    dependencies: set[str] = set()
-    pending = ["azapi_resource.protection"]
-    while pending:
-        resource = pending.pop()
-        if resource not in dependencies:
-            dependencies.add(resource)
-            pending.extend(edges.get(resource, ()))
+    graph = iac.ok(_run("terraform", initialized_terraform, "graph"))
+    dependencies = iac.dependencies(graph, "azapi_resource.protection")
     protected = {
         "azapi_resource.account",
         "azapi_resource.blob_service",
@@ -581,8 +449,5 @@ def test_terraform_lock_depends_on_every_protected_child(
 def test_terraform_full_validation_and_mock_plans(
     initialized_terraform: Path,
 ) -> None:
-    folder = initialized_terraform
-    _ok(_run("terraform", folder, "validate", "-json"))
-    output = _ok(_run("terraform", folder, "test", "-no-color"))
+    output = iac.mock_plans(initialized_terraform, _run)
     assert "Success! 8 passed, 0 failed." in output, output
-    assert not list(folder.glob("*.tfstate*"))

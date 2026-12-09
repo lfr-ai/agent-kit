@@ -53,6 +53,16 @@ def test_inspection_does_not_override_native_permission_flow(command: str) -> No
         "git fetch",
         "git pull --ff-only",
         "git switch -c fix/example",
+        "git checkout -b fix/example",
+        "git branch fix/example",
+        "git stash",
+        "git stash push -m wip",
+        "git restore src/example.py",
+        "git merge feature/example",
+        "git rebase main",
+        "git cherry-pick abc123",
+        "git revert HEAD",
+        "git worktree add ../wt",
         "git update-index --add example.py",
         "git -C ../agent-kit add .",
         "git.exe add .",
@@ -137,7 +147,7 @@ def test_policy_is_a_separate_fail_closed_enforcement_layer() -> None:
 
     assert policy.fail_mode == "closed"
     assert policy.mode == "enforce"
-    assert len(policy.rules) == 36
+    assert len(policy.rules) == 39
     assert any(
         rule.identifier == "azure-pipeline-directory-writes"
         and rule.target == "directory-write-path"
@@ -155,45 +165,47 @@ def _decide(command: str, *, cwd: str, kit: str | None) -> str:
 @pytest.mark.parametrize(
     "command",
     [
-        "git add .",
-        "git commit -m fix",
-        "git switch x",
-        "git fetch origin",
-        "git pull --ff-only",
-        "git push origin feature/example",
-        "git push origin feature/refs-cleanup",
-        "git push origin v2-migration",
-        "git fetch origin --shallow-since=2024-01-01T00:00:00",
-        "git fetch origin --depth 1",
-        "git pull --rebase origin feature/x",
+        "git status",
+        "git log --oneline -5",
         "SKIP=ruff pre-commit run --all-files",
-        "git fetch --shallow-since=2025-01-01 origin main",
         "echo $env:SKIP",
         "cd $env:GIT_DIR",
         "$env:SKIPPER = 'x'",
         "export SKIP_CACHE=1",
         'export PATH="/usr/bin:$PATH"',
         "cat ac.txt; echo $env:SKIP",
-        'git commit -m "Set timeout and skip slow gates"',
-        'git commit -m "docs: export git_guard helpers"',
     ],
 )
-def test_kit_checkout_may_stage_and_commit(command: str, tmp_path: Path) -> None:
-    """Scoped commands pass to native approval, not affirmative hook grants."""
+def test_kit_checkout_keeps_inspection_and_unrelated_commands(
+    command: str, tmp_path: Path
+) -> None:
+    """Registering the kit checkout relaxes no Git rule; inspection still passes."""
     kit = tmp_path / "kit"
     (kit / "src").mkdir(parents=True)
 
     assert _decide(command, cwd=str(kit / "src"), kit=str(kit)) == "allow"
 
 
-@pytest.mark.parametrize("command", ["git add .", "git commit -m fix"])
-def test_other_checkouts_stay_read_only(command: str, tmp_path: Path) -> None:
-    """Outside the kit checkout, or with no registration, commits are denied."""
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git add .",
+        "git commit -m fix",
+        "git stash",
+        "git switch -c fix/example",
+        "git fetch origin",
+        "git pull --ff-only",
+        "git push origin feature/example",
+    ],
+)
+def test_every_checkout_is_read_only(command: str, tmp_path: Path) -> None:
+    """Git mutations are denied in the kit checkout, other checkouts and unscoped."""
     kit = tmp_path / "kit"
     other = tmp_path / "other"
     kit.mkdir()
     other.mkdir()
 
+    assert _decide(command, cwd=str(kit), kit=str(kit)) == "deny"
     assert _decide(command, cwd=str(other), kit=str(kit)) == "deny"
     assert _decide(command, cwd=str(kit), kit=None) == "deny"
     assert _decide(command, cwd=str(kit), kit="") == "deny"
@@ -340,8 +352,8 @@ def _launch(
     ("command", "denied"),
     [
         ("git status", False),
-        ("git fetch origin", False),
-        ("git push origin feature/example", False),
+        ("git fetch origin", True),
+        ("git push origin feature/example", True),
         ("git push", True),
         ("git commit --no-verify", True),
         ("pip install sample", True),

@@ -6,7 +6,9 @@ No generated tasks, dependency resolution, remote Git, or application runtime ru
 """
 
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+import functools
 import os
 from pathlib import Path
 import shutil
@@ -31,8 +33,45 @@ _LOCKS = {
     "apm.lock.yaml": b"# Synthetic consumer APM lock; no installed capabilities.\n",
 }
 _BUN_LOCK = b'{"lockfileVersion": 1, "workspaces": {}, "packages": {}}\n'
+# Copier skips two provable no-ops that cost seconds each on Windows: the
+# per-file Git index sync for non-executable sources, which these consumers
+# already index as non-executable, and the shell-script ``submodule update``
+# after each of its template clones when the checkout has no ``.gitmodules``.
+# Executable sources and real submodules still run. Patching by name fails
+# loudly if Copier renames either hook.
+_COPIER_BOOTSTRAP = """
+import runpy, sys
+from copier import _vcs
+from copier._main import Worker
+from plumbum import local
+sync = Worker._sync_git_index_executable_bit
+def selective(self, path, mode):
+    if mode & 0o111:
+        sync(self, path, mode)
+Worker._sync_git_index_executable_bit = selective
+class Git:
+    def __init__(self, git):
+        self.git = git
+    def __call__(self, *arguments, **options):
+        if arguments[:2] == ("submodule", "update") and not (
+            local.cwd / ".gitmodules"
+        ).exists():
+            return ""
+        return self.git(*arguments, **options)
+    def __getitem__(self, arguments):
+        return self.git[arguments]
+    def __getattr__(self, name):
+        return getattr(self.git, name)
+get_git = _vcs.get_git
+_vcs.get_git = lambda *arguments, **options: Git(get_git(*arguments, **options))
+sys.argv = ["copier", *sys.argv[1:]]
+runpy.run_module("copier", run_name="__main__", alter_sys=True)
+"""
 
 pytestmark = pytest.mark.slow
+# Each update case renders, locks and updates two projects; under on-access
+# scanning that exceeds the suite-wide 300 s per-test limit.
+_UPDATE_TIMEOUT_SECONDS = 900
 
 
 def _environment(home: Path) -> dict[str, str]:
@@ -125,8 +164,8 @@ class LocalCopier:
         return self.run(
             cwd,
             sys.executable,
-            "-m",
-            "copier",
+            "-c",
+            _COPIER_BOOTSTRAP,
             action,
             "--defaults",
             "--skip-tasks",
@@ -198,40 +237,44 @@ def seeds(
 ) -> dict[str, Path]:
     cases = ("django-react", "legacy-fastapi")
 
+    def render_seed(root: Path, case: str) -> None:
+        destination = root / case
+        selection = (
+            ("--data", "framework=django", "--data", "web=react")
+            if case == "django-react"
+            else ()
+        )
+        local_copier.copier(
+            root,
+            "copy",
+            "--vcs-ref",
+            _V1,
+            "--data",
+            "project_name=update-app",
+            "--data",
+            "kind=fullstack",
+            "--data",
+            "service=api",
+            "--data",
+            f"kit_commit={_KIT_COMMIT}",
+            *selection,
+            str(local_copier.source),
+            str(destination),
+        )
+        if case == "legacy-fastapi":
+            # Model persisted pre-question answers, not a real historic release.
+            answers = _answers(destination)
+            del answers["framework"]
+            del answers["web"]
+            (destination / _ANSWERS).write_text(
+                yaml.safe_dump(answers), encoding="utf-8"
+            )
+
     def render_seeds(root: Path) -> None:
         root.mkdir()
-        for case in cases:
-            destination = root / case
-            selection = (
-                ("--data", "framework=django", "--data", "web=react")
-                if case == "django-react"
-                else ()
-            )
-            local_copier.copier(
-                root,
-                "copy",
-                "--vcs-ref",
-                _V1,
-                "--data",
-                "project_name=update-app",
-                "--data",
-                "kind=fullstack",
-                "--data",
-                "service=api",
-                "--data",
-                f"kit_commit={_KIT_COMMIT}",
-                *selection,
-                str(local_copier.source),
-                str(destination),
-            )
-            if case == "legacy-fastapi":
-                # Model persisted pre-question answers, not a real historic release.
-                answers = _answers(destination)
-                del answers["framework"]
-                del answers["web"]
-                (destination / _ANSWERS).write_text(
-                    yaml.safe_dump(answers), encoding="utf-8"
-                )
+        # Each case renders in its own Copier process into its own folder.
+        with ThreadPoolExecutor(max_workers=len(cases)) as pool:
+            list(pool.map(functools.partial(render_seed, root), cases))
 
     # Tests copy seeds before changing them, so every worker shares one render.
     root = build_once(local_copier.source.with_name("seeds"), render_seeds)
@@ -311,6 +354,7 @@ def test_saved_answers_replay_the_same_generated_files(
     _assert_files(replay, expected)
 
 
+@pytest.mark.timeout(_UPDATE_TIMEOUT_SECONDS)
 @pytest.mark.parametrize("case", ["django-react", "legacy-fastapi"])
 def test_update_preserves_consumer_changes_and_locks_then_is_a_noop(
     local_copier: LocalCopier, seeds: dict[str, Path], tmp_path: Path, case: str

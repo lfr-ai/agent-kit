@@ -11,12 +11,23 @@ documentation is upgrade evidence, not proof of behavior in a pinned version.
 | --- | --- | --- |
 | APM CLI | 0.35.1 | Published 2026-11-11; upgraded from 0.35.0 after the 14-day cooldown ended on 2026-11-25. Its [release notes](https://github.com/microsoft/apm/releases/tag/v0.35.1) include the Windows staged-activation retry ([microsoft/apm#3386](https://github.com/microsoft/apm/issues/3386)) and install/lockfile fixes; policy schema and discovery sources are unchanged from [0.35.0](https://github.com/microsoft/apm/releases/tag/v0.35.0) (frozen-install integrity and deployment ownership fixes). The dependency audit passed before synchronization. The legacy local-owner ledger limitation remains documented in [compatibility](compatibility.md). |
 | Actions, hooks, images | Commit SHA or digest | Resolved from release/tag metadata, not version names; pre-commit runs `actionlint` and `zizmor` |
-| `filelock`, `setuptools` | 4.2.1, 84.1.0 | Advisory fixes resolved 2026-10-24 and audited before sync; security fixes skip the cooldown |
+| `filelock`, `setuptools` | 4.3.0, 84.1.0 | Advisory fixes resolved 2026-12-07 (filelock) and 2026-10-24 (setuptools), audited before sync; security fixes skip the cooldown |
 | Pydantic, Polars | Consumer lock | Backend capability guidance only; the toolkit resolves Pydantic 2.13.5 transitively and does not install Polars |
 
 The [pinned artifact uploader](https://github.com/actions/upload-artifact/blob/v7.0.2/README.md)
 preserves hierarchy for multiple paths, so release staging flattens the verified
 inventory before upload.
+
+## Type narrowing refresh, 2026-12-08
+
+- [TypeIs](https://docs.python.org/3/library/typing.html#typing.TypeIs),
+  [PEP 742](https://peps.python.org/pep-0742/),
+  [type narrowing guide](https://typing.python.org/en/latest/guides/type_narrowing.html):
+  prefer `TypeIs` for exact predicates and `TypeGuard` only for non-assignable
+  or partial checks; validate once at the boundary and narrow instead of adding
+  casts or checks only for the type checker. Owned by the
+  [Python conventions](../packages/backend/.apm/instructions/kit-python-conventions.instructions.md)
+  and [typing guide](../packages/backend/.apm/skills/kit-python-typing/references/typing.md).
 
 ## Framework and browser review, 2026-11-24
 

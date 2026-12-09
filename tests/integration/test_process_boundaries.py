@@ -117,22 +117,26 @@ def test_smoke_timeout_terminates_the_launcher_and_its_child(
     )
     command = [sys.executable, "-c", parent]
     original_wait = subprocess.Popen.wait
+    started: float | None = None
 
     def wait_when_ready(
         process: subprocess.Popen[bytes], timeout: float | None = None
     ) -> int:
+        nonlocal started
         if process.args == command and timeout == 3:
-            ready_deadline = time.monotonic() + 30
+            ready_deadline = time.monotonic() + _PROCESS_TIMEOUT_SECONDS
             while not child_pid.exists():
                 if process.poll() is not None or time.monotonic() >= ready_deadline:
                     apm_smoke._stop_process_tree(process)
-                    pytest.fail("Fixture child did not become ready within 30 seconds")
+                    pytest.fail(
+                        "Fixture child did not become ready before its deadline"
+                    )
                 time.sleep(0.05)
+            started = time.monotonic()
         return original_wait(process, timeout=timeout)
 
     # Exercise descendant cleanup, rather than a race with cold interpreter startup.
     monkeypatch.setattr(subprocess.Popen, "wait", wait_when_ready)
-    started = time.monotonic()
     with pytest.raises(SystemExit, match="Timed out after 3s") as error:
         apm_smoke.run(
             command,
@@ -141,6 +145,7 @@ def test_smoke_timeout_terminates_the_launcher_and_its_child(
             timeout_seconds=3,
         )
     assert isinstance(error.value.__cause__, subprocess.TimeoutExpired)
+    assert started is not None
     assert time.monotonic() - started < 75
     pid = int(child_pid.read_text(encoding="utf-8"))
     if sys.platform == "win32":

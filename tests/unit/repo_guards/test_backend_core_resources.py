@@ -2,8 +2,11 @@
 
 import ast
 import json
+import os
 from pathlib import Path
 import runpy
+import subprocess
+import sys
 
 import pytest
 import yaml
@@ -530,6 +533,38 @@ def test_redundancy_require_type_and_main(tmp_path: Path) -> None:
     assert _REDUNDANCY["main"]([str(noisy), "--method", "post"]) == 0
 
 
+# Redocly configuration
+
+_HTTP_METHODS = frozenset({"get", "put", "post", "delete", "options", "head", "patch"})
+
+
+def test_redocly_config_extends_recommended_and_targets_the_contract() -> None:
+    assets = _API / "assets"
+    config = yaml.safe_load(
+        (assets / "redocly.yaml.template").read_text(encoding="utf-8")
+    )
+    assert config["extends"] == ["recommended"]
+    # Quoted: an unquoted YAML off would be parsed as the boolean false.
+    assert config["telemetry"] == "off"
+    (api,) = config["apis"].values()
+    root = api["root"].removeprefix("./")
+    assert (assets / f"{root}.template").is_file()
+    # Overrides only promote the operation rules behind the acceptance gates.
+    assert config["rules"] == {
+        "operation-operationId": "error",
+        "operation-2xx-response": "error",
+        "operation-4xx-response": "error",
+    }
+    contract = yaml.safe_load((assets / f"{root}.template").read_text(encoding="utf-8"))
+    for path, item in contract["paths"].items():
+        for method in _HTTP_METHODS & set(item):
+            operation = item[method]
+            statuses = set(operation["responses"])
+            assert operation["operationId"], (path, method)
+            assert any(status.startswith("2") for status in statuses), (path, method)
+            assert any(status.startswith("4") for status in statuses), (path, method)
+
+
 # Templates and native roles
 
 
@@ -553,6 +588,33 @@ def test_templates_parse(path: Path) -> None:
         assert isinstance(yaml.safe_load(text), dict)
     else:
         assert text.strip()
+
+
+def test_logging_and_personal_data_templates_pass_their_own_tests(
+    tmp_path: Path,
+) -> None:
+    assets = _SERVICE / "assets"
+    copies = {
+        "personal_data.py.template": "shop/core/personal_data.py",
+        "logging_setup.py.template": "shop/logging_setup.py",
+        "test_personal_data.py.template": "tests/test_personal_data.py",
+        "test_logging_setup.py.template": "tests/test_logging_setup.py",
+    }
+    for template, relative in copies.items():
+        _write(tmp_path, relative, (assets / template).read_text(encoding="utf-8"))
+    _write(tmp_path, "shop/__init__.py", "")
+    _write(tmp_path, "shop/core/__init__.py", "")
+    result = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests"],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=180,
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONPATH": str(tmp_path)},
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "passed" in result.stdout
 
 
 def test_native_roles_are_structured_procedures() -> None:
