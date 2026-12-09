@@ -18,6 +18,17 @@ The [pinned artifact uploader](https://github.com/actions/upload-artifact/blob/v
 preserves hierarchy for multiple paths, so release staging flattens the verified
 inventory before upload.
 
+## Type narrowing refresh, 2026-12-08
+
+- [TypeIs](https://docs.python.org/3/library/typing.html#typing.TypeIs),
+  [PEP 742](https://peps.python.org/pep-0742/),
+  [type narrowing guide](https://typing.python.org/en/latest/guides/type_narrowing.html):
+  prefer `TypeIs` for exact predicates and `TypeGuard` only for non-assignable
+  or partial checks; validate once at the boundary and narrow instead of adding
+  casts or checks only for the type checker. Owned by the
+  [Python conventions](../packages/backend/.apm/instructions/kit-python-conventions.instructions.md)
+  and [typing guide](../packages/backend/.apm/skills/kit-python-typing/references/typing.md).
+
 ## Framework and browser review, 2026-11-24
 
 The [framework review](framework-modernization.md) records the decisions,

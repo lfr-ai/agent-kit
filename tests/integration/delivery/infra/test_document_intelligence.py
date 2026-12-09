@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 import re
 from typing import TYPE_CHECKING, Final
 import uuid
@@ -12,12 +11,9 @@ import pytest
 from tests.integration.delivery.infra import guards, iac
 
 if TYPE_CHECKING:
-    import subprocess
+    from pathlib import Path
 
-SOURCE: Final[Path] = (
-    Path(__file__).resolve().parents[4]
-    / "packages/delivery/infra/document-intelligence"
-)
+SOURCE: Final[Path] = iac.composition("document-intelligence")
 TIMEOUT_SECONDS: Final[int] = 300
 PRINCIPAL: Final[str] = "00000000-0000-0000-0000-000000000000"
 SUBNET: Final[str] = guards.subnet("docs")
@@ -74,8 +70,7 @@ NETWORK_CASES: Final[guards.NetworkCases] = (
 PUBLIC_CASES: Final[guards.PublicCases] = guards.public_cases(_PRIVATE)
 
 
-def _run(name: str, workdir: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
-    return iac.run(name, workdir, *arguments, timeout=TIMEOUT_SECONDS)
+_run: Final[iac.Run] = iac.runner(TIMEOUT_SECONDS)
 
 
 def _terraform_cases() -> list[iac.VariableCase]:
@@ -229,7 +224,7 @@ def test_bicep_guards_accept_and_reject_shared_cases(relocated: Path) -> None:
 
 
 def test_terraform_sources_are_canonically_formatted(relocated: Path) -> None:
-    iac.ok(_run("terraform", relocated / "terraform", "fmt", "-check", "-recursive"))
+    iac.assert_terraform_formatted(relocated / "terraform", _run)
 
 
 def test_terraform_variable_contract_without_provider(tmp_path: Path) -> None:
@@ -240,13 +235,11 @@ def test_terraform_variable_contract_without_provider(tmp_path: Path) -> None:
         "stage": "dev",
         "principal_id": PRINCIPAL,
     }
-    variables = SOURCE / "terraform/variables.tf"
-    cases = _terraform_cases()
-    iac.assert_variable_contract(tmp_path, variables, _run, baseline, cases)
+    iac.assert_variable_contract(
+        tmp_path, SOURCE / "terraform/variables.tf", _run, baseline, _terraform_cases()
+    )
 
 
 def test_terraform_full_validation_and_mock_plans(relocated: Path) -> None:
-    folder = relocated / "terraform"
-    iac.init_from_mirror(folder, _run)
-    output = iac.mock_plans(folder, _run)
+    output = iac.mirror_plans(relocated / "terraform", _run)
     assert "Success! 7 passed, 0 failed." in output, output

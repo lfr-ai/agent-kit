@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 import re
 from typing import TYPE_CHECKING, Final
 
@@ -11,11 +10,9 @@ import pytest
 from tests.integration.delivery.infra import guards, iac
 
 if TYPE_CHECKING:
-    import subprocess
+    from pathlib import Path
 
-SOURCE: Final[Path] = (
-    Path(__file__).resolve().parents[4] / "packages/delivery/infra/storage-account"
-)
+SOURCE: Final[Path] = iac.composition("storage-account")
 TIMEOUT_SECONDS: Final[int] = 900
 ACCOUNT_SCOPE: Final[str] = (
     "[resourceId('Microsoft.Storage/storageAccounts', parameters('name'))]"
@@ -100,8 +97,7 @@ WORKSPACE_CASES: Final[tuple[guards.WorkspaceCase, ...]] = (
 )
 
 
-def _run(name: str, folder: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
-    return iac.run_isolated(name, folder, *arguments, timeout=TIMEOUT_SECONDS)
+_run: Final[iac.Run] = iac.runner(TIMEOUT_SECONDS, isolated=True)
 
 
 @pytest.fixture
@@ -410,13 +406,13 @@ def test_terraform_variable_contract_without_provider(tmp_path: Path) -> None:
         "stage": "dev",
         "principal_id": PRINCIPAL,
     }
-    variables = SOURCE / "terraform/variables.tf"
-    cases = _terraform_cases()
-    iac.assert_variable_contract(tmp_path, variables, _run, baseline, cases)
+    iac.assert_variable_contract(
+        tmp_path, SOURCE / "terraform/variables.tf", _run, baseline, _terraform_cases()
+    )
 
 
 def test_terraform_sources_are_canonically_formatted(relocated: Path) -> None:
-    iac.ok(_run("terraform", relocated / "terraform", "fmt", "-check", "-recursive"))
+    iac.assert_terraform_formatted(relocated / "terraform", _run)
 
 
 @pytest.fixture

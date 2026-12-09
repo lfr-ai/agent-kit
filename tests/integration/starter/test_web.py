@@ -318,7 +318,6 @@ def test_selected_web_dependabot_updates_the_web_lock(
     assert bun["cooldown"]["default-days"] == updates["uv"]["cooldown"]["default-days"]
     assert set(bun["groups"]) == {"web-security", "web-dependencies"}
     automerge = _text(project, ".github/workflows/dependabot-auto-merge.yml")
-    assert "startsWith(github.head_ref, 'dependabot/bun/')" in automerge
     assert "Web check / bun run check" in automerge
 
 

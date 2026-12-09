@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 import re
 from typing import TYPE_CHECKING, Final
 
@@ -11,11 +10,9 @@ import pytest
 from tests.integration.delivery.infra import iac
 
 if TYPE_CHECKING:
-    import subprocess
+    from pathlib import Path
 
-SOURCE: Final[Path] = (
-    Path(__file__).resolve().parents[4] / "packages/delivery/infra/network"
-)
+SOURCE: Final[Path] = iac.composition("network")
 TIMEOUT_SECONDS: Final[int] = 900
 NAME_LENGTH: Final[tuple[int, int]] = (2, 64)
 RESOURCE_GROUP: Final[str] = (
@@ -83,8 +80,7 @@ REJECTED_PREFIXES: Final[tuple[str, ...]] = (
 )
 
 
-def _run(name: str, folder: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
-    return iac.run_isolated(name, folder, *arguments, timeout=TIMEOUT_SECONDS)
+_run: Final[iac.Run] = iac.runner(TIMEOUT_SECONDS, isolated=True)
 
 
 @pytest.fixture
@@ -486,7 +482,7 @@ def test_terraform_variable_contract_without_provider(tmp_path: Path) -> None:
 
 
 def test_terraform_sources_are_canonically_formatted(relocated: Path) -> None:
-    iac.ok(_run("terraform", relocated / "terraform", "fmt", "-check", "-recursive"))
+    iac.assert_terraform_formatted(relocated / "terraform", _run)
 
 
 @pytest.fixture

@@ -44,8 +44,8 @@
   threshold) was removed. It made every push take minutes on a Defender-scanned
   OneDrive checkout while duplicating the CI verify matrix, and jscpd could
   never fail. Run `task verify -- static` or `bun run --bun jscpd` on demand.
-- jscpd: `.jscpd.json` mirrors master-worktree's settings (threshold 3, same
-  ignore set; `skipBlocks` omitted because jscpd 5.4 rejects it). It runs in CI
+- jscpd: `.jscpd.json` mirrors master-worktree's settings (threshold 3, minLines 8,
+  same ignore set; `skipBlocks` omitted because jscpd 5.4 rejects it). It runs in CI
   only, never as a commit hook: the scan is repository-wide (about 10 s here,
   longer in large repos), while commit hooks stay file-scoped. Generated
   projects run the digest-pinned `ghcr.io/kucherenko/jscpd` image in `task ci`,

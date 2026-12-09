@@ -6,13 +6,8 @@
 # lands. The job refuses to queue a merge unless the target branch requires the CI
 # checks below from GitHub Actions: import .github/rulesets/main.json and enable
 # "Allow auto-merge" in the repository settings (see README).
-# Only ecosystems that those checks exercise merge unattended: Python (uv){% if web == 'react' %}, Bun{% endif %}
-{%- if service == 'api' %}.
-# Container image digest and GitHub Actions updates wait for review, because no pull
-# request check builds the image, starts the Compose services or runs the image workflow.
-{%- else %}
-# and GitHub Actions.
-{%- endif %}
+# Every ecosystem merges unattended, including image digest and Actions updates that
+# no pull request check builds or runs.
 name: Dependabot auto-merge
 
 on: pull_request
@@ -21,17 +16,10 @@ permissions: {}
 
 jobs:
   enable:
-    # Dependabot's own branches in this repository, named dependabot/<ecosystem>/...
+    # Dependabot's own branches in this repository.
     if: >-
       github.event.pull_request.user.login == 'dependabot[bot]' &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      (startsWith(github.head_ref, 'dependabot/uv/')
-{%- if web == 'react' %} ||
-      startsWith(github.head_ref, 'dependabot/bun/')
-{%- endif %}
-{%- if service != 'api' %} ||
-      startsWith(github.head_ref, 'dependabot/github_actions/')
-{%- endif %})
+      github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

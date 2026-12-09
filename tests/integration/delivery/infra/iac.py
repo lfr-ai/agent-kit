@@ -216,6 +216,24 @@ def run_isolated(
     return _complete([executable(name), *arguments], folder, environment, timeout)
 
 
+def runner(timeout: int, *, isolated: bool = False) -> Run:
+    """Return a test module's tool runner with its timeout bound.
+
+    Args:
+        timeout (int): Seconds before each tool is stopped.
+        isolated (bool): Whether to drop inherited credentials and tool settings.
+
+    Returns:
+        Run: ``run`` or ``run_isolated`` with the timeout bound.
+    """
+    return functools.partial(run_isolated if isolated else run, timeout=timeout)
+
+
+def composition(name: str) -> Path:
+    """Return the source folder of one delivery infrastructure composition."""
+    return Path(__file__).resolve().parents[4] / "packages/delivery/infra" / name
+
+
 def ok(result: subprocess.CompletedProcess[str]) -> str:
     """Assert that a tool succeeded and return its standard output."""
     assert result.returncode == 0, f"{result.stdout}\n{result.stderr}"
@@ -651,6 +669,17 @@ def mock_plans(folder: Path, run: Run) -> str:
     output = ok(run("terraform", folder, "test", "-no-color"))
     assert not list(folder.glob("*.tfstate*"))
     return output
+
+
+def mirror_plans(folder: Path, run: Run, *options: str) -> str:
+    """Initialize from the AzAPI mirror, validate, run mocked plans, return output."""
+    init_from_mirror(folder, run, *options)
+    return mock_plans(folder, run)
+
+
+def assert_terraform_formatted(folder: Path, run: Run) -> None:
+    """Assert every Terraform file under folder is canonically formatted."""
+    ok(run("terraform", folder, "fmt", "-check", "-recursive"))
 
 
 def dependencies(graph: str, start: str) -> set[str]:

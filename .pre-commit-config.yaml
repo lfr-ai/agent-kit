@@ -56,7 +56,7 @@ repos:
         exclude: |
           (?x)^tests/(
             integration/(delivery/infra/(guards|iac)|runtime/probes|starter/rendering)|
-            unit/runtime/openai_fakes
+            unit/(repo_guards/skill_docs|runtime/openai_fakes)
           )\.py$
 
   # Configuration schemas: workflows, Dependabot, Taskfile and hosted-app files.

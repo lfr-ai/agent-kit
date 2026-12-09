@@ -112,10 +112,8 @@ def test_github_auto_merge_waits_for_every_ci_gate(
     assert automerge[True] == "pull_request"
     job = automerge["jobs"]["enable"]
     assert "dependabot[bot]" in job["if"]
-    assert "dependabot/docker" not in job["if"]
-    # The API image workflow uses actions no pull request check runs.
-    actions_merge = "dependabot/github_actions/" in job["if"]
-    assert actions_merge is (answers.get("service") != "api")
+    # Every ecosystem auto-merges; the required checks are the only gate.
+    assert "startsWith(github.head_ref" not in job["if"]
     guard, merge = job["steps"]
     assert "rules/branches/$BASE_REF" in guard["run"]
     assert "--auto --squash --match-head-commit" in merge["run"]
@@ -146,7 +144,7 @@ def test_azure_devops_renovate_auto_completes_tested_updates(
     assert not (project / ".github").exists()
     config = json.loads(_text(project, "renovate.json"))
     assert config["automerge"] is config["platformAutomerge"] is True
-    assert config["lockFileMaintenance"]["automerge"] is False
+    assert "automerge" not in config["lockFileMaintenance"]  # inherits automerge
     assert config["lockFileMaintenance"]["enabled"] is True
     assert config["minimumReleaseAge"] == _RELEASE_AGE
     assert config["osvVulnerabilityAlerts"] is True
@@ -155,13 +153,7 @@ def test_azure_devops_renovate_auto_completes_tested_updates(
     assert ":semanticCommits" in config["extends"]
     assert config.get("azure-pipelines", {}).get("enabled", False) is deploys
     rules = config["packageRules"]
-    held = {
-        manager
-        for rule in rules
-        if rule.get("automerge") is False
-        for manager in rule["matchManagers"]
-    }
-    assert {"dockerfile", "docker-compose", "azure-pipelines", "custom.regex"} <= held
+    assert all(rule.get("automerge", True) is True for rule in rules)
     disabled = {
         name
         for rule in rules

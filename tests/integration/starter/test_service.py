@@ -313,8 +313,6 @@ def test_api_dependabot_refreshes_every_pin_the_scaffold_ships(
     )
     assert not (azure / ".github").exists()
     automerge = _text(services, ".github/workflows/dependabot-auto-merge.yml")
-    # Digest updates are not built by any pull request check, so they wait for review.
-    assert "dependabot/docker" not in automerge
     assert "--auto --squash --match-head-commit" in automerge
 
 

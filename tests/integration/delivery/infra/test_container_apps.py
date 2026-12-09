@@ -19,9 +19,7 @@ from tests.integration.delivery.infra import iac
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
-ROOT: Final[Path] = (
-    Path(__file__).resolve().parents[4] / "packages/delivery/infra/container-apps"
-)
+ROOT: Final[Path] = iac.composition("container-apps")
 TIMEOUT_SECONDS: Final[int] = 300
 DIGEST: Final[str] = "a" * 64
 IMAGE: Final[str] = f"example.azurecr.io/sample@sha256:{DIGEST}"

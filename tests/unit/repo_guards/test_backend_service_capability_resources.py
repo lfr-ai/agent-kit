@@ -11,7 +11,7 @@ import subprocess
 import sys
 
 import pytest
-import yaml
+from tests.unit.repo_guards import skill_docs
 
 _ROOT = Path(__file__).resolve().parents[3]
 _BACKEND = _ROOT / "packages/backend/.apm"
@@ -24,7 +24,6 @@ _CLI = _SKILLS / "kit-cli-tool"
 _OWNED = (_FASTAPI, _DJANGO, _AUTH, _API_TESTING, _CLI)
 _WIRING = runpy.run_path(str(_FASTAPI / "assets/check_fastapi_wiring.py"))
 _DJANGO_CHECK = runpy.run_path(str(_DJANGO / "assets/check_django_settings.py"))
-_LINK = re.compile(r"\]\(([^)\s#]+)")
 _REVIEW_DATE = "2026-10-23"
 _REVIEW_DATES = {
     _DJANGO: "2026-11-23",
@@ -35,31 +34,6 @@ _REVIEW_DATES = {
     _DJANGO / "references/api-and-drf.md": "2026-11-24",
 }
 _POSTMAN_SCHEMA = "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
-
-
-def _frontmatter(path: Path) -> tuple[dict[str, str], str]:
-    _, header, body = path.read_text(encoding="utf-8").split("---\n", 2)
-    metadata = yaml.safe_load(header)
-    assert isinstance(metadata, dict)
-    return {str(key): str(value) for key, value in metadata.items()}, body
-
-
-def _reachable(skill: Path) -> set[Path]:
-    pending = [skill / "SKILL.md"]
-    seen: set[Path] = set()
-    while pending:
-        path = pending.pop().resolve()
-        if path in seen or not path.is_file():
-            continue
-        seen.add(path)
-        if path.suffix == ".md":
-            text = path.read_text(encoding="utf-8")
-            pending.extend(
-                path.parent / target
-                for target in _LINK.findall(text)
-                if "://" not in target
-            )
-    return seen
 
 
 def _tree(path: Path) -> ast.Module:
@@ -81,7 +55,7 @@ def _calls(tree: ast.AST, attribute: str) -> list[ast.Call]:
 
 @pytest.mark.parametrize("skill", _OWNED, ids=lambda path: path.name)
 def test_skill_metadata_and_procedure_shape(skill: Path) -> None:
-    metadata, body = _frontmatter(skill / "SKILL.md")
+    metadata, body = skill_docs.frontmatter(skill / "SKILL.md")
     assert set(metadata) == {"name", "description", "license"}
     assert metadata["name"] == skill.name
     assert metadata["license"] == "MIT"
@@ -102,7 +76,7 @@ def test_every_resource_is_linked_and_local(skill: Path) -> None:
         if path.is_file() and "__pycache__" not in path.parts
     }
     assert resources
-    assert resources <= _reachable(skill)
+    assert resources <= skill_docs.reachable(skill)
     review_date = _REVIEW_DATES.get(skill, _REVIEW_DATE)
     for document in (skill / "references").glob("*.md"):
         text = document.read_text(encoding="utf-8")
@@ -149,7 +123,7 @@ def test_python_templates_parse_and_name_a_destination(path: Path) -> None:
 )
 def test_instructions_are_narrow_and_short(name: str, apply_to: str) -> None:
     path = _BACKEND / "instructions" / f"{name}.instructions.md"
-    metadata, body = _frontmatter(path)
+    metadata, body = skill_docs.frontmatter(path)
     bullets = [line for line in body.splitlines() if line.startswith("- ")]
     assert set(metadata) == {"description", "applyTo"}
     assert metadata["applyTo"] == apply_to
@@ -159,7 +133,7 @@ def test_instructions_are_narrow_and_short(name: str, apply_to: str) -> None:
 def test_middleware_prompt_links_its_owning_skill() -> None:
     path = _BACKEND / "prompts/kit-add-middleware.prompt.md"
     raw = path.read_bytes()
-    metadata, body = _frontmatter(path)
+    metadata, body = skill_docs.frontmatter(path)
     assert b"\r" not in raw
     assert set(metadata) == {"description", "argument-hint", "agent"}
     assert len(metadata["description"]) <= 160

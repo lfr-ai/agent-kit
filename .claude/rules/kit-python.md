@@ -11,8 +11,8 @@ paths:
 
 - Inject I/O; test selection/validation without files or processes.
 - Concrete types; no casts, production `Any` or quoted forward refs. Keyword-only dataclasses; frozen/slotted records.
-- Numbers except 0 and +/-1: `UPPER_CASE`; private `_UPPER` unannotated, public `Final[T]`.
-- Closed enums: `@unique`; `StrEnum` uses `auto()` only for lowercase member-name values.
+- Validate at the boundary, then trust narrowed types; no checks/casts just for the checker (`kit-python-typing`).
+- No magic numbers or repeated literals: named constants (`_UPPER`, public `Final[T]`), `@unique` enums.
 - Uppercase acronyms; role-named folders, responsibility-named modules; shared knowledge has one semantic owner.
 - Name 3+-operand condition parts; guard `None` early. Meet Ruff limits with helpers, not suppressions.
 - Docstrings: double-backtick literals; load and follow `kit-python-service/references/docstrings.md`

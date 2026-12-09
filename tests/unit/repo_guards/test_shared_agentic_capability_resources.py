@@ -7,7 +7,7 @@ import re
 import runpy
 
 import pytest
-import yaml
+from tests.unit.repo_guards import skill_docs
 
 _ROOT = Path(__file__).resolve().parents[3]
 _SHARED = _ROOT / "packages/shared/.apm"
@@ -21,7 +21,6 @@ _PROMPTS = ("kit-hand-off", "kit-run-feedback-loop")
 _MEMORY_CHECK = runpy.run_path(str(_MEMORY / "assets/check_memory_files.py"))
 _HANDOFF_CHECK = runpy.run_path(str(_DELIVERY / "assets/check_handoff.py"))
 _BUDGET_CHECK = runpy.run_path(str(_CONTEXT / "assets/check_context_budget.py"))
-_LINK = re.compile(r"\]\(([^)\s#]+)")
 _TODAY = "--today=2026-10-23"
 _REVIEW_TODAY = datetime.now(tz=UTC).date()
 
@@ -31,13 +30,6 @@ def _write(root: Path, relative: str, text: str) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
     return path
-
-
-def _frontmatter(path: Path) -> tuple[dict[str, str], str]:
-    _, header, body = path.read_text(encoding="utf-8").split("---\n", 2)
-    metadata = yaml.safe_load(header)
-    assert isinstance(metadata, dict)
-    return {str(key): str(value) for key, value in metadata.items()}, body
 
 
 # Skill structure
@@ -100,7 +92,7 @@ def test_feedback_facade_does_not_request_numerical_scoring() -> None:
 
 @pytest.mark.parametrize("skill", _NEW_SKILLS, ids=lambda path: path.name)
 def test_skill_metadata_and_body_follow_the_contract(skill: Path) -> None:
-    metadata, body = _frontmatter(skill / "SKILL.md")
+    metadata, body = skill_docs.frontmatter(skill / "SKILL.md")
     assert set(metadata) == {"name", "description", "license"}
     assert metadata["name"] == skill.name
     assert metadata["license"] == "MIT"
@@ -114,7 +106,7 @@ def test_skill_metadata_and_body_follow_the_contract(skill: Path) -> None:
 @pytest.mark.parametrize("skill", _NEW_SKILLS, ids=lambda path: path.name)
 def test_every_resource_is_linked_from_skill_and_cites_sources(skill: Path) -> None:
     text = (skill / "SKILL.md").read_text(encoding="utf-8")
-    linked = {(skill / target).resolve() for target in _LINK.findall(text)}
+    linked = {(skill / target).resolve() for target in skill_docs.LINK.findall(text)}
     resources = [
         path
         for folder in ("references", "assets")
@@ -147,7 +139,7 @@ def test_portable_text_has_no_local_paths_or_pinned_models() -> None:
 
 def test_prompt_files_instruction_is_narrow_and_short() -> None:
     path = _SHARED / "instructions/kit-prompt-files.instructions.md"
-    metadata, body = _frontmatter(path)
+    metadata, body = skill_docs.frontmatter(path)
     assert set(metadata) == {"description", "applyTo"}
     assert metadata["applyTo"] == (
         "**/*.prompt.md,**/*.instructions.md,**/SKILL.md,**/*.agent.md,"
@@ -162,7 +154,7 @@ def test_prompt_files_instruction_is_narrow_and_short() -> None:
 def test_prompts_follow_the_shared_prompt_format(name: str) -> None:
     path = _SHARED / f"prompts/{name}.prompt.md"
     raw = path.read_bytes()
-    metadata, body = _frontmatter(path)
+    metadata, body = skill_docs.frontmatter(path)
     assert b"\r" not in raw
     assert raw.endswith(b"\n")
     assert set(metadata) == {"description", "argument-hint", "agent"}
@@ -173,7 +165,7 @@ def test_prompts_follow_the_shared_prompt_format(name: str) -> None:
         assert section in body
     assert "user-supplied argument" in body
     assert re.search(r"\]\(\.\./skills/kit-[a-z-]+/SKILL\.md\)", body)
-    for target in _LINK.findall(body):
+    for target in skill_docs.LINK.findall(body):
         if "://" not in target:
             resolved = (path.parent / target).resolve()
             assert resolved.is_file(), target

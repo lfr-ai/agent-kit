@@ -18,7 +18,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:86abc5a83053e498caa4fd3d0322709429f8642129d8c6f298896c67b1926012
+  content_hash: sha256:ee709fdef361d170f83f609073d7ab026d67bc0a4017c198c3079506f18e0c86
 - kind: project-relative
   target: claude
   value: .claude/skills/kit-apm-adopt
@@ -396,7 +396,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:a0e94e35d05d772fc343e57756cb9486a2c5b60e19a33613556d9665f455903b
+  content_hash: sha256:07cd2b1cec6c4c2ecb5f98de2bf06fa2235fbd92bd0423a6c91337112004fa39
 local_deployed_files:
 - .agents/skills/kit-apm-adopt
 - .agents/skills/kit-apm-adopt/SKILL.md
@@ -460,7 +460,7 @@ local_deployed_file_hashes:
   .agents/skills/kit-config-review/references/configuration-evaluation.md: sha256:890f4caa214ba3dc47517c3e68250be9c843e1e9eae1c92d2892a56f5fbac8b1
   .agents/skills/kit-config-review/references/guide.md: sha256:dd08579e0e4e182fc9f8615aeeec32da7754980059f24dad55c02f3d941565eb
   .claude/rules/kit-authoring.md: sha256:1453ca58c39bd6292e2dd8ab24765fe89e0f7dc01b185c1201e9e3345c559aec
-  .claude/rules/kit-python.md: sha256:86abc5a83053e498caa4fd3d0322709429f8642129d8c6f298896c67b1926012
+  .claude/rules/kit-python.md: sha256:ee709fdef361d170f83f609073d7ab026d67bc0a4017c198c3079506f18e0c86
   .claude/skills/kit-apm-adopt/SKILL.md: sha256:8dc1d69e792e5245619c85a968e4940479e14c5e0c551abe5ee9b11f201a6227
   .claude/skills/kit-apm-adopt/assets/PROJECT.template.md: sha256:688d956292fe60cfe3c2482527005689b2fb329ee0ac4dfc69491daddb21d24f
   .claude/skills/kit-apm-adopt/assets/adoption.md.template: sha256:c63e10819b843c9f6ca883767524873a183a68b1ff2771c6b11a7844e6552bc8
@@ -478,4 +478,4 @@ local_deployed_file_hashes:
   .claude/skills/kit-config-review/references/configuration-evaluation.md: sha256:890f4caa214ba3dc47517c3e68250be9c843e1e9eae1c92d2892a56f5fbac8b1
   .claude/skills/kit-config-review/references/guide.md: sha256:dd08579e0e4e182fc9f8615aeeec32da7754980059f24dad55c02f3d941565eb
   .github/instructions/kit-authoring.instructions.md: sha256:52630145ed1845fb78b845ff4994a9fc6d9d47a6cdd56d4f9a41553b33e9fc0a
-  .github/instructions/kit-python.instructions.md: sha256:a0e94e35d05d772fc343e57756cb9486a2c5b60e19a33613556d9665f455903b
+  .github/instructions/kit-python.instructions.md: sha256:07cd2b1cec6c4c2ecb5f98de2bf06fa2235fbd92bd0423a6c91337112004fa39

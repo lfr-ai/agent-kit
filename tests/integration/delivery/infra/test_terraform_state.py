@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 import re
 from typing import TYPE_CHECKING, Final
 
@@ -12,11 +11,9 @@ from tests.integration.delivery.infra import iac
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
-    import subprocess
+    from pathlib import Path
 
-SOURCE: Final[Path] = (
-    Path(__file__).resolve().parents[4] / "packages/delivery/infra/terraform-state"
-)
+SOURCE: Final[Path] = iac.composition("terraform-state")
 # The pinned AzAPI provider starts slowly; one mocked test run can take minutes.
 TIMEOUT_SECONDS: Final[int] = 900
 ACCOUNT_SCOPE: Final[str] = (
@@ -117,8 +114,7 @@ NATIVE_TERRAFORM_CASES: Final[tuple[tuple[dict[str, object], str | None], ...]] 
 )
 
 
-def _run(name: str, workdir: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
-    return iac.run(name, workdir, *arguments, timeout=TIMEOUT_SECONDS)
+_run: Final[iac.Run] = iac.runner(TIMEOUT_SECONDS)
 
 
 def _bicep_network(network: _Network | None) -> str:
@@ -368,7 +364,7 @@ def test_bicep_guard_accepts_and_rejects_shared_cases(relocated: Path) -> None:
 
 
 def test_terraform_sources_are_canonically_formatted(relocated: Path) -> None:
-    iac.ok(_run("terraform", relocated / "terraform", "fmt", "-check", "-recursive"))
+    iac.assert_terraform_formatted(relocated / "terraform", _run)
 
 
 def test_terraform_variable_contract_without_provider(tmp_path: Path) -> None:
@@ -386,6 +382,4 @@ def test_terraform_variable_contract_without_provider(tmp_path: Path) -> None:
 
 
 def test_terraform_full_validation_and_mock_plans(relocated: Path) -> None:
-    folder = relocated / "terraform"
-    iac.init_from_mirror(folder, _run)
-    iac.mock_plans(folder, _run)
+    iac.mirror_plans(relocated / "terraform", _run)
