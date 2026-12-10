@@ -32,7 +32,14 @@ updates:
         update-types: [minor, patch]
         patterns: ["*"]
         # Review APM CLI updates separately with `task apm:smoke`; do not batch.
-        exclude-patterns: [apm-cli]
+        # Starter template tools arrive in their own group (below).
+        exclude-patterns: [apm-cli, ruff, ty]
+      # The starter template pins these too; sync
+      # packages/starter/template/pyproject.toml.jinja on the same PR.
+      starter-tooling:
+        dependency-type: development
+        update-types: [minor, patch]
+        patterns: [ruff, ty]
       python-runtime:
         dependency-type: production
         update-types: [minor, patch]

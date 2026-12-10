@@ -105,7 +105,7 @@ With no selector, pytest discovers only the application tests, not installed
 capabilities. Ruff and pytest configuration remain in dedicated files. The API's
 `ruff.toml` selects the toolkit's rule families, banned APIs and import policy
 with Ruff's default complexity limits, and excludes installed capabilities.
-Python APIs also pin `ty==0.0.104`: `task typecheck` checks the default project
+Python APIs also pin `ty==0.0.110`: `task typecheck` checks the default project
 scope, including sources, tests and scripts, without installing dependencies.
 `task check`, `task verify` and both CI adapters reach that gate, including
 API-plus-React projects. No-service projects receive neither `ty` nor the
