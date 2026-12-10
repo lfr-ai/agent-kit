@@ -22,7 +22,7 @@ Issues = "https://github.com/lfr-ai/agent-kit/issues"
 
 [dependency-groups]
 dev = [
-  "apm-cli==0.35.1",
+  "apm-cli==0.39.0",
   "commitizen==4.20.1",
   "copier==9.19.1",
   "coverage==7.17.5",

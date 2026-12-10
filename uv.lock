@@ -52,7 +52,7 @@ requires-dist = [{ name = "pyyaml", specifier = ">=6.0.2,<7" }]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "apm-cli", specifier = "==0.35.1" },
+    { name = "apm-cli", specifier = "==0.39.0" },
     { name = "commitizen", specifier = "==4.20.1" },
     { name = "copier", specifier = "==9.19.1" },
     { name = "coverage", specifier = "==7.17.5" },
@@ -213,7 +213,7 @@ wheels = [
 
 [[package]]
 name = "apm-cli"
-version = "0.35.1"
+version = "0.39.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
@@ -234,9 +234,9 @@ dependencies = [
     { name = "watchdog" },
     { name = "websockets" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/e5/c0/8783f8b2add78423b7f0e89000baadfeec14e07ecf77e05e9f26ff086c7c/apm_cli-0.35.1.tar.gz", hash = "sha256:75b49eaa65d80b6f2030aa7353a7453f67a640a7d2419ba897ab4479dfbed893", size = 1951175, upload-time = "2026-11-11T22:17:04.198Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/90/4f/d5b12765837bf43044610bcb7fc02f7617d316ab94937639d1b72addec08/apm_cli-0.39.0.tar.gz", hash = "sha256:c5b343d63a7294105e8e4735f58e87a3e04a89c358ed884abc7c84b65394869a", size = 2875919, upload-time = "2026-11-25T12:56:45.024Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/7c/47/531ecee0edbac138658ef21ddd72eb0ae488d7dc6daea05233b040e223e7/apm_cli-0.35.1-py3-none-any.whl", hash = "sha256:12d8412a0786271c8578a4a428bb1da1ffdd701d9bc67d4bf02a4738c702f36d", size = 2126206, upload-time = "2026-11-11T22:17:02.177Z" },
+    { url = "https://files.pythonhosted.org/packages/be/9a/040905ef2c9eb6a3d6a6b2ff191533532d10cdd2c0c0895b710ed1729f8a/apm_cli-0.39.0-py3-none-any.whl", hash = "sha256:ad806bbab20b52d06adf0479cb4d3fb33368ed6e2af490788ea2b207464c2592", size = 3247047, upload-time = "2026-11-25T12:56:43.329Z" },
 ]
 
 [[package]]
@@ -2529,11 +2529,11 @@ wheels = [
 
 [[package]]
 name = "truststore"
-version = "0.10.4"
+version = "0.10.5"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/53/a3/1585216310e344e8102c22482f6060c7a6ea0322b63e026372e6dcefcfd6/truststore-0.10.4.tar.gz", hash = "sha256:9d91bd436463ad5e4ee4aba766628dd6cd7010cf3e2461756b3303710eebc301", size = 26169, upload-time = "2025-08-12T18:49:02.73Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ee/9f/c5201d42a484c061e528825fc8e2d565f5abd50a4ced6fb7d29c4ec99b2b/truststore-0.10.5.tar.gz", hash = "sha256:30d36967ccaded5cbb38d602c433f53600036c79d502f4533a49b60a03bbefcd", size = 28091, upload-time = "2026-10-12T22:27:31.808Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/19/97/56608b2249fe206a67cd573bc93cd9896e1efb9e98bce9c163bcdc704b88/truststore-0.10.4-py3-none-any.whl", hash = "sha256:adaeaecf1cbb5f4de3b1959b42d41f6fab57b2b1666adb59e89cb0b53361d981", size = 18660, upload-time = "2025-08-12T18:49:01.46Z" },
+    { url = "https://files.pythonhosted.org/packages/51/e9/3a7820be2bb0fe53b6bc9c3be26d3d1158004e4c3ab953aa6840b955b1e9/truststore-0.10.5-py3-none-any.whl", hash = "sha256:9aaaedaefaf06d8b206278cf8b5012bc897f485a874503501e12d776df78951c", size = 19017, upload-time = "2026-10-12T22:27:30.377Z" },
 ]
 
 [[package]]
