@@ -81,6 +81,8 @@ def test_pull_request_title_gate_checks_the_squash_commit_message() -> None:
 _TITLE_COMMAND = 'uv run --locked cz check --message "$PR_TITLE" --allowed-prefixes'
 
 
+# One Commitizen process per title; cold starts on Windows runners exceeded 120 s.
+@pytest.mark.slow
 @pytest.mark.parametrize(
     ("title", "accepted"),
     [
