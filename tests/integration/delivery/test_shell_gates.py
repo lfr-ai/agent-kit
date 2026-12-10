@@ -32,6 +32,27 @@ GUID: Final[str] = "00000000-0000-4000-8000-000000000001"
 # Git Bash or Python start-up under Defender scanning and CPU load can exceed 30 s;
 # the three launches of the longest case still fit pytest.ini's 300 s test timeout.
 _PROCESS_TIMEOUT_SECONDS = 90
+# The installers target Linux agents that ship unzip; Git for Windows 2.56.1.windows.2
+# runner images dropped it, so only a host without unzip extracts with Python instead.
+_UNZIP_FALLBACK = """if ! command -v unzip >/dev/null; then
+  unzip() {
+    local archive="" dest="." members=()
+    while (($#)); do
+      case "$1" in
+        -d) dest="$2"; shift ;;
+        -*) ;;
+        *) if [[ -z "$archive" ]]; then archive="$1"; else members+=("$1"); fi ;;
+      esac
+      shift
+    done
+    "$UNZIP_PYTHON" -c 'import sys, zipfile
+archive, dest, *members = sys.argv[1:]
+with zipfile.ZipFile(archive) as bundle:
+    bundle.extractall(dest, members or None)' "$archive" "$dest" "${members[@]}"
+  }
+fi
+"""
+_UNZIP_PYTHON = Path(sys.executable).as_posix()
 
 
 @pytest.fixture(scope="session")
@@ -316,7 +337,8 @@ def test_terraform_installer_checks_archive_without_network(
     }\n"""
     result = run(
         bash,
-        stub
+        _UNZIP_FALLBACK
+        + stub
         + script(
             "azure-devops/steps/setup-terraform.yml",
             "Set up Terraform ${{ parameters.terraformVersion }}",
@@ -328,6 +350,7 @@ def test_terraform_installer_checks_archive_without_network(
             "TERRAFORM_DIR": (tmp_path / "tool").as_posix(),
             "DOWNLOAD_RETRIES": "3",
             "FIXTURE_ARCHIVE": archive.as_posix(),
+            "UNZIP_PYTHON": _UNZIP_PYTHON,
         },
     )
     assert (result.returncode == 0) is success, result.stdout + result.stderr
@@ -372,7 +395,8 @@ def test_bun_installer_verifies_downloaded_and_cached_archives(
     }\n"""
     result = run(
         bash,
-        stub
+        _UNZIP_FALLBACK
+        + stub
         + script(
             "azure-devops/steps/setup-bun.yml",
             "Set up Bun ${{ parameters.bunVersion }}",
@@ -385,6 +409,7 @@ def test_bun_installer_verifies_downloaded_and_cached_archives(
             "BUN_SHA256": digest,
             "DOWNLOAD_RETRIES": "3",
             "FIXTURE_ARCHIVE": fixture.as_posix(),
+            "UNZIP_PYTHON": _UNZIP_PYTHON,
         },
     )
     assert (result.returncode == 0) is success, result.stdout + result.stderr
