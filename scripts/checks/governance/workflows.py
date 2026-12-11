@@ -198,6 +198,7 @@ _AUTOMERGE_JOB_IF = (
     "github.event.workflow_run.conclusion == 'success' && "
     "github.event.workflow_run.event == 'pull_request' && "
     "github.event.workflow_run.head_repository.full_name == github.repository && "
+    "github.event.workflow_run.actor.login == 'dependabot[bot]' && "
     "startsWith(github.event.workflow_run.head_branch, 'dependabot/') && "
     "github.event.workflow_run.pull_requests[0].number && "
     "!github.event.workflow_run.pull_requests[1]"
@@ -210,16 +211,28 @@ _TESTED_ENV = {"TESTED_SHA": "${{ github.event.workflow_run.head_sha }}"}
 _TARGET_STEP = {
     "name": "Recheck the target after the runner wait",
     "id": "target",
-    "env": _API_ENV,
+    "env": _API_ENV | _TESTED_ENV,
     "run": (
         'gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" '
-        """--jq 'select(.base.ref == "main" and .base.repo.visibility == "public") | "eligible=true"' """
+        """--jq 'select(.base.ref == "main" and .base.repo.visibility == "public" """
+        """and .head.sha == env.TESTED_SHA) | "eligible=true", "armed=\\(.auto_merge != null)"' """
         '>> "$GITHUB_OUTPUT"'
+    ),
+}
+# The review binds to the tested commit, so it cannot approve a later push.
+_APPROVE_STEP = {
+    "name": "Approve the tested commit",
+    "if": "steps.target.outputs.eligible == 'true'",
+    "env": _API_ENV | _TESTED_ENV,
+    "run": (
+        'gh api --method POST "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/reviews" '
+        '-f commit_id="$TESTED_SHA" -f event=APPROVE '
+        '-f body="Toolkit CI passed on this Dependabot commit."'
     ),
 }
 _AUTOMERGE_STEP = {
     "name": "Request squash auto-merge for the tested commit",
-    "if": "steps.target.outputs.eligible == 'true'",
+    "if": "steps.target.outputs.eligible == 'true' && steps.target.outputs.armed == 'false'",
     "env": _API_ENV | _TESTED_ENV,
     "run": 'gh pr merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --auto --squash --match-head-commit "$TESTED_SHA"',
 }
@@ -273,7 +286,7 @@ def _dependabot_automerge_findings(
             "runs-on": "ubuntu-24.04",
             "timeout-minutes": "5",
             "permissions": _PERMISSIONS[(_DEPENDABOT_AUTOMERGE_WORKFLOW, "enable")],
-            "steps": [_TARGET_STEP, _AUTOMERGE_STEP],
+            "steps": [_TARGET_STEP, _APPROVE_STEP, _AUTOMERGE_STEP],
         }
     ):
         findings.append(

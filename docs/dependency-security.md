@@ -65,6 +65,11 @@ you can review that change. This is expected enforcement, not a broken hook.
 Review the diff, stage the reviewed baseline, and retry the commit. If the
 scanner changes it again, stop and investigate rather than skipping the hook.
 
+Keep forward slashes in both the baseline result keys and their `filename`
+fields. The scanner can write Windows-style paths when refreshing line numbers
+on Windows; normalize those paths before staging, or refresh from a Linux
+checkout as CI does. Do not change the path separators in the filter patterns.
+
 Run operator commands with explicit exit checks in PowerShell; a newline does
 not stop subsequent commands when a native command fails:
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -25,6 +26,18 @@ from delivery_tools.documents import DocumentError, mapping, read_yaml
 from delivery_tools.validate import validate
 
 WORKFLOW_ROOT: Final[Path] = ROOT.parents[1] / ".github/workflows"
+
+
+def _action_pin(action: str) -> str:
+    """Read the reviewed pin, so an action update keeps these mutations valid."""
+    text = (ROOT / "actions/python-check/action.yml").read_text(encoding="utf-8")
+    match = re.search(rf"{re.escape(action)}@[0-9a-f]{{40}}", text)
+    assert match, f"python-check no longer pins {action} to a commit SHA"
+    return match[0]
+
+
+SETUP_PYTHON_PIN: Final[str] = _action_pin("actions/setup-python")
+SETUP_UV_PIN: Final[str] = _action_pin("astral-sh/setup-uv")
 # Reviewed independently of ``COMPOSITIONS`` so an unregistered module fails here.
 AZURE_COMPOSITIONS: Final[tuple[str, ...]] = (
     "ai-foundry",
@@ -365,8 +378,8 @@ def test_github_ci_has_no_upload_support(name: str) -> None:
         ),
         (
             "actions/python-check/action.yml",
-            "68559e99cc807c1eb7e9238fd43a15bba460eec2",
-            "main",
+            SETUP_UV_PIN,
+            "astral-sh/setup-uv@main",
             "Unpinned",
         ),
         (
@@ -377,7 +390,7 @@ def test_github_ci_has_no_upload_support(name: str) -> None:
         ),
         (
             "actions/python-check/action.yml",
-            "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
+            SETUP_PYTHON_PIN,
             "$/packages/delivery/actions/python-check",
             "Unpinned",
         ),

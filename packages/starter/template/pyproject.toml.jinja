@@ -1,3 +1,10 @@
+{#- Dev tool pins come from the toolkit's own reviewed dev group, so a dependency
+    update to the root pyproject.toml reaches generated projects unchanged. -#}
+{%- set reviewed %}{% include 'pyproject.toml' %}{% endset -%}
+{%- macro pin(name) %}
+{%- set found = reviewed | regex_search('"' ~ name ~ '==[^"]+"') %}
+{{- found if found else missing | mandatory('pyproject.toml has no reviewed ' ~ name ~ ' pin') }}
+{%- endmacro -%}
 {% if service == 'api' -%}
 [build-system]
 # uv's own backend has no dependencies; keep this pin in step with the Dockerfile's uv.
@@ -48,17 +55,17 @@ dependencies = [
 {%- if service == 'api' %}
 # Exact tool pins; uv syncs this group by default and the image build skips it.
 dev = [
-  "apm-cli==0.35.1",
-  "go-task-bin==3.54.0",
+  {{ pin('apm-cli') }},
+  {{ pin('go-task-bin') }},
 {%- if framework == 'django' %}
-  "pytest==9.2.0",
-  "pytest-django==4.14.0",
+  {{ pin('pytest') }},
+  {{ pin('pytest-django') }},
 {%- else %}
-  "httpx==0.28.1",
-  "pytest==9.2.0",
+  {{ pin('httpx') }},
+  {{ pin('pytest') }},
 {%- endif %}
-  "ruff==0.17.6",
-  "ty==0.0.110",
+  {{ pin('ruff') }},
+  {{ pin('ty') }},
 ]
 
 [tool.uv]
@@ -76,7 +83,7 @@ platform-kit-runtime = { git = "https://github.com/lfr-ai/agent-kit", subdirecto
 {%- endif %}
 
 {%- else %}
-dev = ["apm-cli==0.35.1"]
+dev = [{{ pin('apm-cli') }}]
 
 [tool.uv]
 # The floor provides the preview `uv audit` the checks run; the cap keeps every machine on the tested uv minor.

@@ -229,7 +229,9 @@ encodedc
 Encrypter
 endfor
 endgroup
+endmacro
 endraw
+endset
 enduser
 endwith
 environb
@@ -848,6 +850,7 @@ unpadded
 unparseable
 unpermitted
 Unpickler
+unraisable
 unredacted
 unreplayable
 unreproduced

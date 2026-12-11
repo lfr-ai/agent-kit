@@ -2,6 +2,7 @@ import asyncio
 from collections.abc import Iterator
 from dataclasses import replace
 import importlib
+import importlib.metadata
 import importlib.util
 import json
 import logging
@@ -41,7 +42,8 @@ PROMPT: Final[str] = "synthetic-private-prompt"
 API_KEY: Final[str] = "synthetic-private-api-key"
 SYSTEM_PROMPT: Final[str] = "synthetic system instruction"
 GATEWAY_BASE: Final[str] = "https://provider.invalid/team-a/v1"
-# The released SDK logs request options, including prompts, at DEBUG; never keys.
+# openai 2.x logs request options, including prompts, at DEBUG; 3.x does not.
+# Only this SDK logger may carry a prompt, and no logger may carry a key.
 _SDK_REQUEST_LOGGER = "openai._base_client"
 # These wire-contract tests include cold SDK initialization, not deadline behavior.
 _SDK_WIRE_TIMEOUT_SECONDS = 120
@@ -243,7 +245,10 @@ def test_every_route_calls_chat_completions_on_the_v1_api(
     prompt_loggers = {
         record.name for record in caplog.records if PROMPT in record.getMessage()
     }
-    assert prompt_loggers == {_SDK_REQUEST_LOGGER}
+    # openai 3 stopped logging request options; capture must still see the SDK.
+    sdk_major = int(importlib.metadata.version("openai").split(".", 1)[0])
+    assert any(record.name.startswith("openai") for record in caplog.records)
+    assert prompt_loggers == ({_SDK_REQUEST_LOGGER} if sdk_major < 3 else set())
 
 
 @pytest.mark.parametrize(

@@ -1,9 +1,9 @@
 """Importable rulesets for the default branch and release tags.
 
 GitHub never counts an author's approval of their own pull request, so a sole
-maintainer splits ``main`` in two: ``main.json`` requires code-owner approval and
-lets the admin role bypass it by pull request, while ``main-checks.json`` holds
-checks and history rules that nobody bypasses.
+maintainer splits ``main`` in two: ``main.json`` requires one approval after the
+last push and lets the admin role bypass it by pull request, while
+``main-checks.json`` holds checks and history rules that nobody bypasses.
 """
 
 from __future__ import annotations
@@ -84,10 +84,12 @@ _BYPASS_ACTORS = {
 }
 _PULL_REQUEST_GUARDS = (
     "dismiss_stale_reviews_on_push",
-    "require_code_owner_review",
     "require_last_push_approval",
     "required_review_thread_resolution",
 )
+# The Dependabot workflow approves as github-actions[bot], never a code owner;
+# requiring code-owner review would stall every dependency update.
+_CODE_OWNER_REVIEW = False
 
 
 def _ruleset(root: Path, name: str) -> list[str]:
@@ -161,6 +163,10 @@ def _review_parameter_findings(parameters: object) -> list[str]:
     findings: list[str] = []
     if not all(parameters.get(guard) is True for guard in _PULL_REQUEST_GUARDS):
         findings.append("rulesets/main.json: review guards must all be enabled")
+    if parameters.get("require_code_owner_review") is not _CODE_OWNER_REVIEW:
+        findings.append(
+            "rulesets/main.json: code-owner review would block Dependabot approval"
+        )
     count = parameters.get("required_approving_review_count")
     if not is_int(count) or count != _REQUIRED_APPROVALS:
         findings.append(

@@ -26,9 +26,13 @@ type _Snapshot = dict[str, bytes | None]
 
 
 def copy_template(destination: Path) -> Path:
-    """Copy only generator sources into ``destination``, without Git or local state."""
+    """Copy only generator sources into ``destination``, without Git or local state.
+
+    The template reads its dev tool pins from the root ``pyproject.toml``.
+    """
     destination.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(_ROOT / "copier.yml", destination / "copier.yml")
+    for name in ("copier.yml", "pyproject.toml"):
+        shutil.copyfile(_ROOT / name, destination / name)
     shutil.copytree(
         _ROOT / "packages/starter/template", destination / "packages/starter/template"
     )

@@ -15,6 +15,7 @@ jobs:
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.actor.login == 'dependabot[bot]' &&
       startsWith(github.event.workflow_run.head_branch, 'dependabot/') &&
       github.event.workflow_run.pull_requests[0].number &&
       !github.event.workflow_run.pull_requests[1]
@@ -32,6 +33,7 @@ jobs:
           PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
         run: |
           gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" > "$RUNNER_TEMP/pr.json"
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/commits" > "$RUNNER_TEMP/commits.json"
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/rules/branches/main" > "$RUNNER_TEMP/rules.json"
       - id: select
         shell: python
@@ -43,14 +45,20 @@ jobs:
 
           temp = Path(os.environ["RUNNER_TEMP"])
           pr = json.loads((temp / "pr.json").read_bytes())
+          commits = [commit for page in json.loads((temp / "commits.json").read_bytes()) for commit in page]
           repository = os.environ["GITHUB_REPOSITORY"]
+          # A maintainer fix pushed to a Dependabot branch needs human review, not self-approval.
+          only_dependabot = bool(commits) and all(
+              (commit.get("author") or {}).get("login") == "dependabot[bot]" for commit in commits
+          )
           eligible = (
               pr["user"]["login"] == "dependabot[bot]" and pr["state"] == "open"
-              and not pr["draft"] and pr["auto_merge"] is None
+              and not pr["draft"]
               and pr["base"]["repo"]["visibility"] == "public"
               and pr["base"]["repo"]["full_name"] == pr["head"]["repo"]["full_name"] == repository
               and pr["base"]["ref"] == "main" and pr["head"]["ref"].startswith("dependabot/")
               and pr["head"]["sha"] == os.environ["TESTED_SHA"]
+              and only_dependabot
           )
           if eligible:
               pages = json.loads((temp / "rules.json").read_bytes())
@@ -78,12 +86,26 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
+          TESTED_SHA: ${{ github.event.workflow_run.head_sha }}
         run: >-
           gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER"
-          --jq 'select(.base.ref == "main" and .base.repo.visibility == "public") | "eligible=true"'
+          --jq 'select(.base.ref == "main" and .base.repo.visibility == "public" and .head.sha == env.TESTED_SHA)
+          | "eligible=true", "armed=\(.auto_merge != null)"'
           >> "$GITHUB_OUTPUT"
-      - name: Request squash auto-merge for the tested commit
+      # Each Dependabot rebase dismisses the previous approval, so approve every
+      # tested head; the review binds to that commit, never to a later push.
+      - name: Approve the tested commit
         if: steps.target.outputs.eligible == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
+          TESTED_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: >-
+          gh api --method POST "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/reviews"
+          -f commit_id="$TESTED_SHA" -f event=APPROVE
+          -f body="Toolkit CI passed on this Dependabot commit."
+      - name: Request squash auto-merge for the tested commit
+        if: steps.target.outputs.eligible == 'true' && steps.target.outputs.armed == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}

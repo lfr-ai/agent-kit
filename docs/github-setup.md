@@ -42,7 +42,7 @@ That command checks ownership and reporting metadata only.
 | Code scanning | CodeQL and Scorecard succeeded 2026-10-20. Dismiss Scorecard's false positives for `$/` calls and the template's `pip install --no-deps .` |
 | Supply-chain posture | Dependency review and Scorecard run only on public repositories |
 | Coverage, review apps | Install Codecov and CodeRabbit for this repository only; both advisory (below) |
-| Review independence | Non-admin merges, including Dependabot auto-merge, need your code-owner approval. The admin bypass skips only review and works on any PR, so approve others' PRs instead of using `--admin` |
+| Review independence | Non-admin merges need one approval after the last push; the Dependabot workflow approves only a Dependabot commit that passed CI. The admin bypass skips only review and works on any PR, so approve others' PRs instead of using `--admin` |
 | Issue intake | Blank issues disabled; security contact links to the private advisory form |
 | Linked issues | Not enforced. GitHub rulesets have no linked-issue rule; reference issues with a closing keyword such as `Closes #123` in the pull request description. Enforcement would need an extra required check; a solo agent-assisted loop gains little traceability from it. Azure Repos consumers get native work-item-linking and comment-resolution policies in the [branch policy baseline](../packages/delivery/docs/consuming.md#azure-pipelines) |
 
@@ -138,7 +138,7 @@ scheduled run tests `main` too.
 | --- | --- |
 | `deletion`, `non_fast_forward` | The branch cannot be deleted or force-pushed |
 | `required_linear_history` | No merge commits on `main` |
-| `pull_request` (review) | Squash merge only; one approval, code-owner review, approval after the last push, stale approvals dismissed, every review thread resolved |
+| `pull_request` (review) | Squash merge only; one approval after the last push, stale approvals dismissed, every review thread resolved. No code-owner review, so the Dependabot workflow's approval counts; restore it before any other identity gets write access |
 | `required_status_checks` | CI, conventional PR title and the GitHub Actions `Dependency changes` check must pass; the branch need not be up to date with `main` |
 | `code_scanning` | CodeQL results block on any error alert or a high or critical security alert |
 | `copilot_code_review` (review) | Copilot reviews each push to a non-draft PR; a no-op without a Copilot license |
@@ -155,7 +155,10 @@ that category's `main` analyses newest first with
 `gh api --method DELETE "repos/<owner>/<repo>/code-scanning/analyses/<id>?confirm_delete"`.
 
 When a second maintainer joins, remove the admin bypass so your own PRs need
-their approval too. To stop the machine account creating release tags, approve a separate creation
+their approval too. Before inviting the machine account or any other writer,
+set `require_code_owner_review` back to `true` in the ruleset and its governance
+pin, so that every other writer's change needs the owner's approval rather than
+any one approval. To stop the machine account creating release tags, approve a separate creation
 restriction and test allowed and denied identities. Configure and test the
 `release` environment independently.
 
@@ -228,30 +231,46 @@ title, which bypasses the local `commit-msg` hook, so CI checks the title with
 2. Verify the [active rules for `main`](https://api.github.com/repos/lfr-ai/agent-kit/rules/branches/main):
    `required_status_checks` must include `Dependency changes` with
    `integration_id: 15368`. A change to the checked-in JSON alone does not apply it.
-3. Keep *Settings > General > Allow auto-merge* enabled and merge the
+3. Apply the review ruleset without code-owner review and let workflows
+   approve pull requests (*Settings > Actions > General > Allow GitHub Actions
+   to create and approve pull requests*); the token default stays read-only:
+
+   ```powershell
+   gh api --method PUT repos/lfr-ai/agent-kit/rulesets/27711697 --input .github/rulesets/main.json
+   gh api --method PUT repos/lfr-ai/agent-kit/actions/permissions/workflow `
+     -f default_workflow_permissions=read -F can_approve_pull_request_reviews=true
+   ```
+
+4. Keep *Settings > General > Allow auto-merge* enabled and merge the
    [workflow](../.github/workflows/dependabot-auto-merge.yml) through normal
    review. It does not backfill old CI completions. Re-run `Toolkit CI` for
-   a still-current Dependabot PR or wait for its next update.
-4. On that PR, confirm that auto-merge is requested for the tested commit and
-   that GitHub still waits for outstanding checks and owner approval. It does
-   not approve reviews, bypass protections, or resolve conflicts.
+   a still-current Dependabot PR, comment `@dependabot rebase`, or wait for its
+   next update.
+5. On that PR, confirm that `github-actions` approved the tested commit and
+   requested squash auto-merge, and that GitHub merged once every required
+   check passed. It does not bypass protections or resolve conflicts.
 
-**Several open Dependabot PRs:** checks are not strict, so each green, approved
-PR merges without a rebase. Dependabot rebases a PR itself only when it
-conflicts; comment `@dependabot rebase` to force one. Because stale approvals
-are dismissed, approve again after any new push.
+**Several open Dependabot PRs:** checks are not strict, so each green PR merges
+without a rebase. Dependabot rebases a PR itself only when it conflicts;
+comment `@dependabot rebase` to force one. Stale approvals are dismissed on each
+push, so the workflow approves every newly tested head again. A PR whose checks
+fail stays open for a fix; major updates that need code changes are the usual
+cause. A fix pushed to the Dependabot branch disqualifies the PR from
+self-approval: merge it after an independent review like any other change.
 
 Only public repositories qualify: the dependency-review job does not run on
-private or internal repositories. After a successful `Toolkit CI` PR run, a
-read-only job verifies the live PR author, head repository and branch, target
-`main`, tested SHA and active dependency-review rule. Immediately before
-requesting squash auto-merge, the write job reads the target again. It skips
-the request if the base changed or the repository is no longer public.
-`--match-head-commit` enforces the tested **head** SHA; it does not lock the
-**base** between the final read and the request. Neither job checks out code
-or reads artifacts.
-The workflow opts in only Dependabot PRs; people with write access can still
-opt in other PRs manually.
+private or internal repositories. After a successful `Toolkit CI` PR run that
+Dependabot itself triggered, a read-only job verifies the live PR author,
+that Dependabot authored every PR commit, head repository and branch, target
+`main`, tested SHA and active dependency-review rule. The write job then reads
+the target again and stops if the base changed, the repository is no longer
+public or the head moved past the tested SHA. It approves that commit by
+`commit_id`, so the review cannot cover a later push, and requests squash
+auto-merge only if none is pending. `--match-head-commit` enforces the tested
+**head** SHA; it does not lock the **base** between the final read and the
+request. Neither job checks out code or reads artifacts.
+The workflow approves and opts in only Dependabot PRs; people with write access
+can still opt in other PRs manually.
 
 The workflow uses `workflow_run` rather than `pull_request_target` because
 Dependabot-triggered pull request workflows receive a read-only token. GitHub
@@ -279,4 +298,5 @@ privileged self-hosted runner.
 References: [CODEOWNERS](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners),
 [workflow\_run events](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run),
 [GITHUB\_TOKEN permissions](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#permissions),
-[secure Actions use](https://docs.github.com/en/actions/reference/security/secure-use).
+[secure Actions use](https://docs.github.com/en/actions/reference/security/secure-use),
+[automating Dependabot with Actions](https://docs.github.com/en/code-security/tutorials/secure-your-dependencies/automate-dependabot-with-actions).

@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -124,7 +125,7 @@ def test_source_bound_action_is_itself_inspected(governed_root: Path) -> None:
     path = governed_root / "packages/delivery/actions/python-check/action.yml"
     text = path.read_text(encoding="utf-8")
     path.write_text(
-        text.replace("68559e99cc807c1eb7e9238fd43a15bba460eec2", "main"),
+        re.sub(r"(astral-sh/setup-uv@)[0-9a-f]{40}", r"\1main", text),
         encoding="utf-8",
     )
     assert any("immutable full commit SHA" in item for item in check(governed_root))
@@ -489,8 +490,8 @@ def test_release_upload_uses_the_verified_flat_stage(governed_root: Path) -> Non
     [
         (
             "main.json",
-            '"require_code_owner_review": true',
             '"require_code_owner_review": false',
+            '"require_code_owner_review": true',
         ),
         ("main.json", '"bypass_mode": "pull_request"', '"bypass_mode": "always"'),
         ("main.json", '"actor_id": 5', '"actor_id": 4'),
@@ -1120,6 +1121,11 @@ def test_every_step_job_declares_a_timeout(governed_root: Path) -> None:
             '--match-head-commit "$TESTED_SHA"',
             "--admin",
         ),
+        ('-f commit_id="$TESTED_SHA" ', ""),
+        ("-f event=APPROVE", "-f event=COMMENT"),
+        (" and .head.sha == env.TESTED_SHA", ""),
+        ("&& steps.target.outputs.armed == 'false'", ""),
+        ("github.event.workflow_run.actor.login == 'dependabot[bot]' &&\n", ""),
     ],
 )
 def test_dependabot_auto_merge_stays_after_verified_ci_and_scoped(
@@ -1189,7 +1195,10 @@ def test_dependabot_merge_cannot_ignore_a_changed_target(governed_root: Path) ->
         ("wrong-base", False, False),
         ("new-head", False, False),
         ("draft", False, False),
-        ("already-enabled", False, False),
+        # Re-approve after a rebase dismissed the approval of an armed PR.
+        ("already-enabled", True, False),
+        ("foreign-commit", False, False),
+        ("no-commits", False, False),
         ("missing-review-rule", False, True),
         ("unbound-review-rule", False, True),
     ],
@@ -1231,7 +1240,13 @@ def test_dependabot_selection_against_live_metadata(
         "type": "required_status_checks",
         "parameters": {"required_status_checks": checks},
     }
+    authors = {
+        "foreign-commit": ["dependabot[bot]", "maintainer"],
+        "no-commits": [],
+    }.get(case, ["dependabot[bot]"])
+    commits = [{"author": {"login": login}} for login in authors]
     (tmp_path / "pr.json").write_text(json.dumps(pull), encoding="utf-8")
+    (tmp_path / "commits.json").write_text(json.dumps([commits]), encoding="utf-8")
     (tmp_path / "rules.json").write_text(
         json.dumps([[], [] if case == "missing-review-rule" else [rules]]),
         encoding="utf-8",
