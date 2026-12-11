@@ -99,7 +99,7 @@ repos:
       - id: yamllint
 
   - repo: https://github.com/DavidAnson/markdownlint-cli2
-    rev: c01a1853c19b175aee6a09f24e2ad9b748c485ad # frozen: v0.24.1
+    rev: d4df4cec471ce155946474590d7b95920f623ccb # frozen: v0.24.2
     hooks:
       - id: markdownlint-cli2
         # Lint only the files pre-commit passes; config globs would re-lint the
@@ -107,13 +107,13 @@ repos:
         args: [--no-globs]
 
   - repo: https://github.com/streetsidesoftware/cspell-cli
-    rev: d3550f5482c2ed73e13f59eb33d95db4678a9343 # frozen: v10.4.1
+    rev: 30de585c7ffa37640fa93b739f9cb442bbaad235 # frozen: v10.5.0
     hooks:
       - id: cspell
 
   # GitHub Actions security and syntax; both ignore unrelated files.
   - repo: https://github.com/zizmorcore/zizmor-pre-commit
-    rev: 06a39750ec31860bb44f2acf67182c40016cd1e7 # frozen: v1.32.0
+    rev: c7d31dc612dffdd4d3b2f2b88b9660d3ab057ee8 # frozen: v1.33.1
     hooks:
       - id: zizmor
         # These paths trigger discovery; zizmor chooses the files in the scan.
