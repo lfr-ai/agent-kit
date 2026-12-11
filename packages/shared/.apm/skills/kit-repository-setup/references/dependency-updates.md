@@ -2,7 +2,7 @@
 
 One bot proposes dependency updates as reviewable pull requests. Two bots
 fighting over the same manifest produce duplicate pull requests, conflicting
-lockfiles and review fatigue. Review date: 2026-10-23; check option names
+lockfiles and review fatigue. Review date: 2026-12-11; check option names
 against the current documentation before adopting.
 
 ## Choose one manager
@@ -51,6 +51,34 @@ Decision:
 - **Never auto-merge** without required checks, and never for major updates
   or for packages that run code at install time without review.
 
+## Auto-merge and approval
+
+Unattended merging is safe only when each of these holds:
+
+- **CI decides.** Queue platform auto-merge (`gh pr merge --auto`, Azure DevOps
+  auto-complete) so the merge waits for every required check of the branch
+  rule. The workflow first confirms the branch really requires those checks.
+- **Only the bot's own, unmodified pull requests.** Match the bot author and a
+  same-repository head, and require that every commit is the bot's; a person
+  pushing to the branch turns it back into a human pull request.
+- **No majors.** Read the update type from Dependabot's commit metadata
+  (`update-type: version-update:semver-major` in the `updated-dependencies:`
+  block, the source `dependabot/fetch-metadata` parses) or Renovate's
+  `matchUpdateTypes: ["major"]` with `automerge: false`. Pre-commit revisions
+  and digests carry no update type; treat them as non-major only when the
+  metadata block is present.
+- **Approval only where a review rule demands it.** If the branch requires an
+  approval, a workflow token may approve only the exact tested commit
+  (`commit_id`), and only after enabling "Allow GitHub Actions to create and
+  approve pull requests". Code-owner review cannot be satisfied this way.
+  Every other pull request keeps its human approval.
+- **No bypass of checks.** An administrator bypass belongs on the review rule
+  at most, never on the required-checks rule.
+- **Least privilege.** Grant `pull-requests: write` (and `contents: write`
+  where merging needs it) to the auto-merge job alone. Run privileged
+  `workflow_run` or `pull_request_target` jobs without checking out
+  pull request code.
+
 ## Anti-patterns
 
 - Version ranges in manifests "so the bot has less to do"; the lockfile then
@@ -72,6 +100,8 @@ Decision:
 
 - GitHub, [Dependabot options reference](https://docs.github.com/en/code-security/dependabot/working-with-dependabot/dependabot-options-reference)
 - GitHub, [About Dependabot security updates](https://docs.github.com/en/code-security/dependabot/dependabot-security-updates/about-dependabot-security-updates)
+- GitHub, [Automating Dependabot with GitHub Actions](https://docs.github.com/en/code-security/dependabot/working-with-dependabot/automating-dependabot-with-github-actions)
+- GitHub, [Available rules for rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets)
 - Renovate, [Configuration options](https://docs.renovatebot.com/configuration-options/)
 - Renovate, [Minimum release age](https://docs.renovatebot.com/key-concepts/minimum-release-age/)
 - Renovate, [Bot comparison](https://docs.renovatebot.com/bot-comparison/)

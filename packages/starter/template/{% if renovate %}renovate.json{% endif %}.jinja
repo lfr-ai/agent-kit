@@ -1,6 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "Unattended updates: Renovate sets Azure DevOps auto-complete on each pull request, which completes only after every required branch policy, including the ci.yml build validation, passes.",
+  "description": "Unattended minor, patch and digest updates: Renovate sets Azure DevOps auto-complete on each such pull request, which completes only after every required branch policy, including the ci.yml build validation, passes. Major updates wait for a reviewer.",
   "extends": [
     "config:best-practices",
     ":semanticCommits",
@@ -27,6 +27,11 @@
   "azure-pipelines": { "enabled": true },
 {%- endif %}
   "packageRules": [
+    {
+      "description": "Major updates wait for a reviewer instead of auto-completing.",
+      "matchUpdateTypes": ["major"],
+      "automerge": false
+    },
     {
       "description": "config:best-practices lowers npm to 3 days; keep the 14-day gate.",
       "matchDatasources": ["npm"],

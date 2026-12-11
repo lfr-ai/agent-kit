@@ -264,7 +264,8 @@ Generated starter projects keep the same 14-day minimum. GitHub projects get
 Dependabot cooldowns and auto-merge only behind the ruleset's required CI checks;
 Azure DevOps projects that opt into Renovate get `minimumReleaseAge: "14 days"`,
 with OSV-reported security fixes exempt, and auto-complete behind the CI build
-validation policy. See the [starter guide](../packages/starter/README.md).
+validation policy. Both leave major updates open for review. See the
+[starter guide](../packages/starter/README.md).
 
 uv's `uv audit` command is still classified as a preview feature by Astral, so the
 gate passes `--preview-features audit-command,json-output` explicitly and the

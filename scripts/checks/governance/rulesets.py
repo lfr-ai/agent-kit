@@ -86,6 +86,7 @@ _PULL_REQUEST_GUARDS = (
     "dismiss_stale_reviews_on_push",
     "require_last_push_approval",
     "required_review_thread_resolution",
+    "require_extra_approval_for_unattributed_changes",
 )
 # The Dependabot workflow approves as github-actions[bot], never a code owner;
 # requiring code-owner review would stall every dependency update.

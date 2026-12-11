@@ -2,7 +2,8 @@
 {%- if service == 'api' %}, digest-pinned base images{% endif %}
 {%- if web == 'react' %}, the web app's Bun lock{% endif %}.
 # Each update arrives as a pull request; workflows/dependabot-auto-merge.yml
-# queues it for merge once the ruleset's required CI checks pass (see README).
+# queues minor, patch and digest updates for merge once the ruleset's required CI
+# checks pass, and leaves major updates for review (see README).
 {%- if service == 'api' or web == 'react' %}
 # Toolkit pins (reusable workflows, IaC modules, provider and tool versions) move
 # together with kit_commit through `copier update`, never one file at a time.

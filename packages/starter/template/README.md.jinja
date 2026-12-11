@@ -64,8 +64,9 @@ Dependabot (`.github/dependabot.yml`) opens weekly, grouped pull requests for
 GitHub Actions and the Python lock{% if web == 'react' %}, `web/bun.lock`{% endif %}{% if service == 'api' %}, the Dockerfile base image digests{% endif %}{% if service == 'api' and (data == 'postgresql' or cache == 'redis') %} and the
 Compose service image digests{% endif %}. Version updates wait 14 days after a
 release; security updates are exempt. `.github/workflows/dependabot-auto-merge.yml`
-requests squash auto-merge for every update, and GitHub merges it only after the
-required checks pass.
+requests squash auto-merge for every minor, patch and digest update, and GitHub
+merges it only after the required checks pass. Major updates stay open for a
+person to review, test and merge.
 {%- if service == 'api' %} No pull request check builds the image or runs the
 image workflow, so image digest and Actions updates rely on the remaining checks.
 {%- endif %}
@@ -105,9 +106,11 @@ digests{% if data == 'postgresql' or cache == 'redis' %}, the Compose service im
 versions{% endif %} and its own digest-pinned image, and refreshes lock files weekly.
 Version updates wait 14 days after a release; security fixes reported by OSV
 are exempt. Commits use `build(deps)` and, for pipelines, `ci(deps)`.
-Every update, including the weekly lock maintenance that refreshes every
-transitive pin at once without the 14-day wait, sets Azure DevOps auto-complete
-(squash), so it completes once every required branch policy passes. No check
+Every minor, patch and digest update, including the weekly lock maintenance that
+refreshes every transitive pin at once without the 14-day wait, sets Azure DevOps
+auto-complete (squash), so it completes once every required branch policy
+passes. Major updates, including Azure Pipelines task majors, stay open for a
+person to review and complete. No check
 builds the image or runs the pipelines, so image, Compose, pipeline and Renovate
 image updates rely on the remaining policies.
 

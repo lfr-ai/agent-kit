@@ -1,13 +1,14 @@
 {%- set checks = (['Check / task ' ~ ('ci:python' if web == 'react' else 'ci')] if service == 'api' or web == 'react' else ['Check'])
    + (['Web check / bun run check'] if web == 'react' else [])
    + (['Verify IaC sources'] if service == 'api' and iac != 'none' else []) -%}
-# Queues GitHub auto-merge for Dependabot pull requests. GitHub merges only after
-# every required status check of the main ruleset passes, so a failing update never
-# lands. The job refuses to queue a merge unless the target branch requires the CI
+# Queues GitHub auto-merge for Dependabot minor, patch and digest updates. GitHub
+# merges only after every required status check of the main ruleset passes, so a
+# failing update never lands. Major updates stay open for a person to review. The
+# job refuses to queue a merge unless the target branch requires the CI
 # checks below from GitHub Actions: import .github/rulesets/main.json and enable
 # "Allow auto-merge" in the repository settings (see README).
-# Every ecosystem merges unattended, including image digest and Actions updates that
-# no pull request check builds or runs.
+# Every non-major update merges unattended, including image digest and Actions
+# updates that no pull request check builds or runs.
 name: Dependabot auto-merge
 
 on: pull_request
@@ -47,7 +48,26 @@ jobs:
               exit 1
             fi
           done <<< "$REQUIRED_CHECKS"
+      # Dependabot lists each bump in its commit message; dependabot/fetch-metadata
+      # parses the same block. Pre-commit revisions and digests have no update-type.
+      # Every commit is read, so a later merge or human commit cannot hide a major,
+      # and a merge queued for an earlier, non-major revision is cancelled.
+      - name: Leave major updates for review
+        id: update
+        env:
+          GH_TOKEN: {% raw %}${{ github.token }}{% endraw %}
+          PR_NUMBER: {% raw %}${{ github.event.pull_request.number }}{% endraw %}
+          PR_URL: {% raw %}${{ github.event.pull_request.html_url }}{% endraw %}
+        run: |
+          messages="$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/commits" \
+            --jq '.[].commit.message')"
+          if grep -Eq '^[[:space:]]*update-type: version-update:semver-major[[:space:]]*$' <<< "$messages"; then
+            echo "::notice::Major update: review and merge it by hand."
+            echo "major=true" >> "$GITHUB_OUTPUT"
+            gh pr merge "$PR_URL" --disable-auto || true
+          fi
       - name: Request squash auto-merge for this commit
+        if: steps.update.outputs.major != 'true'
         env:
           # A merge queued with GITHUB_TOKEN triggers no push workflows on main; a
           # fine-grained personal access token stored as a Dependabot secret does.
