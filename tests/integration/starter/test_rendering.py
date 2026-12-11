@@ -8,13 +8,24 @@ import shutil
 import stat
 import tomllib
 
-from copier import Settings
+from copier import Settings, run_copy
 import pytest
-from tests.integration.starter.rendering import Renders, build_once
+from tests.integration.starter.rendering import (
+    Renders,
+    build_once,
+    copy_template,
+    shared_root,
+)
 import yaml
 
 _COMMIT = "1234567890abcdef1234567890abcdef12345678"
-_REVIEWED_TYPECHECKER = "ty==0.0.110"
+_REVIEWED_TYPECHECKER = next(
+    requirement
+    for requirement in tomllib.loads(
+        (Path(__file__).parents[3] / "pyproject.toml").read_text(encoding="utf-8")
+    )["dependency-groups"]["dev"]
+    if requirement.startswith("ty==")
+)
 
 type _Change = Callable[[Path], None]
 
@@ -125,6 +136,31 @@ def test_generated_python_declares_reviewed_dev_typechecker(
     assert _REVIEWED_TYPECHECKER in project["dependency-groups"]["dev"], (
         "Python API consumers must receive the reviewed ty pin in the default dev group"
     )
+
+
+# Copier leaves a directory iterator open when a render aborts mid-walk.
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnraisableExceptionWarning")
+def test_render_fails_clearly_without_a_reviewed_pin(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    # A short root keeps the template's Jinja-named directories under MAX_PATH.
+    root = shared_root(tmp_path_factory) / "np"
+    source = copy_template(root / "src")
+    manifest = source / "pyproject.toml"
+    text = manifest.read_text(encoding="utf-8")
+    assert f'"{_REVIEWED_TYPECHECKER}"' in text
+    manifest.write_text(
+        text.replace(f'"{_REVIEWED_TYPECHECKER}"', ""), encoding="utf-8"
+    )
+
+    with pytest.raises(Exception, match=r"pyproject\.toml has no reviewed ty pin"):
+        run_copy(
+            str(source),
+            root / "app",
+            data={"project_name": "sample", "service": "api", "kit_commit": _COMMIT},
+            defaults=True,
+            quiet=True,
+        )
 
 
 def _reachable_tasks(root: Path, entrypoint: str) -> set[str]:

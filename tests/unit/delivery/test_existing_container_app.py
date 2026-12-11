@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, Final
 
 from delivery_tools.catalog import ROOT, parameters
@@ -70,7 +71,7 @@ def test_github_contract_is_explicit_pinned_and_environment_gated() -> None:
         "Verify target and update image",
         "Check health",
     ]
-    assert steps[1]["uses"] == ("azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906")
+    assert re.fullmatch(r"azure/login@[0-9a-f]{40}", str(steps[1]["uses"]))
     assert mapping(steps[1]["with"])["client-id"] == "${{ inputs.client-id }}"
 
 

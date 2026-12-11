@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, Final
 
 import pytest
@@ -251,7 +252,7 @@ def test_terraform_checks_cache_providers() -> None:
     assert ".terraform.lock.hcl" in ado
     assert "variable=TF_PLUGIN_CACHE_DIR" in ado
     github = _text(GITHUB_CHECK)
-    assert "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0" in github
+    assert re.search(r"actions/cache@[0-9a-f]{40} # v\d", github)
     assert "TF_PLUGIN_CACHE_DIR=" in github
     for path in (ADO_CHECK, GITHUB_CHECK):
         assert "terraform init -backend=false -input=false -lockfile=readonly" in _text(

@@ -811,7 +811,7 @@ qualification; the evidence below is not production certification.
   provider calls and retries, reject nonfinite timeouts and reject zero capacity.
   The focused policy/managed-prompt run passed 51 tests. Cancellation-resistant
   or blocking provider code can still overrun a cooperative deadline.
-- Generated Python APIs declare `ty==0.0.110` and run its normal project scope
+- Generated Python APIs declare the toolkit's reviewed `ty` pin and run its normal project scope
   through the existing Task/CI workflow. Real narrowing and async token-provider
   fixes avoid casts and suppressions. Nineteen focused typing cases, 105
   neighboring starter cases and 12 rich generated-project checks passed.

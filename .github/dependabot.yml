@@ -22,6 +22,15 @@ updates:
     ignore:
       # uv_build moves with the CI uv pin and required-version, not on its own.
       - dependency-name: uv-build
+      # APM upgrades are an operator migration: version-cited policy docs,
+      # APM_VERSION, the per-version license review and `task apm:smoke` move
+      # together. update-types limits this to version updates, so security
+      # updates still arrive (a name-only ignore would suppress them too).
+      - dependency-name: apm-cli
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+          - version-update:semver-patch
     groups:
       # Any security fix arrives as one PR, immediately.
       python-security:
@@ -31,11 +40,11 @@ updates:
         dependency-type: development
         update-types: [minor, patch]
         patterns: ["*"]
-        # Review APM CLI updates separately with `task apm:smoke`; do not batch.
         # Starter template tools arrive in their own group (below).
-        exclude-patterns: [apm-cli, ruff, ty]
-      # The starter template pins these too; sync
-      # packages/starter/template/pyproject.toml.jinja on the same PR.
+        exclude-patterns: [ruff, ty]
+      # The starter template reads these root pins at render time; a separate
+      # group keeps lint and type-check bumps, which reach generated projects,
+      # reviewable on their own.
       starter-tooling:
         dependency-type: development
         update-types: [minor, patch]

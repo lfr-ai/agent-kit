@@ -26,7 +26,9 @@ Generated projections and lockfiles are changed through their owning tools.
   [dev container](docs/editor.md#dev-container).
   See [developer tooling](docs/devtools.md) for checks and prerequisites.
 - Place tests by tier as described in [tests/README.md](tests/README.md).
-- Dependabot opens grouped weekly updates; review `apm-cli` updates with `task apm:smoke`.
+- Dependabot opens grouped weekly updates that merge automatically once CI
+  passes. It skips `apm-cli` version updates: upgrade APM deliberately with
+  `task apm:smoke`.
 - Run `task verify -- governance` after workflow, ownership, or community-file changes.
 - CI uses the same check-only gate as local verification; do not regenerate
   checkout output before the drift audit.

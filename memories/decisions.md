@@ -268,8 +268,11 @@
   speed bumps; the boundary is hosted.
 - The agent uses a write-role machine account (classic `public_repo` token,
   no `workflow` scope; fine-grained tokens cannot act as a collaborator on a
-  personal repository). The `main` ruleset keeps code-owner and last-push
-  approval, so the owner's review is the human gate. The only bypass is the
+  personal repository). Before inviting it, restore code-owner review in the
+  `main` ruleset and its governance pin: since 2026-12 the ruleset requires one
+  approval without code-owner review so the Dependabot workflow can approve
+  tested Dependabot commits, and a write account could push to a Dependabot
+  branch. The only bypass is the
   admin role in `pull_request` mode, so the owner can merge their own pull
   requests and nobody can push directly.
 - Source package manifests declare no APM package dependencies (only their MCP
