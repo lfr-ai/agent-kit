@@ -47,7 +47,7 @@ jobs:
           if additions == {("uv.lock", "pkg:pypi/apm-cli@0.35.1", reviewed)}:
               with open(os.environ["GITHUB_OUTPUT"], "a") as output:
                   print("exception=pkg:pypi/apm-cli,", file=output)
-      - uses: actions/dependency-review-action@a1d282b36b6f3519aa1f3fc636f609c47dddb294 # v5.0.0
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           # Development tooling also runs in CI, so its advisories block too (default: runtime).
           fail-on-scopes: runtime, development, unknown
