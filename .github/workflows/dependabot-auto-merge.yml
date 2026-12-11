@@ -40,7 +40,7 @@ jobs:
         env:
           TESTED_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
-          import json, os
+          import json, os, re
           from pathlib import Path
 
           temp = Path(os.environ["RUNNER_TEMP"])
@@ -51,6 +51,16 @@ jobs:
           only_dependabot = bool(commits) and all(
               (commit.get("author") or {}).get("login") == "dependabot[bot]" for commit in commits
           )
+          # Dependabot records every bump in an updated-dependencies block (the
+          # source dependabot/fetch-metadata parses). Majors and commits without
+          # that block wait for a human review; pre-commit revisions and digest
+          # refreshes carry no update-type and stay eligible.
+          messages = [(commit.get("commit") or {}).get("message") or "" for commit in commits]
+          no_major = all(
+              "\nupdated-dependencies:\n" in message
+              and not re.search(r"^\s*update-type: version-update:semver-major$", message, re.MULTILINE)
+              for message in messages
+          )
           eligible = (
               pr["user"]["login"] == "dependabot[bot]" and pr["state"] == "open"
               and not pr["draft"]
@@ -59,6 +69,7 @@ jobs:
               and pr["base"]["ref"] == "main" and pr["head"]["ref"].startswith("dependabot/")
               and pr["head"]["sha"] == os.environ["TESTED_SHA"]
               and only_dependabot
+              and no_major
           )
           if eligible:
               pages = json.loads((temp / "rules.json").read_bytes())

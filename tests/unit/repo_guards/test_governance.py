@@ -494,6 +494,11 @@ def test_release_upload_uses_the_verified_flat_stage(governed_root: Path) -> Non
             '"require_code_owner_review": true',
         ),
         ("main.json", '"bypass_mode": "pull_request"', '"bypass_mode": "always"'),
+        (
+            "main.json",
+            '"require_extra_approval_for_unattributed_changes": true',
+            '"require_extra_approval_for_unattributed_changes": false',
+        ),
         ("main.json", '"actor_id": 5', '"actor_id": 4'),
         ("main.json", '"actor_type": "RepositoryRole"', '"actor_type": "User"'),
         (
@@ -1199,6 +1204,10 @@ def test_dependabot_merge_cannot_ignore_a_changed_target(governed_root: Path) ->
         ("already-enabled", True, False),
         ("foreign-commit", False, False),
         ("no-commits", False, False),
+        ("major", False, False),
+        ("no-metadata", False, False),
+        # pre-commit revisions and digest refreshes carry no update-type.
+        ("unclassified", True, False),
         ("missing-review-rule", False, True),
         ("unbound-review-rule", False, True),
     ],
@@ -1244,7 +1253,21 @@ def test_dependabot_selection_against_live_metadata(
         "foreign-commit": ["dependabot[bot]", "maintainer"],
         "no-commits": [],
     }.get(case, ["dependabot[bot]"])
-    commits = [{"author": {"login": login}} for login in authors]
+    update = {
+        "major": "  update-type: version-update:semver-major\n",
+        "unclassified": "",
+    }.get(case, "  update-type: version-update:semver-minor\n")
+    message = (
+        "build(deps): Bump package\n\n---\nupdated-dependencies:\n"
+        f"- dependency-name: package\n{update}...\n"
+    )
+    commits = [
+        {
+            "author": {"login": login},
+            "commit": {"message": "build: bump" if case == "no-metadata" else message},
+        }
+        for login in authors
+    ]
     (tmp_path / "pr.json").write_text(json.dumps(pull), encoding="utf-8")
     (tmp_path / "commits.json").write_text(json.dumps([commits]), encoding="utf-8")
     (tmp_path / "rules.json").write_text(

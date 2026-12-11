@@ -258,10 +258,32 @@ fail stays open for a fix; major updates that need code changes are the usual
 cause. A fix pushed to the Dependabot branch disqualifies the PR from
 self-approval: merge it after an independent review like any other change.
 
+**Major updates need a person.** The workflow reads the `updated-dependencies`
+block Dependabot writes into each commit (the source
+[`dependabot/fetch-metadata`](https://github.com/dependabot/fetch-metadata)
+parses) and skips any PR with a `version-update:semver-major` entry or without
+that block. Pre-commit revisions and image digest refreshes carry no
+`update-type`, so they stay eligible and rely on CI. Review a major PR, then
+merge it with the admin bypass or close it and pin an `ignore` rule.
+
+**Who approves what:** `github-actions[bot]` can satisfy the one required
+approval only through this workflow, only for an unmodified Dependabot PR,
+and only after `Toolkit CI` passed on that exact commit. Every other pull
+request still needs a human approval or the deliberate admin bypass, and the
+`main checks` ruleset (required checks plus CodeQL, no bypass) applies to all
+of them. The repository setting lets any workflow with `pull-requests: write`
+approve, so the governance check allows that grant only to this workflow's
+`enable` job. The `main review` ruleset keeps
+`require_extra_approval_for_unattributed_changes` on (GitHub's default; a
+public preview), so a Copilot pull request not attributed to a person needs one
+more approval. The governance check rejects a ruleset file that drops it,
+because a whole-ruleset `PUT` without it would turn it off.
+
 Only public repositories qualify: the dependency-review job does not run on
 private or internal repositories. After a successful `Toolkit CI` PR run that
 Dependabot itself triggered, a read-only job verifies the live PR author,
-that Dependabot authored every PR commit, head repository and branch, target
+that Dependabot authored every PR commit and recorded no major update, head
+repository and branch, target
 `main`, tested SHA and active dependency-review rule. The write job then reads
 the target again and stops if the base changed, the repository is no longer
 public or the head moved past the tested SHA. It approves that commit by

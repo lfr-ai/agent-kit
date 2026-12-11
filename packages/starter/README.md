@@ -46,8 +46,9 @@ projects never depend on it.
   while the selected IaC stack or platform configures image pulls) or `ghcr`
   (public GHCR image; dev/evaluation only).
 - `ci`: `github` (default) applies to every kind. It always adds Dependabot,
-  CI-gated auto-merge and an importable ruleset; projects without the API or
-  React CI get a toolkit-free `Check` workflow that runs the `task ci` commands.
+  CI-gated auto-merge of non-major updates and an importable ruleset; projects
+  without the API or React CI get a toolkit-free `Check` workflow that runs the
+  `task ci` commands.
   See the generated README's *Dependency updates*. `azure-devops`
   requires an API and extends pinned delivery templates; IaC or
   `existing-container-app` requires `registry=acr`. React adds a separate

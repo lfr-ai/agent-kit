@@ -15,7 +15,7 @@ from types import SimpleNamespace
 import urllib.request
 
 import pytest
-from tests.integration.starter.rendering import Renders
+from tests.integration.starter.rendering import Renders, installed_bash
 import yaml
 
 _ROOT = Path(__file__).resolve().parents[3]
@@ -443,7 +443,7 @@ def test_azure_devops_deploy_and_image_target_one_environment_registry(
     )
     assert "az acr login" in push["inputs"]["inlineScript"]
     _assert_named_builder_is_removed(push["inputs"]["inlineScript"])
-    executable = _bash()
+    executable = installed_bash()
     for script in (steps[1]["bash"], push["inputs"]["inlineScript"]):
         result = subprocess.run(  # noqa: S603 - installed Bash syntax-only mode; no script execution
             [executable, "-n"],
@@ -611,25 +611,13 @@ def test_digest_pull_check_never_uses_deploy_or_package_credentials(
     assert calls[-1] == f"https://ghcr.io/v2/example/app/manifests/{digest}"
 
 
-def _bash() -> str:
-    if sys.platform == "win32":
-        git = Path(shutil.which("git") or "")
-        candidate = git.parent.parent / "bin/bash.exe"
-        executable = str(candidate) if candidate.is_file() else None
-    else:
-        executable = shutil.which("bash")
-    if executable is None:
-        pytest.skip("Installed Bash unavailable; no shell installation attempted")
-    return executable
-
-
 @pytest.mark.parametrize("registry", ["acr", "ghcr"])
 @pytest.mark.parametrize("iac", ["bicep", "terraform"])
 def test_bash_workflow_scripts_parse_without_execution(
     renders: Renders, tmp_path: Path, iac: str, registry: str
 ) -> None:
     workflows = _workflows(renders, tmp_path / "consumer", iac, registry)
-    executable = _bash()
+    executable = installed_bash()
     scripts = [
         step["run"]
         for workflow in workflows.values()

@@ -1,13 +1,15 @@
-"""Every generated project gets unattended dependency updates gated by its own CI."""
+"""Every generated project gets dependency updates gated by its own CI; majors wait for review."""
 
 from collections.abc import Mapping
 import json
+import os
 from pathlib import Path
 import re
+import subprocess
 
 from copier import run_copy
 import pytest
-from tests.integration.starter.rendering import Renders
+from tests.integration.starter.rendering import Renders, installed_bash
 import yaml
 
 _COMMIT = "1234567890abcdef1234567890abcdef12345678"  # pragma: allowlist secret - synthetic commit SHA
@@ -112,15 +114,83 @@ def test_github_auto_merge_waits_for_every_ci_gate(
     assert automerge[True] == "pull_request"
     job = automerge["jobs"]["enable"]
     assert "dependabot[bot]" in job["if"]
-    # Every ecosystem auto-merges; the required checks are the only gate.
+    # Every ecosystem auto-merges non-major updates; the required checks gate them.
     assert "startsWith(github.head_ref" not in job["if"]
-    guard, merge = job["steps"]
+    guard, update, merge = job["steps"]
     assert "rules/branches/$BASE_REF" in guard["run"]
+    assert "version-update:semver-major" in update["run"]
+    assert merge["if"] == "steps.update.outputs.major != 'true'"
     assert "--auto --squash --match-head-commit" in merge["run"]
     readme = _text(project, "README.md")
     assert readme.count("## Dependency updates") == 1
     for check in required:
         assert f"`{check}`" in readme
+
+
+def _dependabot_message(update_type: str | None) -> str:
+    lines = ["build(deps): bump x", "", "---", "updated-dependencies:"]
+    lines.append("- dependency-name: x")
+    if update_type:
+        lines.append(f"  update-type: {update_type}")
+    return "\n".join(lines)
+
+
+_MAJOR = _dependabot_message("version-update:semver-major")
+
+
+@pytest.mark.parametrize(
+    ("messages", "major"),
+    [
+        ([_MAJOR], True),
+        ([_dependabot_message("version-update:semver-minor")], False),
+        # Pre-commit revisions and digests carry no update-type.
+        ([_dependabot_message(None)], False),
+        # A later merge commit at the head must not hide the major.
+        ([_MAJOR, "Merge branch 'main' into dependabot/uv/x"], True),
+    ],
+    ids=["major", "minor", "unclassified", "major-under-merge-commit"],
+)
+def test_github_auto_merge_leaves_major_updates_for_review(
+    renders: Renders, tmp_path: Path, messages: list[str], *, major: bool
+) -> None:
+    project = renders.shared(_NO_SCAFFOLD["library"])
+    workflow = yaml.safe_load(
+        _text(project, ".github/workflows/dependabot-auto-merge.yml")
+    )
+    steps = workflow["jobs"]["enable"]["steps"]
+    (step,) = [s for s in steps if s.get("id") == "update"]
+    output = tmp_path / "output"
+    output.touch()
+    calls = tmp_path / "calls"
+    calls.touch()
+    # A shell function stands in for gh: it lists the PR's commit messages and
+    # records every other invocation.
+    script = (
+        'gh() { if [ "$1" = api ]; then printf "%s\\n" "$MESSAGES"; '
+        'else echo "$*" >> "$CALLS"; fi; }\n' + step["run"]
+    )
+    result = subprocess.run(  # noqa: S603 - installed Bash runs the rendered step with gh stubbed
+        [installed_bash(), "-c", script],
+        env={
+            **os.environ,
+            "MESSAGES": "\n".join(messages),
+            "CALLS": calls.as_posix(),
+            "GITHUB_OUTPUT": output.as_posix(),
+            "GITHUB_REPOSITORY": "example/app",
+            "PR_NUMBER": "7",
+            "PR_URL": "https://github.com/example/app/pull/7",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    assert (output.read_text(encoding="utf-8").strip() == "major=true") is major
+    assert ("Major update" in result.stdout) is major
+    # A merge queued for an earlier, non-major revision is cancelled.
+    expected = ["pr merge https://github.com/example/app/pull/7 --disable-auto"]
+    assert calls.read_text(encoding="utf-8").splitlines() == (expected if major else [])
 
 
 def test_azure_devops_without_renovate_renders_no_dependency_bot(
@@ -153,7 +223,15 @@ def test_azure_devops_renovate_auto_completes_tested_updates(
     assert ":semanticCommits" in config["extends"]
     assert config.get("azure-pipelines", {}).get("enabled", False) is deploys
     rules = config["packageRules"]
-    assert all(rule.get("automerge", True) is True for rule in rules)
+    held = [rule for rule in rules if rule.get("automerge", True) is not True]
+    assert held == [
+        {
+            "description": held[0]["description"],
+            "matchUpdateTypes": ["major"],
+            "automerge": False,
+        }
+    ]
+    assert not any(rule.get("automerge") is True for rule in rules)  # none re-enable
     disabled = {
         name
         for rule in rules

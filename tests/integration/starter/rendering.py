@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import shutil
 import stat
+import sys
 
 from copier import Settings, run_copy
 from filelock import FileLock
@@ -37,6 +38,19 @@ def copy_template(destination: Path) -> Path:
         _ROOT / "packages/starter/template", destination / "packages/starter/template"
     )
     return destination
+
+
+def installed_bash() -> str:
+    """Return an installed Bash, Git for Windows' on Windows, or skip the test."""
+    if sys.platform == "win32":
+        git = Path(shutil.which("git") or "")
+        candidate = git.parent.parent / "bin/bash.exe"
+        executable = str(candidate) if candidate.is_file() else None
+    else:
+        executable = shutil.which("bash")
+    if executable is None:
+        pytest.skip("Installed Bash unavailable; no shell installation attempted")
+    return executable
 
 
 def shared_root(factory: pytest.TempPathFactory) -> Path:
