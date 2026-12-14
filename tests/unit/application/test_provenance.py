@@ -16,6 +16,12 @@ import yaml
 from agent_kit.application.catalog import CatalogService
 from agent_kit.application.provenance import ProvenanceService
 from agent_kit.core.errors import UnreadableDocumentError
+from agent_kit.core.executables import (
+    BASH_HOOK_LAUNCHER as _BASH_LAUNCHER,
+)
+from agent_kit.core.executables import (
+    POWERSHELL_HOOK_LAUNCHER as _POWERSHELL_LAUNCHER,
+)
 from agent_kit.infrastructure.catalog import FileCatalogAdapter
 from agent_kit.infrastructure.output import OutputAdapter
 
@@ -153,8 +159,8 @@ def _with_hook(source_root: Path, **changes: object) -> None:
                     "preToolUse": [
                         {
                             "type": "command",
-                            "bash": "python3 ./scripts/guard.py",
-                            "powershell": "python ./scripts/guard.py",
+                            "bash": f"{_BASH_LAUNCHER}./scripts/guard.py",
+                            "powershell": f"{_POWERSHELL_LAUNCHER}./scripts/guard.py",
                             "timeoutSec": 10,
                             **changes,
                         }
@@ -199,8 +205,8 @@ _HOOK_DELIVERY = {
                 "preToolUse": [
                     {
                         "type": "command",
-                        "bash": "python3 .github/hooks/scripts/agent-kit-backend/scripts/guard.py",
-                        "powershell": "python .github/hooks/scripts/agent-kit-backend/scripts/guard.py",
+                        "bash": f"{_BASH_LAUNCHER}.github/hooks/scripts/agent-kit-backend/scripts/guard.py",
+                        "powershell": f"{_POWERSHELL_LAUNCHER}.github/hooks/scripts/agent-kit-backend/scripts/guard.py",
                         "timeoutSec": 10,
                     }
                 ]
@@ -217,8 +223,8 @@ _CLAUDE_HOOKS = {
             "hooks": [
                 {
                     "type": "command",
-                    "command": 'python3 "${CLAUDE_PROJECT_DIR}/.claude/hooks/agent-kit-backend/scripts/guard.py"',
-                    "powershell": "python $env:CLAUDE_PROJECT_DIR/.claude/hooks/agent-kit-backend/scripts/guard.py",
+                    "command": f'{_BASH_LAUNCHER}"${{CLAUDE_PROJECT_DIR}}/.claude/hooks/agent-kit-backend/scripts/guard.py"',
+                    "powershell": f"{_POWERSHELL_LAUNCHER}$env:CLAUDE_PROJECT_DIR/.claude/hooks/agent-kit-backend/scripts/guard.py",
                     "timeout": 10,
                 }
             ],

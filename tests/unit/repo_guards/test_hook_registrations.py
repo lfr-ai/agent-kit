@@ -1,6 +1,7 @@
 """Delivery contracts for hook registrations shipped by the shared package."""
 
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -8,11 +9,18 @@ import sys
 
 import pytest
 
+from agent_kit.core.executables import BASH_HOOK_LAUNCHER, POWERSHELL_HOOK_LAUNCHER
+
 _HOOKS = Path(__file__).resolve().parents[3] / "packages/shared/.apm/hooks"
 _SCRIPTS = _HOOKS / "scripts"
 _REGISTRATIONS = sorted(_HOOKS.glob("*.json"))
 _COPILOT_DEFAULT_TIMEOUT_SECONDS = 30
+# The stand-in shims fail at once, so this only stops a hang; shell start-up on a
+# loaded Windows runner can exceed the host budget without any shim running.
+_LAUNCHER_HANG_SECONDS = 120
 _EXIT_BLOCK = 2
+_BASH_LAUNCHER = f"{BASH_HOOK_LAUNCHER}./scripts/"
+_POWERSHELL_LAUNCHER = f"{POWERSHELL_HOOK_LAUNCHER}./scripts/"
 
 
 def _entries(registration: Path) -> list[dict[str, object]]:
@@ -40,11 +48,111 @@ def test_every_entry_names_both_shells(registration: Path) -> None:
     """
     for entry in _entries(registration):
         assert "type" not in entry
-        assert str(entry["bash"]).startswith("python3 ./scripts/")
-        assert str(entry["powershell"]).startswith("python ./scripts/")
+        assert str(entry["bash"]).startswith(_BASH_LAUNCHER)
+        assert str(entry["powershell"]).startswith(_POWERSHELL_LAUNCHER)
         assert (
             str(entry["bash"]).split("/")[-1] == str(entry["powershell"]).split("/")[-1]
         )
+
+
+def _launcher_shells() -> list[tuple[str, str]]:
+    found: list[tuple[str, str]] = []
+    for name in ("pwsh", "powershell"):
+        executable = shutil.which(name)
+        if executable is not None:
+            found.append(("powershell", executable))
+    # On Windows ``bash`` on PATH may be WSL; Claude Code uses Git Bash.
+    git_bash = Path(os.environ.get("PROGRAMFILES", "")) / "Git/bin/bash.exe"
+    bash = str(git_bash) if os.name == "nt" else shutil.which("bash")
+    if bash is not None and Path(bash).is_file():
+        found.append(("bash", bash))
+    return found
+
+
+def _broken_interpreters(root: Path) -> list[Path]:
+    """Shadow the real interpreter with a slow shim and a Store alias stand-in.
+
+    Each stand-in fails if it ever runs: the ``.exe`` files are not executables and
+    the scripts exit 9009 like the Microsoft Store alias.
+    """
+    directories = [root / "pyenv-win/shims", root / "WindowsApps"]
+    for directory in directories:
+        directory.mkdir(parents=True)
+        for name in ("python", "python3"):
+            (directory / f"{name}.exe").write_text("not a program", encoding="utf-8")
+            script = directory / name
+            script.write_text("#!/bin/sh\nexit 9009\n", encoding="utf-8")
+            script.chmod(0o755)
+    return directories
+
+
+@pytest.mark.parametrize(
+    ("key", "shell"), _launcher_shells(), ids=lambda value: Path(value).stem
+)
+def test_launcher_skips_interpreter_shims_earlier_on_path(
+    key: str, shell: str, tmp_path: Path
+) -> None:
+    """Bare ``python`` may hit a shim beyond the hook timeout or the Store alias,
+    and a fail-closed hook that cannot start blocks every tool call.
+    """
+    (entry,) = _entries(_REGISTRATIONS[0])
+    shims = _broken_interpreters(tmp_path)
+    path = os.pathsep.join(
+        [*map(str, shims), str(Path(sys.executable).parent), os.environ["PATH"]]
+    )
+    flag = "-Command" if key == "powershell" else "-c"
+    arguments = [shell, "-NoProfile", flag] if key == "powershell" else [shell, flag]
+
+    result = subprocess.run(  # noqa: S603 - fixed shell and the shipped launcher
+        [*arguments, str(entry[key])],
+        input=json.dumps({"toolName": "view", "toolArgs": {"path": "README.md"}}),
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=_HOOKS,
+        env={**os.environ, "PATH": path},
+        timeout=_LAUNCHER_HANG_SECONDS,
+    )
+
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.skipif(shutil.which("pwsh") is None, reason="needs PowerShell 7")
+def test_powershell_launcher_blocks_when_only_shims_remain(tmp_path: Path) -> None:
+    """With no real interpreter the bare-name fallback must still fail closed."""
+    (entry,) = _entries(_REGISTRATIONS[0])
+    shims = _broken_interpreters(tmp_path)
+
+    result = subprocess.run(  # noqa: S603 - fixed shell and the shipped launcher
+        [str(shutil.which("pwsh")), "-NoProfile", "-Command", str(entry["powershell"])],
+        input=json.dumps({"toolName": "view", "toolArgs": {"path": "README.md"}}),
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=_HOOKS,
+        env={**os.environ, "PATH": os.pathsep.join(map(str, shims))},
+        timeout=_LAUNCHER_HANG_SECONDS,
+    )
+
+    assert result.returncode != 0
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX sh is Git Bash on Windows")
+def test_bash_launcher_runs_under_posix_sh() -> None:
+    """A host may run the ``bash`` key with ``/bin/sh``, where ``type -P`` fails."""
+    (entry,) = _entries(_REGISTRATIONS[0])
+
+    result = subprocess.run(  # noqa: S603 - fixed shell and the shipped launcher
+        ["/bin/sh", "-c", str(entry["bash"])],
+        input=json.dumps({"toolName": "view", "toolArgs": {"path": "README.md"}}),
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=_HOOKS,
+        timeout=_LAUNCHER_HANG_SECONDS,
+    )
+
+    assert result.returncode == 0, result.stderr
 
 
 @pytest.mark.parametrize("registration", _REGISTRATIONS, ids=lambda path: path.name)

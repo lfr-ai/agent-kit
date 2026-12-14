@@ -38,7 +38,7 @@ servers. These sources are not evidence of a live deployed application.
 
 | Source | Applied constraint |
 | --- | --- |
-| [Django supported releases](https://www.djangoproject.com/download/), [Python compatibility](https://docs.djangoproject.com/en/stable/faq/install/), [5.2.19 release notes](https://docs.djangoproject.com/en/5.2/releases/5.2.19/), [PyPI release metadata](https://pypi.org/pypi/Django/5.2.19/json) | Keep the existing supported LTS series and require its reviewed security patch; do not silently replace it with a new major. |
+| [Django supported releases](https://www.djangoproject.com/download/), [Python compatibility](https://docs.djangoproject.com/en/stable/faq/install/), [5.2.19 release notes](https://docs.djangoproject.com/en/5.2/releases/5.2.19/), [PyPI release metadata](https://pypi.org/pypi/Django/5.2.19/json), [6.1 release notes](https://docs.djangoproject.com/en/6.1/releases/6.1/) | Generated applications keep the supported LTS series and require its reviewed security patch; the maintainer test environment's explicitly reviewed move to 6.1.3 does not silently move them to a new major. |
 | [pytest-django changelog](https://pytest-django.readthedocs.io/en/latest/changelog.html), [release metadata](https://pypi.org/pypi/pytest-django/4.14.0/json) | Provision the framework test dependency explicitly instead of treating a skipped generated-Django test as qualification. |
 | [Django deployment checklist](https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/), [settings](https://docs.djangoproject.com/en/5.2/ref/settings/), [CSRF](https://docs.djangoproject.com/en/5.2/howto/csrf/), [static deployment](https://docs.djangoproject.com/en/5.2/howto/static-files/deployment/) | Preserve native settings/checks/CSRF; distinguish memory thresholds from raw-body limits and static collection from serving. |
 | [DRF permissions](https://www.django-rest-framework.org/api-guide/permissions/), [authentication](https://www.django-rest-framework.org/api-guide/authentication/), [pagination](https://www.django-rest-framework.org/api-guide/pagination/), [schemas](https://www.django-rest-framework.org/api-guide/schemas/), [throttling](https://www.django-rest-framework.org/api-guide/throttling/) | DRF is optional; choose explicit permissions, bounded pagination and schema tooling. Cache-backed throttles are approximate, not an abuse-prevention boundary. |
@@ -60,7 +60,9 @@ servers. These sources are not evidence of a live deployed application.
 Django 5.2.19 was published on 2026-11-03, clearing the repository's dependency
 cooldown; pytest-django 4.14.0 was published on 2026-08-10. Registry resolution
 alone was not used as installation approval: the changed repository lock was
-audited before synchronization. No unrelated major-version upgrade is implied.
+audited before synchronization. The later maintainer move to Django 6.1.3 and
+openai 3.60.0 was a reviewed major update that passed the full CI matrix; it
+does not change the series generated applications use.
 
 The second research pass also checked the current
 [FastAPI release notes](https://fastapi.tiangolo.com/release-notes/),

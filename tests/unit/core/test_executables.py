@@ -8,7 +8,17 @@ from urllib.parse import urlunsplit
 import pytest
 import yaml
 
-from agent_kit.core.executables import hook_issues, mcp_issues, script_issue
+from agent_kit.core.executables import (
+    BASH_HOOK_LAUNCHER as _BASH_LAUNCHER,
+)
+from agent_kit.core.executables import (
+    POWERSHELL_HOOK_LAUNCHER as _POWERSHELL_LAUNCHER,
+)
+from agent_kit.core.executables import (
+    hook_issues,
+    mcp_issues,
+    script_issue,
+)
 
 _ROOT = Path(__file__).resolve().parents[3]
 _ALLOWED = ("docs", "local", "remote", "tool")
@@ -36,8 +46,8 @@ _HTTP = {
     "headers": {"X-MCP-Readonly": "true"},
 }
 _HOOK_ENTRY = {
-    "bash": "python3 ./scripts/guard.py",
-    "powershell": "python ./scripts/guard.py",
+    "bash": f"{_BASH_LAUNCHER}./scripts/guard.py",
+    "powershell": f"{_POWERSHELL_LAUNCHER}./scripts/guard.py",
     "timeoutSec": 10,
 }
 
@@ -144,8 +154,21 @@ def test_hook_failure_policy_only_accepts_block(value: object) -> None:
 @pytest.mark.parametrize(
     "changes",
     [
-        {"bash": "python3 ./scripts/other.py"},
-        {"bash": "python3 ./scripts/guard.py; id"},
+        {"bash": f"{_BASH_LAUNCHER}./scripts/other.py"},
+        {"bash": f"{_BASH_LAUNCHER}./scripts/guard.py; id"},
+        {"powershell": f"{_POWERSHELL_LAUNCHER}./scripts/guard.py; id"},
+        {"bash": "python3 ./scripts/guard.py"},
+        {"powershell": "python ./scripts/guard.py"},
+        {
+            "bash": _BASH_LAUNCHER.replace("python3 python", "perl")
+            + "./scripts/guard.py"
+        },
+        {
+            "powershell": _POWERSHELL_LAUNCHER.replace("'python'", "'pwsh'")
+            + "./scripts/guard.py"
+        },
+        {"bash": f"{_POWERSHELL_LAUNCHER}./scripts/guard.py"},
+        {"bash": f"{_BASH_LAUNCHER}./scripts/../guard.py"},
         {"bash": "bash -c 'id'"},
         {"powershell": "pwsh -c id"},
         {"timeoutSec": 0},
@@ -186,6 +209,29 @@ def test_hook_file_with_a_repeated_field_is_rejected() -> None:
     )
 
     assert hook_issues(text, ["guard.py"]) == ["hook file repeats a field"]
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {**_HOOK_ENTRY, "bash": "uv run --locked --no-sync python ./scripts/guard.py"},
+        {**_HOOK_ENTRY, "command": "python3 ./scripts/guard.py"},
+        {k: v for k, v in _HOOK_ENTRY.items() if k != "powershell"},
+        {k: v for k, v in _HOOK_ENTRY.items() if k != "bash"},
+        {
+            **_HOOK_ENTRY,
+            "powershell": f'{_POWERSHELL_LAUNCHER}"$env:CLAUDE_PROJECT_DIR/scripts/guard.py"',
+        },
+    ],
+    ids=["uv-launcher", "single-shell-command", "no-powershell", "no-bash", "claude"],
+)
+def test_hooks_that_deny_every_tool_call_when_unable_to_run_are_rejected(
+    entry: Mapping[str, object],
+) -> None:
+    """A fail-closed hook needs both shells, no environment sync and no host paths."""
+    text = json.dumps({"version": 1, "hooks": {"preToolUse": [entry]}})
+
+    assert hook_issues(text, ["guard.py"])
 
 
 def test_hook_script_must_ship_in_the_bundle() -> None:

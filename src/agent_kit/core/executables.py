@@ -67,8 +67,25 @@ _HOOK_TYPE = "command"
 # Claude Code 2.1.295+ blocks the action when a hook cannot run; "continue" is
 # the host default for a failing hook, so only the fail-closed value is useful.
 _HOOK_FAILURE_POLICY = "block"
-_BASH_COMMAND = re.compile(r"python3 \./scripts/(?P<script>[a-z][a-z0-9_]*\.py)\Z")
-_POWERSHELL_COMMAND = re.compile(r"python \./scripts/(?P<script>[a-z][a-z0-9_]*\.py)\Z")
+# Bare ``python``/``python3`` can resolve on Windows to a pyenv-win shim slower than
+# the hook timeout or to the Microsoft Store alias that exits 9009; a fail-closed
+# hook then blocks every tool call. Each launcher skips both, falls back to the
+# bare name, and ends with the ``./scripts`` path that APM relocates per runtime.
+# Under a POSIX ``sh`` without ``type -P`` the lookup yields an error line, which
+# the ``-x`` test discards in favour of the bare name.
+BASH_HOOK_LAUNCHER: Final[str] = (
+    "py=$(type -aP python3 python | grep -v -i -e pyenv-win -e /WindowsApps/"
+    ' | head -n 1); [ -x "$py" ] || py=python3; "$py" '
+)
+POWERSHELL_HOOK_LAUNCHER: Final[str] = (
+    "$py = Get-Command python.exe, python3.exe -CommandType Application"
+    " -ErrorAction Ignore | Where-Object Source -NotMatch 'pyenv-win|WindowsApps'"
+    " | Select-Object -First 1 -ExpandProperty Source;"
+    " if (-not $py) { $py = 'python' }; & $py "
+)
+_SCRIPT_PATH = r"\./scripts/(?P<script>[a-z][a-z0-9_]*\.py)\Z"
+_BASH_COMMAND = re.compile(re.escape(BASH_HOOK_LAUNCHER) + _SCRIPT_PATH)
+_POWERSHELL_COMMAND = re.compile(re.escape(POWERSHELL_HOOK_LAUNCHER) + _SCRIPT_PATH)
 _MAX_HOOK_TIMEOUT_SECONDS = 30
 _SCRIPT_SUFFIXES = frozenset({".py", ".policy"})
 
@@ -337,10 +354,10 @@ def _hook_entry_issues(
 def _command_issues(
     command: object, label: str, pattern: re.Pattern[str], available: frozenset[str]
 ) -> list[str]:
-    """Require a fixed interpreter invoking a script that ships in the bundle."""
+    """Require the fixed interpreter launcher invoking a script the bundle ships."""
     match = pattern.fullmatch(command) if isinstance(command, str) else None
     if match is None:
-        return [f"{label} must run a script from ./scripts with a fixed interpreter"]
+        return [f"{label} must run a script from ./scripts with the fixed launcher"]
     if match.group("script") not in available:
         return [f"{label} names a script that the bundle does not ship"]
     return []

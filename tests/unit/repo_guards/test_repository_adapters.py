@@ -1,9 +1,12 @@
 """Contracts for the repository-owned native adapters outside APM ownership."""
 
 import json
+import os
 from pathlib import Path
 import re
 import runpy
+import shutil
+import subprocess
 
 import pytest
 import scripts.checks.native as native_checker
@@ -92,8 +95,13 @@ def test_edit_feedback_hooks_require_no_sync(native_root: Path, relative: str) -
 @pytest.mark.parametrize(
     ("relative", "old", "new"),
     [
-        (".github/hooks/answer-guard.json", " --no-sync", ""),
-        (".github/hooks/answer-guard.json", "guard copilot", "guard claude"),
+        (
+            ".github/hooks/answer-guard.json",
+            "uv run --no-project --offline --no-config",
+            "uv run --locked",
+        ),
+        (".github/hooks/answer-guard.json", "-I scripts/", "scripts/"),
+        (".github/hooks/answer-guard.json", "guard.py copilot", "guard.py claude"),
         (".github/hooks/answer-guard.json", '"task_complete"', '".*"'),
         (
             ".claude/settings.json",
@@ -101,12 +109,18 @@ def test_edit_feedback_hooks_require_no_sync(native_root: Path, relative: str) -
             "scripts.answer_guard",
         ),
     ],
-    ids=["synced", "swapped-host", "widened-matcher", "missing-host"],
+    ids=[
+        "project-environment",
+        "not-isolated",
+        "swapped-host",
+        "widened-matcher",
+        "missing-host",
+    ],
 )
 def test_answer_guard_hooks_are_pinned(
     native_root: Path, relative: str, old: str, new: str
 ) -> None:
-    """The guard runs from the audited environment on completion events only."""
+    """The blocking guard runs isolated, without a lock check, on completions only."""
     path = native_root / relative
     text = path.read_text(encoding="utf-8")
     assert old in text
@@ -172,6 +186,116 @@ def test_unreviewed_copilot_hook_files_are_rejected(native_root: Path) -> None:
     extra.write_text('{"version": 1, "hooks": {}}', encoding="utf-8")
 
     assert any("reviewed set" in finding for finding in check(native_root))
+
+
+def test_claude_guard_without_powershell_command_is_rejected(native_root: Path) -> None:
+    """Copilot runs a command-only Claude entry in PowerShell, which denies every call."""
+    path = native_root / ".claude/settings.json"
+    settings = json.loads(path.read_text(encoding="utf-8"))
+    del settings["hooks"]["PreToolUse"][0]["hooks"][0]["powershell"]
+    path.write_text(json.dumps(settings), encoding="utf-8")
+
+    assert any("hook" in finding.lower() for finding in check(native_root))
+
+
+def _claude_windows_commands() -> list[str]:
+    """Return what the Copilot harness runs in PowerShell for each Claude hook."""
+    assets = _ROOT / "packages/shared/.apm/skills/kit-agent-runtime/assets"
+    documents = [
+        _ROOT / ".claude/settings.json",
+        assets / "claude-settings-hooks.json.template",
+    ]
+    return [
+        str(handler.get("powershell", handler["command"]))
+        for document in documents
+        for groups in json.loads(document.read_text(encoding="utf-8"))["hooks"].values()
+        for group in groups
+        for handler in group["hooks"]
+    ]
+
+
+_PWSH = shutil.which("pwsh")
+
+
+@pytest.mark.skipif(_PWSH is None, reason="PowerShell 7 is not installed")
+@pytest.mark.parametrize("command", _claude_windows_commands())
+def test_claude_hooks_parse_in_powershell(command: str) -> None:
+    """A PowerShell parse error surfaces as "hook errored" and blocks every tool."""
+    script = (
+        "$errors = $null; "
+        "[void][System.Management.Automation.Language.Parser]::ParseInput("
+        "$env:HOOK_COMMAND, [ref]$null, [ref]$errors); "
+        "if ($errors) { $errors | ForEach-Object Message; exit 1 }"
+    )
+    result = subprocess.run(  # noqa: S603 - resolved PowerShell parses, never runs, the hook
+        [str(_PWSH), "-NoProfile", "-NonInteractive", "-Command", script],
+        env={**os.environ, "HOOK_COMMAND": command},
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_copilot_hooks_do_not_depend_on_claude_files() -> None:
+    """Copilot cloud reads only ``.github/hooks``, so it must work without ``.claude``."""
+    for path in sorted((_ROOT / ".github/hooks").glob("*.json")):
+        text = path.read_text(encoding="utf-8")
+        assert "CLAUDE" not in text.upper(), path.name
+
+
+def _copilot_payload(tool: str, arguments: dict[str, str]) -> str:
+    return json.dumps(
+        {
+            "timestamp": 1,
+            "cwd": str(_ROOT),
+            "toolName": tool,
+            "toolArgs": json.dumps(arguments),
+        }
+    )
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(_PWSH is None, reason="PowerShell 7 is not installed")
+@pytest.mark.parametrize(
+    ("hook", "tool", "arguments", "denied"),
+    [
+        ("git-guard.json", "powershell", {"command": "git status"}, False),
+        ("git-guard.json", "powershell", {"command": "git push origin main"}, True),
+        ("answer-guard.json", "task_complete", {"summary": "Done.\n\ntldr; ok"}, False),
+        ("answer-guard.json", "task_complete", {"summary": "See above."}, True),
+    ],
+    ids=["git-read", "git-push", "answer-complete", "answer-incomplete"],
+)
+def test_blocking_copilot_hooks_run_without_claude_environment(
+    hook: str, tool: str, arguments: dict[str, str], *, denied: bool
+) -> None:
+    """Each blocking native registration decides alone, with no Claude variables."""
+    registration = json.loads(
+        (_ROOT / ".github/hooks" / hook).read_text(encoding="utf-8")
+    )
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("CLAUDE")}
+    result = subprocess.run(  # noqa: S603 - resolved PowerShell runs the reviewed hook
+        [
+            str(_PWSH),
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            registration["hooks"]["preToolUse"][0]["powershell"],
+        ],
+        input=_copilot_payload(tool, arguments),
+        cwd=_ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert ('"deny"' in result.stdout) is denied, result.stdout
 
 
 def test_missing_local_session_entrypoint_reports_audited_bootstrap(

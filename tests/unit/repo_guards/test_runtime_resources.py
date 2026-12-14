@@ -11,6 +11,7 @@ import sys
 import pytest
 
 from agent_kit.application.native_delivery import validate_native_assets
+from agent_kit.core.executables import BASH_HOOK_LAUNCHER, POWERSHELL_HOOK_LAUNCHER
 
 _ROOT = Path(__file__).resolve().parents[3]
 _SKILL = _ROOT / "packages/shared/.apm/skills/kit-agent-runtime"
@@ -897,15 +898,28 @@ def test_hook_templates_wire_the_guard_opt_in() -> None:
     copilot = json.loads((_ASSETS / "copilot-hooks.json.template").read_text("utf-8"))
     entry = copilot["hooks"]["preToolUse"][0]
     assert copilot["version"] == 1
-    assert "tool_guard.py hook" in entry["bash"]
-    assert "tool_guard.py hook" in entry["powershell"]
     claude = json.loads(
         (_ASSETS / "claude-settings-hooks.json.template").read_text("utf-8")
     )
     handler = claude["hooks"]["PreToolUse"][0]["hooks"][0]
     assert entry["onFailure"] == handler["onFailure"] == "block"
     assert entry["timeoutSec"] == handler["timeout"]
-    assert handler["args"][1:4] == ["hook", "--runtime", "claude"]
+    # Copilot also runs .claude/settings.json hooks and documents ``args`` only beside
+    # its own ``exec`` field, so each shell names the full command.
+    assert "args" not in handler
+    script = ".agents/hooks/tool_guard.py"
+    policy = ".agents/hooks/tool_guard_policy.json"
+    args = "hook --runtime auto --policy"
+    assert entry["bash"] == f"{BASH_HOOK_LAUNCHER}{script} {args} {policy}"
+    assert entry["powershell"] == f"{POWERSHELL_HOOK_LAUNCHER}{script} {args} {policy}"
+    # Each shell spells the project root its own way; a wrong spelling is empty.
+    for shell, launcher, root in (
+        ("command", BASH_HOOK_LAUNCHER, "${CLAUDE_PROJECT_DIR}/"),
+        ("powershell", POWERSHELL_HOOK_LAUNCHER, "$env:CLAUDE_PROJECT_DIR/"),
+    ):
+        assert handler[shell] == (
+            f'{launcher}"{root}{script}" {args} "{root}{policy}"'
+        ), shell
     assert not (_ROOT / ".github/hooks/tool-guard.json").exists()
 
 

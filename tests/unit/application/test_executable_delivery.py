@@ -12,6 +12,12 @@ from agent_kit.application.catalog import (
     CompositionError,
     CompositionIssue,
 )
+from agent_kit.core.executables import (
+    BASH_HOOK_LAUNCHER as _BASH_LAUNCHER,
+)
+from agent_kit.core.executables import (
+    POWERSHELL_HOOK_LAUNCHER as _POWERSHELL_LAUNCHER,
+)
 from agent_kit.infrastructure.catalog import FileCatalogAdapter
 
 if TYPE_CHECKING:
@@ -33,8 +39,8 @@ _BROWSER = {
 }
 _HOOK_ENTRY = {
     "type": "command",
-    "bash": "python3 ./scripts/guard.py",
-    "powershell": "python ./scripts/guard.py",
+    "bash": f"{_BASH_LAUNCHER}./scripts/guard.py",
+    "powershell": f"{_POWERSHELL_LAUNCHER}./scripts/guard.py",
     "timeoutSec": 10,
 }
 
@@ -117,7 +123,7 @@ def test_executables_stay_empty(source_root: Path) -> None:
 
 
 def test_hook_may_only_run_a_bundled_script(source_root: Path) -> None:
-    _ship_hook(source_root, _hook(bash="python3 ./scripts/missing.py"))
+    _ship_hook(source_root, _hook(bash=f"{_BASH_LAUNCHER}./scripts/missing.py"))
 
     assert "hooks.registration" in _codes(source_root)
 

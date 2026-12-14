@@ -18,8 +18,8 @@ and [v1 API documentation](https://learn.microsoft.com/azure/foundry/openai/api-
 
 ## Dependency and import boundary
 
-The runtime `ai` extra constraint is `openai>=2.54,<3`; the exact reviewed
-maintainer selection is `openai==2.54.0`. The SDK speaks the OpenAI wire
+The runtime `ai` extra constraint is `openai>=2.54,<4`; the exact reviewed
+maintainer selection is `openai==3.60.0`. The SDK speaks the OpenAI wire
 protocol only and pulls in no other cloud provider's SDK. Re-run the repository
 dependency audit (`task verify -- dependencies`) before changing these
 constraints or pins.
@@ -241,9 +241,11 @@ project, admin key and webhook secret that the SDK reads from `OPENAI_ORG_ID`,
 `OPENAI_PROJECT_ID`, `OPENAI_ADMIN_KEY` and `OPENAI_WEBHOOK_SECRET`. Because
 `OPENAI_CUSTOM_HEADERS` can override the authorization header, constructing an
 adapter while it is set raises `AIConfigurationError`. At `DEBUG`, the
-released SDK's `openai._base_client` logger records request options, including
-prompt messages (not keys or tokens; an offline test pins this). Keep the
-`openai`, `httpx` and `httpcore` loggers at `INFO` or higher in any environment
+`openai._base_client` logger of openai 2.x records request options, including
+prompt messages (not keys or tokens); openai 3.x no longer logs them, and an
+offline test pins both behaviors by installed major version. Keep the `openai`
+logger and the SDK's HTTP client loggers (`httpx` and `httpcore` under 2.x;
+`httpx2` and `httpcore2` under 3.x) at `INFO` or higher in any environment
 that handles real prompts; those host-controlled facilities are outside this
 library's logging boundary. Never enable exception-local-variable capture
 for inference frames.
@@ -311,15 +313,23 @@ behavior. Client wire tests do not run a LiteLLM proxy or prove its upstream
 translation. Qualify that separate hop with the reviewed proxy version, Azure
 deployment and representative evaluations before use.
 
-Inspected for openai 2.54.0:
+Inspected for openai 2.54.0 and 3.60.0:
 
-- [openai on PyPI](https://pypi.org/project/openai/2.54.0/) and the
+- [openai 2.54.0](https://pypi.org/project/openai/2.54.0/) and
+  [openai 3.60.0](https://pypi.org/project/openai/3.60.0/) on PyPI, and the
   [openai-python repository](https://github.com/openai/openai-python):
   `AsyncOpenAI(api_key=..., base_url=..., timeout=..., max_retries=...,
   default_query=...)` accepts `api_key: str | Callable[[], Awaitable[str]]`
   and awaits a callable before each request attempt; errors derive from
   `APIError`, with `APIStatusError` subclasses per HTTP status and
   `APITimeoutError` subclassing `APIConnectionError`.
+- [openai 3.0.0 release notes](https://github.com/openai/openai-python/releases/tag/v3.0.0):
+  the only breaking change makes HTTPX2 the default client and stops installing
+  `httpx`. The runtime passes no custom HTTP client, transport or configuration
+  object to the SDK, so it needs no migration; the `auth` extra still declares
+  its own `httpx` dependency. The offline wire tests inject an `httpx` client
+  with a mock transport, so they do not exercise the SDK's default HTTPX2
+  transport.
 
 Microsoft Learn, inspected on 2026-11-23:
 

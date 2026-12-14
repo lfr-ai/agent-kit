@@ -122,7 +122,7 @@ Hooks and MCP are delivered by APM, not copied by hand:
   APM writes `.mcp.json` and `.github/mcp.json`.
 - **Closed schemas.** `task verify -- source` rejects any hook or server outside the
   schema in [executables.py](../src/agent_kit/core/executables.py): hooks run only a
-  bundled `python ./scripts/<name>.py`; servers are `https` or loopback `http`
+  bundled `./scripts/<name>.py` through the fixed interpreter launcher; servers are `https` or loopback `http`
   without credentials, `bunx --bun pkg@x.y.z`, or `docker run -i --rm image@sha256:...`;
   names must appear in the policy allow list.
 - **Git scope.** Git is read-only for agents in every checkout, including this
@@ -163,14 +163,34 @@ Hooks and MCP are delivered by APM, not copied by hand:
   GitHub, GitLab and Azure DevOps MCP write tools are denied. See the [rule reference](../packages/shared/.apm/skills/kit-agent-runtime/references/guards.md).
   Database inspection still needs a read-only identity; regex matching is not a
   SQL parser. Installation is operator-only: this hook cannot prove an audit ran.
-- **Requirements.** Python 3.13 as `python3` (macOS, Linux, Copilot cloud agent)
-  or `python` (Windows). The registration names both a `bash` and a `powershell`
-  command because Copilot hosts read the key for their shell; the cloud agent
-  runs Linux and honors only `bash`.
+- **Requirements.** Python 3.13 on `PATH`. The registration names both a `bash`
+  and a `powershell` command because Copilot hosts read the key for their shell;
+  the cloud agent runs Linux and honors only `bash`. The bash launcher tries
+  `python3` then `python`, the PowerShell launcher `python.exe` then
+  `python3.exe`; each skips a pyenv-win shim or `WindowsApps` Store alias
+  and otherwise falls back to the bare name: a shim can outlast the hook timeout and the
+  Store alias exits 9009, and either one fails the closed hook and denies every
+  tool call. The PowerShell launcher also runs in Windows PowerShell 5.1, and the
+  bash launcher under a POSIX `sh` without `type -P`. PowerShell `-Command`
+  reports a failing launcher as exit 1, not 2, so blocking there rests on
+  Copilot denying any failure and on Claude's `onFailure: "block"`.
+- **Copilot reads Claude hooks.** Copilot hosts also load hooks from
+  `.claude/settings.json` (shown as "repo settings"), and a `command`-only entry
+  is copied to both shells. On Windows, PowerShell then fails to parse bash
+  syntax, so the hook errors and every tool call is denied. Every Claude guard
+  therefore carries its own `powershell` command: APM adds one for consumers,
+  and [native.py](../scripts/checks/native.py) requires one here. With both
+  Copilot and Claude targets the guard runs twice per Copilot tool call; each
+  run has its own timeout, and the duplicate is accepted over leaving either
+  host unguarded. The dependency runs one way only: the Copilot registrations
+  in `.github/hooks` never reference `.claude` or `CLAUDE_*`, so Copilot, and
+  the cloud agent that reads only `.github/hooks`, stay guarded without the
+  Claude file; a test runs the Copilot guard with no Claude variables set.
 - **Paths.** The commands use `./scripts/<name>.py`, relative to the hook file.
   APM rewrites that to the deployed hook directory for each host
   (`.github/hooks/scripts/<package>/` for Copilot) and to
-  `${CLAUDE_PROJECT_DIR}/.claude/hooks/<package>/` for Claude Code, so a
+  `"${CLAUDE_PROJECT_DIR}/.claude/hooks/<package>/"` (quoted, for paths with
+  spaces) or `$env:CLAUDE_PROJECT_DIR/.claude/hooks/<package>/` for Claude Code, so a
   command never depends on the session's working directory. The policy file
   sits beside the launcher, which passes it to the engine, and JSON assets are
   avoided in the script directory because Copilot's hook loader rejects JSON

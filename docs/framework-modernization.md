@@ -357,13 +357,13 @@ require shared middleware implementations.
 
 ### Versions, naming and directory layout
 
-Keep the existing Django 5.2 LTS series and raise its minimum patch to 5.2.19,
-the reviewed November 2026 security release. The maintainer test environment
-pins that patch exactly; generated applications use a bounded series range and
-their own committed lock. Django 5.2 remains in extended security support
-through April 2028. Django 6.1 is a separate upgrade candidate, not an
-automatically compatible replacement or a reason to add another Copier choice
-before its behavior is qualified.
+Generated applications keep the Django 5.2 LTS series with a minimum patch of
+5.2.19, the reviewed November 2026 security release; they use a bounded series
+range and their own committed lock. Django 5.2 remains in extended security
+support through April 2028. The maintainer test environment pins Django 6.1.3,
+a newer non-LTS series, so the starter's Django code is executed there and no
+toolkit lane executes 5.2 itself. Move generated applications to the next LTS
+series when it ships rather than adding another Copier choice.
 
 The toolkit's Python 3.13/3.14 matrix remains authoritative. A dependency's
 declared support for another Python version is not an executed toolkit matrix.
@@ -689,7 +689,7 @@ and [platform integration](platform-implementation.md) for existing limitations.
 
 | Area | Implemented and exercised |
 | --- | --- |
-| Django | Required Django 5.2.19 execution; hostile environment/dotenv isolation, safe diagnostics, configuration rejection, signing-app startup enforcement, native error/header handling and credential-context cleanup. Native feature-app migrations and requests were exercised with SQLite; PostgreSQL/identity boundaries used fakes. |
+| Django | Required Django execution (originally 5.2.19; the maintainer environment now pins 6.1.3, and no lane executes the 5.2 series generated applications use); hostile environment/dotenv isolation, safe diagnostics, configuration rejection, signing-app startup enforcement, native error/header handling and credential-context cleanup. Native feature-app migrations and requests were exercised with SQLite; PostgreSQL/identity boundaries used fakes. |
 | FastAPI runtime | Oversized decimal Content-Length no longer reaches an unsafe integer conversion. Rollback failure retains the primary exception, including cancellation; safe secondary error attribution survives JSON logging. |
 | SPA delivery | React joins local completion and frozen-lock CI gates for both APIs and frontend-only GitHub projects. Azure DevOps emits a separate pinned Bun pipeline. API delivery remains API-only. |
 | APM | Generated allowlists match the selected package/MCP closure. Manual policy recognizes nested starter/native identities. Real pinned-CLI policy checks reject unselected dependencies; narrow sessions do not acquire an implicit refactor-skill dependency. |

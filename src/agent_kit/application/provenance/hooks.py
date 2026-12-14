@@ -20,6 +20,8 @@ HOOK_SCRIPT: Final[re.Pattern[str]] = re.compile(
     r"(?:\.github/hooks/scripts|\.claude/hooks)/[^/]+/scripts/([^/]+)"
 )
 HOOK_REGISTRATION: Final[re.Pattern[str]] = re.compile(r"\.github/hooks/[^/]+\.json")
+# APM 0.35 relocates every ``./`` or ``.\`` path not preceded by ``.`` or ``$``.
+_RELATIVE_SCRIPT = re.compile(r"(?<![.$])\.[\\/]([^\s\"']+)")
 
 
 def check_hook_source(native_actual: dict[str, str], findings: list[Finding]) -> None:
@@ -84,16 +86,18 @@ def _hook_projections(
     entries = hooks.get("preToolUse") if is_json_object(hooks) else None
     copilot: list[JSONObject] = []
     claude: list[JSONObject] = []
+    copilot_root = f".github/hooks/scripts/{package}"
+    claude_root = f".claude/hooks/{package}"
     for entry in entries if isinstance(entries, list) else []:
         if not is_json_object(entry):
             continue
-        script = str(entry["bash"]).removeprefix("python3 ./")
-        base = f".claude/hooks/{package}/{script}"
+        bash = str(entry["bash"])
+        powershell = str(entry["powershell"])
         copilot.append(
             {
                 **entry,
-                "bash": f"python3 .github/hooks/scripts/{package}/{script}",
-                "powershell": f"python .github/hooks/scripts/{package}/{script}",
+                "bash": _relocate(bash, copilot_root),
+                "powershell": _relocate(powershell, copilot_root),
             }
         )
         claude.append(
@@ -102,8 +106,12 @@ def _hook_projections(
                 "hooks": [
                     {
                         "type": "command",
-                        "command": f'python3 "${{CLAUDE_PROJECT_DIR}}/{base}"',
-                        "powershell": f"python $env:CLAUDE_PROJECT_DIR/{base}",
+                        "command": _relocate(
+                            bash, f"${{CLAUDE_PROJECT_DIR}}/{claude_root}", quote='"'
+                        ),
+                        "powershell": _relocate(
+                            powershell, f"$env:CLAUDE_PROJECT_DIR/{claude_root}"
+                        ),
                         "timeout": entry["timeoutSec"],
                         **_failure_policy(entry),
                     }
@@ -111,6 +119,22 @@ def _hook_projections(
             }
         )
     return {"version": 1, "hooks": {"preToolUse": copilot}}, claude
+
+
+def _relocate(command: str, root: str, *, quote: str = "") -> str:
+    """Apply APM's relative-script rewrite to one authored launcher command.
+
+    Args:
+        command (str): Validated launcher whose ``./`` script path is relocated.
+        root (str): Native script directory that replaces the leading ``./``.
+        quote (str): Quote APM wraps around the relocated path, if any.
+
+    Returns:
+        str: The command with each relative script path moved beneath ``root``.
+    """
+    return _RELATIVE_SCRIPT.sub(
+        lambda match: f"{quote}{root}/{match.group(1)}{quote}", command
+    )
 
 
 def _failure_policy(entry: JSONObject) -> JSONObject:

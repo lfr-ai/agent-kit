@@ -171,9 +171,12 @@ flowchart TD
 
 ## Answer guard hook
 
-1. Copilot runs `uv run --locked --no-sync python -m scripts.answer_guard copilot`
-   before a `task_complete` call; Claude runs the `claude` form on `Stop`. Both
-   have a 10-second timeout.
+1. Copilot runs the stdlib-only `scripts/answer_guard.py copilot` before a
+   `task_complete` call, on `.venv` Python with `-I` and an isolated offline
+   `uv run --no-project` fallback, so a stale lock or slow environment check
+   cannot deny every completion. Claude runs
+   `uv run --locked --no-sync python -m scripts.answer_guard claude` on `Stop`,
+   where a launcher failure does not block. Both have a 30-second timeout.
 2. The adapter reads at most one million characters of JSON from standard input.
 3. A completion summary or last assistant message without the `tldr;` handoff,
    or one that points to an answer "above" or "below", gets a Copilot deny (flat

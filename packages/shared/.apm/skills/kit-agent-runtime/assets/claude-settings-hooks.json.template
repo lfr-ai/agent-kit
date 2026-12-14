@@ -6,15 +6,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3",
-            "args": [
-              "${CLAUDE_PROJECT_DIR}/.agents/hooks/tool_guard.py",
-              "hook",
-              "--runtime",
-              "claude",
-              "--policy",
-              "${CLAUDE_PROJECT_DIR}/.agents/hooks/tool_guard_policy.json"
-            ],
+            "command": "py=$(type -aP python3 python | grep -v -i -e pyenv-win -e /WindowsApps/ | head -n 1); [ -x \"$py\" ] || py=python3; \"$py\" \"${CLAUDE_PROJECT_DIR}/.agents/hooks/tool_guard.py\" hook --runtime auto --policy \"${CLAUDE_PROJECT_DIR}/.agents/hooks/tool_guard_policy.json\"",
+            "powershell": "$py = Get-Command python.exe, python3.exe -CommandType Application -ErrorAction Ignore | Where-Object Source -NotMatch 'pyenv-win|WindowsApps' | Select-Object -First 1 -ExpandProperty Source; if (-not $py) { $py = 'python' }; & $py \"$env:CLAUDE_PROJECT_DIR/.agents/hooks/tool_guard.py\" hook --runtime auto --policy \"$env:CLAUDE_PROJECT_DIR/.agents/hooks/tool_guard_policy.json\"",
             "timeout": 30,
             "onFailure": "block"
           }

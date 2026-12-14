@@ -12,28 +12,52 @@ _COMMAND = "uv run --locked --no-sync python scripts/session_context.py"
 _FEEDBACK_COMMAND = "uv run --locked --no-sync python -m scripts.edit_feedback"
 # The answer guard returns a turn whose final message lacks the full answer.
 _ANSWER_COMMAND = "uv run --locked --no-sync python -m scripts.answer_guard"
+_ANSWER_GUARD = "scripts/answer_guard.py"
 # The repository declares no APM packages, so it registers the shared git guard
 # itself; the launcher reads either host's payload and fails closed.
 _GIT_GUARD = "packages/shared/.apm/hooks/scripts/git_guard.py"
-# Every tool call pays this startup, so the stdlib-only guard runs on the project
-# interpreter directly; `uv run` adds seconds per call on synced or slow disks.
-# The `uv run` fallback keeps a fresh clone without .venv from blocking every call.
+# Blocking Copilot hooks deny the call when their launcher fails, so stdlib-only
+# guards run on the project interpreter directly: no lock check, no environment
+# sync and no seconds of `uv run` startup on synced or slow disks. The isolated
+# `uv run` fallback keeps a fresh clone without .venv from blocking every call.
 _GUARD_FALLBACK = "uv run --no-project --offline --no-config python -I"
-_GIT_GUARD_BASH = (
-    f"if [ -x .venv/bin/python ]; then .venv/bin/python -I {_GIT_GUARD}; "
-    f"else {_GUARD_FALLBACK} {_GIT_GUARD}; fi"
-)
-_GIT_GUARD_POWERSHELL = (
-    "if (Test-Path .venv/Scripts/python.exe) "
-    f"{{ .venv/Scripts/python.exe -I {_GIT_GUARD} }} "
-    f"else {{ {_GUARD_FALLBACK} {_GIT_GUARD} }}"
-)
+
+
+def _bash_launcher(script: str) -> str:
+    """Return the POSIX shell launcher for a stdlib-only blocking hook script."""
+    return (
+        f"if [ -x .venv/bin/python ]; then .venv/bin/python -I {script}; "
+        f"else {_GUARD_FALLBACK} {script}; fi"
+    )
+
+
+def _powershell_launcher(script: str) -> str:
+    """Return the PowerShell launcher for a stdlib-only blocking hook script."""
+    return (
+        "if (Test-Path .venv/Scripts/python.exe) "
+        f"{{ .venv/Scripts/python.exe -I {script} }} "
+        f"else {{ {_GUARD_FALLBACK} {script} }}"
+    )
+
+
+_GIT_GUARD_BASH = _bash_launcher(_GIT_GUARD)
+_GIT_GUARD_POWERSHELL = _powershell_launcher(_GIT_GUARD)
+_ANSWER_GUARD_BASH = _bash_launcher(f"{_ANSWER_GUARD} copilot")
+_ANSWER_GUARD_POWERSHELL = _powershell_launcher(f"{_ANSWER_GUARD} copilot")
 # A blocking Claude hook must not depend on the session's working directory.
 _CLAUDE_GIT_GUARD_COMMAND = (
     'py="$CLAUDE_PROJECT_DIR/.venv/Scripts/python.exe"; '
     '[ -x "$py" ] || py="$CLAUDE_PROJECT_DIR/.venv/bin/python"; '
     f'if [ -x "$py" ]; then "$py" -I "$CLAUDE_PROJECT_DIR/{_GIT_GUARD}"; '
     f'else {_GUARD_FALLBACK} "$CLAUDE_PROJECT_DIR/{_GIT_GUARD}"; fi'
+)
+# The Copilot harness also runs repository Claude hooks and copies a command-only
+# entry into its PowerShell slot on Windows, where the bash text cannot parse and
+# every tool call is denied as "hook errored".
+_CLAUDE_GIT_GUARD_POWERSHELL = (
+    '$py = "$env:CLAUDE_PROJECT_DIR/.venv/Scripts/python.exe"; '
+    f'if (Test-Path $py) {{ & $py -I "$env:CLAUDE_PROJECT_DIR/{_GIT_GUARD}" }} '
+    f'else {{ {_GUARD_FALLBACK} "$env:CLAUDE_PROJECT_DIR/{_GIT_GUARD}" }}'
 )
 # Autonomous Copilot modes render only this tool's summary as the final message.
 _COPILOT_COMPLETION_MATCHER = "task_complete"
@@ -375,7 +399,8 @@ def _copilot_hook_failures(root: Path) -> list[str]:
             "preToolUse": [
                 {
                     "matcher": _COPILOT_COMPLETION_MATCHER,
-                    "command": f"{_ANSWER_COMMAND} copilot",
+                    "bash": _ANSWER_GUARD_BASH,
+                    "powershell": _ANSWER_GUARD_POWERSHELL,
                     "timeoutSec": _HOOK_TIMEOUT_SECONDS,
                 }
             ]
@@ -444,6 +469,7 @@ def _claude_settings_failures(root: Path) -> list[str]:
                     {
                         "type": "command",
                         "command": _CLAUDE_GIT_GUARD_COMMAND,
+                        "powershell": _CLAUDE_GIT_GUARD_POWERSHELL,
                         "timeout": _HOOK_TIMEOUT_SECONDS,
                         "onFailure": "block",
                     }

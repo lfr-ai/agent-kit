@@ -85,14 +85,37 @@ installation directory, which is generated and may move.
   reads this location but requires `chat.useHooks` and a trusted workspace.
 - Claude Code: merge
   [claude-settings-hooks.json.template](../assets/claude-settings-hooks.json.template)
-  into `.claude/settings.json`. It uses exec form (`command` plus `args`) so paths
-  with spaces need no quoting, matches every tool with `*`, and sets
-  `onFailure: "block"`. Older Claude Code versions may not support `args` or
-  `onFailure`; check the installed version and use shell form with a quoted path if
-  needed. On Windows, `python3` may be `python` or `py -3`.
+  into `.claude/settings.json`. It uses shell form with quoted
+  `${CLAUDE_PROJECT_DIR}` paths, a separate `powershell` command spelling the
+  root as `$env:CLAUDE_PROJECT_DIR`, and `--runtime auto`, because Copilot hosts
+  run this file too (see the next items). Do not switch it to exec form
+  (`command` plus `args`): Copilot documents `args` only beside its own `exec`
+  field, so it may start the bare interpreter with the payload on stdin. The
+  template matches every tool with `*` and sets `onFailure: "block"` (Claude
+  Code 2.1.295 or later; older versions ignore it).
 - VS Code Local also reads `.claude/settings.json` only when `chat.useClaudeHooks`
-  is on, and then ignores matchers. Register the guard in one place per harness to
-  avoid running it twice.
+  is on, and then ignores matchers. Register an additional guard in one place per
+  harness to avoid running it twice.
+- The Copilot harness also runs `.claude/settings.json` hooks (shown as "repo
+  settings") and copies a `command`-only entry into both shells. On Windows,
+  PowerShell cannot parse bash syntax, the hook errors, and a blocking guard then
+  denies every tool call. Give each Claude guard its own `powershell` command.
+  A consumer with both Copilot and Claude targets therefore runs the delivered
+  Git guard twice per Copilot call; that cost is accepted so neither host is
+  left unguarded. No Copilot setting turns this off: `chat.useClaudeHooks`
+  applies only to the Local harness. The cloud agent reads only
+  `.github/hooks/*.json`, so keep a Copilot-native registration that never
+  references `.claude` or `CLAUDE_*`; deleting `.claude` must leave Copilot
+  guarded. Copilot sets `CLAUDE_PROJECT_DIR` for these hooks (Copilot CLI
+  1.0.114 changelog; observed in this repository's VS Code Copilot harness).
+  For the PascalCase `PreToolUse` event it sends `tool_name` and `tool_input`,
+  so `auto` writes the `hookSpecificOutput` shape, which that harness reads.
+  Copilot payloads also carry `timestamp`, which Claude Code's lack; non-guard
+  Claude hooks can exit 0 on it so Copilot does not act twice.
+- On Windows, a bare `python` can resolve to a pyenv-win shim that outlasts the
+  timeout or to the `WindowsApps` Store alias that exits 9009. Both templates
+  and the delivered `git-guard.json` therefore start with the same launcher,
+  which skips those and otherwise falls back to the bare name.
 
 The delivered Git guard is registered by APM from `git-guard.json`; these templates
 are for an additional consumer-owned policy. Activate them only with their own tests.
