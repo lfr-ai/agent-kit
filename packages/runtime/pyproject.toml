@@ -39,7 +39,7 @@ Issues = "https://github.com/lfr-ai/agent-kit/issues"
 ai = [
   "aiohttp>=3.14.4,<4",
   "azure-identity>=1.27.0,<2",
-  "openai>=2.54,<3",
+  "openai>=2.54,<4",
 ]
 auth = [
   "httpx>=0.28.1,<1",
