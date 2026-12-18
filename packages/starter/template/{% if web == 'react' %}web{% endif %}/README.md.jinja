@@ -13,8 +13,8 @@ bun run build    # Type check, then the production build in dist/.
 bun run format   # Applies Biome formatting and safe fixes.
 ```
 
-From the project root, `task web:install`, `task web:dev`, `task web:check` and
-`task web:build` run the same steps. Before `task setup` or local checks, run the
+From the project root, use `task web:dev` to start the server or `task web:check`
+to check the web app. Before `task setup` or local checks, run the
 first reviewed install and commit `web/bun.lock`. `bunfig.toml` pins exact
 versions and disables dependency install scripts.
 
@@ -22,7 +22,7 @@ versions and disables dependency install scripts.
 
 `task verify` includes `web:check` alongside the Python/APM checks, including
 when `service=none`. It does not install dependencies. `task ci` installs reviewed
-locks and includes `web:ci`, which uses `bun install --frozen-lockfile` before
+locks and includes `web:ci`, which uses `bun install --frozen-lockfile --ignore-scripts` before
 the same `bun run check`. Missing or stale locks fail rather than being updated.
 {%- if service == 'api' %}
 `task check` also includes `web:check`, for both FastAPI and Django.
@@ -31,8 +31,8 @@ the same `bun run check`. Missing or stale locks fail rather than being updated.
 CI calls `ci:python` for the Python/APM portion and the canonical Bun gate for
 the web portion, so Python-only runners do not need Bun. `ci:python` alone is
 not full validation of this project. The web gate checks formatting, lint,
-types and tests; it does not build or publish an artifact. Run `task web:build`
-separately before preparing a release.
+types and tests; it does not build or publish an artifact. Run `bun run build`
+in `web/` before preparing a release.
 {%- if ci == 'github' %}
 
 `.github/workflows/ci.yml` calls the reviewed toolkit's `delivery-bun-ci.yml`

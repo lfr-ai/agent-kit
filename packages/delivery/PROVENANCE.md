@@ -21,7 +21,7 @@ Adaptations: unique workflow names; corrected network/offline wording; explicit
 Terraform-test risk; generic comments; default preset leaves timezone to the
 consumer (Renovate defaults to UTC). No existing action SHA, installer checksum
 contract, approval rule, locked-install gate or permission gate was weakened.
-Catalog generation now includes inherited workflow permissions and only imported
+Catalog generation includes inherited workflow permissions and only imported
 entry points with explicit repository/package ownership and no package workflow
 copies. GitHub CI omits the upstream optional Codecov upload contract; callers
 own isolated OIDC upload jobs instead. Strict document parsing, shellcheck

@@ -23,11 +23,25 @@ tests/
 
 | Tier | Directory | Marker | Runs | Budget |
 | --- | --- | --- | --- | --- |
-| Unit | `tests/unit` | `unit` (applied by directory) | every save, pre-commit | milliseconds per test |
-| Property | `tests/property` | `property` | every change | about a second per test in the dev profile |
-| Contract | `tests/contract` | `unit` for fakes, `integration` for real adapters | every change / before merge | as its tier |
-| Integration | `tests/integration` | `integration` | before merge, CI | seconds |
+| Unit | `tests/unit` | `unit` (applied by directory) | inner loop, full gate | milliseconds per test |
+| Property | `tests/property` | `property` | inner loop (dev profile), full gate | about a second per test in the dev profile |
+| Contract | `tests/contract` | `unit` for fakes, `integration` for real adapters | as its tier | as its tier |
+| Integration | `tests/integration` | `integration` | full gate, CI | seconds |
 | End-to-end | `tests/e2e` | `e2e` | after deploy, scheduled | as needed; never destructive |
+
+## Stages
+
+Each check runs at the cheapest stage that still catches its defect:
+
+| Stage | Scope and budget | Tests |
+| --- | --- | --- |
+| Commit hook | staged files only, seconds: hygiene, secrets, lint, commit message | none |
+| Inner loop | the working tree, minutes; may apply fixes | unit and property, minus `slow` |
+| Full gate | read-only, every static check | every tier, including `slow`, with coverage |
+| CI only | OS and interpreter matrix, platform scans | the full gate on each target |
+
+Keep the full suite off commit hooks and add no pre-push hook: a hook that
+runs for minutes gets bypassed, and CI repeats the full gate anyway.
 
 Mirror the source package inside each tier only when the suite is large
 (`tests/unit/billing/test_invoice.py`); otherwise keep tiers flat. Tier
@@ -70,8 +84,11 @@ per-test rollback. Builders and fakes are in
 
 Register every marker in the pytest configuration with `--strict-markers`;
 apply tier markers by directory in the root `conftest.py` rather than by hand.
-Add `slow` for opt-in tests and `e2e` when that tier exists. Select with
-expressions (`-m "unit or property"`).
+Add `e2e` when that tier exists. Mark a test `slow` to keep it out of the inner
+loop only; the full gate still runs it, so it is never opt-in. State each
+marker's stage in its registered description. Select with expressions
+(`-m "(unit or property) and not slow"` for the inner loop; no `-m` for the
+full gate).
 
 ## Environments: tox or nox
 

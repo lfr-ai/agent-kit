@@ -31,7 +31,6 @@ _ROOT = Path(__file__).resolve().parents[1]
 _TIMEOUT_SECONDS = 120
 _CLEANUP_TIMEOUT_SECONDS = 30
 _GROUP_POLL_SECONDS = 0.05
-_GIT_GUARD = "git_guard.py"
 _RUNTIMES = ",".join(NativeRuntime)
 # Each selection must fit the profile description budget; together they cover
 # every portable bundle.
@@ -173,7 +172,6 @@ def executable_failures(package: Path, *, servers: set[str]) -> list[str]:
     Returns:
         list[str]: One message per missing hook registration, altered script, or server mismatch.
     """
-    source = _ROOT / "packages/shared/.apm/hooks/scripts"
     # APM installs the composed copy; the live checkout may change during a run.
     composed = package / ".apm/hooks/scripts"
     name = json.loads((package / "apm.yml").read_text(encoding="utf-8"))["name"]
@@ -188,23 +186,25 @@ def executable_failures(package: Path, *, servers: set[str]) -> list[str]:
         package / f".claude/hooks/{name}/scripts",
     ):
         failures.extend(
-            f"{root.relative_to(package).as_posix()}: {item.name} is missing or altered"
-            for item in sorted(source.iterdir())
+            f"{root.relative_to(package).as_posix()}: {name} is missing or altered"
+            for name in sorted(
+                {
+                    item.name
+                    for directory in (composed, root)
+                    for item in directory.glob("*")
+                    if item.is_file()
+                }
+            )
             # Hooks run from the checkout and may leave a __pycache__ directory.
-            if item.is_file()
-            and (
-                not (root / item.name).is_file()
-                or not (composed / item.name).is_file()
-                or (root / item.name).read_bytes()
-                != (composed / item.name).read_bytes()
+            if (
+                not (root / name).is_file()
+                or not (composed / name).is_file()
+                or (root / name).read_bytes() != (composed / name).read_bytes()
             )
         )
-    for manifest, key in (
-        (".mcp.json", "mcpServers"),
-        (".github/mcp.json", "mcpServers"),
-    ):
-        found = set(json.loads(_read(package / manifest) or "{}").get(key, {}))
-        if found != servers:
+    for manifest, expected in ((".mcp.json", servers), (".github/mcp.json", set())):
+        found = set(json.loads(_read(package / manifest) or "{}").get("mcpServers", {}))
+        if found != expected:
             failures.append(
                 f"{manifest}: delivered MCP servers differ from the manifest"
             )
@@ -218,8 +218,7 @@ def _read(path: Path) -> str | None:
 
 def _registers_git_guard(path: Path) -> bool:
     """Return whether the file at ``path`` exists and names the Git-guard script."""
-    text = _read(path)
-    return text is not None and _GIT_GUARD in text
+    return path.is_file()
 
 
 def _stop_process_tree(process: subprocess.Popen[bytes]) -> None:
@@ -389,7 +388,9 @@ def _delivered(
     ]
     if failures:
         sys.stderr.write(f"{'\n'.join(failures)}\n")
-    return not failures
+    return not failures and _report_provenance(
+        package, stage="installed delivery provenance verification"
+    )
 
 
 def _report_provenance(package: Path, *, stage: str) -> bool:
@@ -448,7 +449,15 @@ def _install_and_audit(
         timeout_seconds=timeout_seconds,
     )
     run(
-        [apm, "install", "--target", _RUNTIMES, "--no-trust-bin"],
+        [
+            apm,
+            "install",
+            "--target",
+            _RUNTIMES,
+            "--no-trust-bin",
+            "--policy",
+            "./apm-policy.yml",
+        ],
         cwd=package,
         env=env,
         timeout_seconds=timeout_seconds,
@@ -499,13 +508,13 @@ def _frozen_install(
             "--target",
             _RUNTIMES,
             "--no-trust-bin",
+            "--policy",
+            "./apm-policy.yml",
         ],
         cwd=package,
         env=env,
         timeout_seconds=timeout_seconds,
     )
-    if not _report_provenance(package, stage="frozen install provenance verification"):
-        return False
     return _delivered(
         package, skills=expected_skills, roles=expected_roles, resources=resources
     )

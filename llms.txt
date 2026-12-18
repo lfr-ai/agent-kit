@@ -17,7 +17,7 @@
 - [Compatibility](docs/compatibility.md): Runtime and APM limitations.
 - [Policy](docs/policy.md): Explicit governance and trust boundaries.
 - [Dependency security](docs/dependency-security.md): Audits, licenses, and agent install limits.
-- [Improve the kit](docs/feedback.md): User-level install, the change loop, and approval boundaries.
+- [Improve the kit](docs/feedback.md): Consumer adoption, the change loop, and approval boundaries.
 - [Sources](docs/sources.md): Research and provenance.
 - [Agentic development review](docs/agentic-development-review.md): Decisions,
   development loop, evidence levels and operator boundaries.
@@ -31,5 +31,5 @@
 - [Complete setup](docs/setup-completeness.md): Acceptance plan, consumer
   knowledge/gates, native certification, MCP adoption, migration and rollback.
 - [Capability review](docs/capability-review.md): Topic owners, original-capability
-  disposition and exclusions, remaining consumer verification.
+  disposition and exclusions, consumer verification.
 - [Technology coverage](.agents/agentic-setup/technology-coverage.md): Technologies mapped to instructions, skills and roles.

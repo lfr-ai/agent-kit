@@ -27,6 +27,17 @@
 A delta smaller than the minimum detectable difference, or with overlapping
 paired intervals, is reported as "no measurable change", not as an improvement.
 
+### Routing comparison (when applicable)
+
+Question version, confidence threshold, error weights, price basis and currency:
+
+| Policy | Route errors before / after threshold | Missed / unnecessary reviews | Tool violations | Task successes / cases | Total spend | Cost per success | p95 ms |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Direct baseline | n/a | | | | | | |
+| Manager | n/a | | | | | | |
+| Fixed fleet | n/a | | | | | | |
+| Routed | | | | | | | |
+
 ## Slices
 
 | Tag | Cases | Baseline | Candidate | Note |

@@ -35,8 +35,8 @@ the signal clears.
 erroring, saturated CPU, memory exhaustion, or slow. Fewer would miss one of
 those; more (per-status-code, replica-count or log-query rules) would mostly
 duplicate them and train people to ignore notifications. A "no replicas" alert
-is deliberately not included; [REFERENCE.md](REFERENCE.md) explains when to add
-one.
+is deliberately not included; [REFERENCE.md](REFERENCE.md#signals-and-defaults)
+explains why.
 
 **Why universal defaults work.** `CpuPercentage` and `MemoryPercentage` are
 relative to the app's own configured limits, so 85 % means the same for every
@@ -108,19 +108,13 @@ are skips, not live validation.
 
 Before adoption, rollback is removal of these sources and their test. After
 adoption, notifications already sent, alert history and the Teams workflow are
-not undone by a source revert. Reverting to the two-rule revision makes
-Terraform plan deletion of the CPU, memory and latency rules; incremental Bicep
-leaves them behind for explicit operator cleanup.
+not undone by a source revert. Removing a rule from source makes Terraform plan
+its deletion; incremental Bicep leaves it behind for explicit operator cleanup.
 Terraform includes a `moved` block from `azapi_resource.notify` to
-`azapi_resource.notify[0]`, preserving the owned group's identity when the new
-input stays omitted. Switching an already deployed stack to an existing group is
-an ownership change: Terraform plans removal of its old owned group; Bicep
+`azapi_resource.notify[0]`, which keeps the email-owned group's address.
+Switching a deployed stack from an owned group to an existing group is an
+ownership change: Terraform plans removal of the owned group; Bicep
 incremental deployment leaves it behind. Review that transition rather than
-assuming the same ID automatically transfers ownership.
-The legacy inline webhook input and the speculative Resource Health rule were
-removed. Existing pinned consumers keep their old implementation until a reviewed
-upgrade. Terraform will plan removal of the old health rule; incremental Bicep
-leaves it behind for explicit operator cleanup. Before upgrading an inline Teams
-group, move receiver ownership deliberately; do not let an apply silently remove
-the only working destination.
+assuming the same ID automatically transfers ownership. Move receiver ownership
+deliberately; do not let an apply silently remove the only working destination.
 See [operator gates, Teams setup, rollback and sources](REFERENCE.md).

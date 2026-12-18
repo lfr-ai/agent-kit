@@ -12,9 +12,9 @@
     "when": "!inDebugMode"
   },
   {
-    "key": "ctrl+k ctrl+alt+l",
+    "key": "ctrl+k ctrl+alt+c",
     "command": "workbench.action.tasks.runTask",
-    "args": "Lint"
+    "args": "Check"
   },
   {
     "key": "ctrl+k ctrl+alt+r",

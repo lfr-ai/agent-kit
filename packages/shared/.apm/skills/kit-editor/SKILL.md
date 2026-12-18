@@ -15,12 +15,17 @@ license: MIT
    [workspace settings](references/workspace-settings.md): commit only settings
    that change output or file visibility; personal preferences stay in user
    settings. Merge the [settings template](assets/settings.json.template) key
-   by key, never overwrite an existing file.
+   by key, never overwrite an existing file. For Copilot, apply and verify the
+   [question defaults](references/workspace-settings.md#adopt-the-copilot-question-defaults)
+   without changing approvals.
 3. Wire editor tasks as thin wrappers around Taskfile targets following
    [tasks and launch](references/tasks-and-launch.md). Start from the
    [workspace tasks template](assets/tasks.json.template); keep personal
    cross-repository shortcuts in [user tasks](assets/user-tasks.json.template).
    Without a Taskfile, use the Taskfile template from `kit-verify-change`.
+   Taskfile owns commands and ordering; VS Code owns labels and presentation.
+   Adapt only existing public targets and preserve the generated starter's
+   selected launchers.
 4. Run the [task wiring checker](assets/check_task_wiring.py) with `--tasks`
    and `--taskfile`; fix every finding before continuing.
 5. Add debug entry points from the [launch template](assets/launch.json.template)
@@ -56,8 +61,8 @@ license: MIT
 
 - Every committed setting is justified by shared output, visibility or tooling;
   no absolute path, credential, machine-scoped key or personal preference.
-- The wiring checker exits 0, and each editor task is `process` (or `shell`)
-  calling `task` with one declared target.
+- The wiring checker exits 0, and repository workflow launchers are `process`
+  tasks calling `task` with one declared target.
 - Default build and test groups are each assigned to at most one task.
 - Launch configurations reference no secrets, bind attach ports to loopback,
   and mirror a Taskfile target.

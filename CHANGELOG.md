@@ -48,7 +48,7 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Insights through a trace-only Azure Monitor exporter as the runtime
   managed identity; log export stays off so only sanitized console logs reach
   Log Analytics, and local runs import no Azure SDK.
-- **Azure bootstrap:** `task bootstrap:azure` produces an offline plan from
+- **Azure bootstrap:** `packages/delivery/scripts/bootstrap_azure.py` produces an offline plan from
   explicit tenant, subscription and reviewed OIDC claims. Operator-only apply
   verifies the target before creating an owned resource group, managed identity,
   federated credential and RG-scoped Reader assignment. Opt-in
@@ -136,7 +136,7 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   existing draft. Changelog entries remain manually curated.
 - **Verification:** template parsing, resource completeness, context budgets,
   Python conventions, architecture and native-delivery checks.
-  `task test:matrix` runs the isolated tox environments.
+  `uv run --locked --no-sync tox` runs the isolated tox environments.
 - **Edit feedback hook:** an advisory `PostToolUse` hook for Copilot and Claude
   returns ruff and convention findings for each edited Python file, so agents
   fix them in the same turn. It never blocks; `task verify` remains the gate.
@@ -188,7 +188,7 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Split CI identities (breaking):** deployment and image push use separate
   least-privilege identities everywhere. GitHub environments set
   `AZURE_DEPLOY_CLIENT_ID` and `AZURE_IMAGE_CLIENT_ID` (emitted by
-  `task bootstrap:azure -- --purpose deploy|image --emit github`) instead of
+  `bootstrap_azure.py --purpose deploy|image --emit github`) instead of
   `AZURE_CLIENT_ID`. Azure DevOps service connections default to
   `azure-deploy-<env>` and `azure-image-<env>`; the `serviceConnection`
   template parameter takes an `{environment}` pattern so organizations can apply

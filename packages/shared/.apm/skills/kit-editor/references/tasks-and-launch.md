@@ -6,16 +6,25 @@ verify. Editor tasks only give those targets a button and a keybinding. When an
 editor task embeds its own command line, CI and the editor drift apart and the
 editor silently runs a different gate.
 
+The Taskfile and its scripts define commands, prerequisites, ordering,
+environment and failures. Terminal users, CI and agents run `task <target>`.
+The VS Code task adapter defines labels, terminal presentation and the default
+build and test selections. Change behavior in the Taskfile or owning script,
+not in the launcher. Expose a useful subset of public targets rather than
+mirroring every target. A public target should combine steps or enforce
+meaningful defaults, prerequisites or safety checks. Leave standalone tool
+commands to their owning CLI and keep workflow-only helpers internal.
+
 ## The wrapper contract
 
 Every committed editor task that runs repository tooling should:
 
 1. Use `"type": "process"` and `"command": "task"` so no shell interprets the
-   arguments. Use `"shell"` only when the command genuinely needs shell syntax,
-   and then still call `task`.
-2. Pass exactly the Taskfile target as an argument, for example
-   `"args": ["verify"]`. Put flags and pass-through arguments in the Taskfile
-   target, not in the editor task.
+   arguments. Put shell logic in the Taskfile or its owning script.
+2. Pass the Taskfile target first, for example `"args": ["verify"]`.
+   An editor shortcut may select a documented mode with arguments after
+   `--`. Tool flags that define the workflow itself belong in the Taskfile
+   or its owning script, not in the editor task.
 3. Leave `options.cwd` unset; VS Code then runs the task from the workspace
    folder, where the Taskfile lives.
 4. Set the global `"problemMatcher": []` unless a task needs a matcher known
@@ -26,9 +35,15 @@ Every committed editor task that runs repository tooling should:
    task, so **Run Build Task** and **Run Test Task** are unambiguous.
 
 The [workspace tasks template](../assets/tasks.json.template) follows this
-contract for `verify`, `test`, `lint`, `typecheck`, `format` and `bootstrap`.
+contract for `verify`, `test`, `check` and `bootstrap`,
+plus the read-only `pr -- status` and the operator-only `pr` from the
+`kit-repository-setup` delivery helper.
 Rename or remove entries so each label names a target the consumer's Taskfile
-declares. Add `"detail"` so the Run Task picker explains each entry, and give an
+declares. Keep optional pull-request launchers only when the targets and
+helper are present in the reviewed installation. APM supplies these files
+as examples, not as active workspace configuration. Preserve Copier's
+selection-aware launchers when adding an entry. Add `"detail"` so the
+Run Task picker explains each entry, and give an
 interactive target (a commit prompt, for example) `"focus": true` so the
 terminal accepts input.
 
@@ -55,8 +70,9 @@ VS Code 1.144.1 schema and parser, not a live editor task execution.
 
 The templates share the empty matcher globally. User tasks also share
 `presentation.clear`; task-specific presentation fields merge with these defaults.
-The workspace template keeps presentation local because its silent tasks and
-dedicated terminals have different effective settings.
+The workspace template keeps presentation local because the read-only
+**PR: status** task uses the default shared terminal while the other tasks use
+dedicated, cleared panels.
 
 OS overrides apply to their own global or task definition first, then missing
 task properties inherit global values. An explicit task command overrides even
@@ -104,7 +120,10 @@ Behavior worth knowing:
 
 Run `--self-test` once after copying the checker, then wire it into the
 consumer's existing check runner (a Taskfile target or a pre-commit hook). It
-proves wiring, not that the targets succeed.
+proves target-name wiring, not that the targets succeed or all launchers
+follow the wrapper contract. Check for direct tool commands and editor-only
+overrides separately. The generic checker deliberately permits non-Task
+entries, while the toolkit's coverage gate requires thin process wrappers.
 
 Its output uses `path:line: message`, so a matcher can surface findings in the
 Problems panel when it runs as an editor task:
@@ -145,7 +164,7 @@ in `kit-verify-change` applies these conventions:
 
 **Tasks: Open User Tasks** creates a personal `tasks.json` that appears in
 every workspace. The [user tasks template](../assets/user-tasks.json.template)
-offers `Task: list targets`, `Task: verify` and `Task: test` for repositories
+offers `Task: verify` and `Task: test` for repositories
 that follow the same convention. User tasks must never assume a target exists:
 keep them to conventional names and expect them to fail cleanly in a
 repository without a Taskfile. They are personal and are not committed.

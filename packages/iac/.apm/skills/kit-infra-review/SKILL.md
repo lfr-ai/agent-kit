@@ -51,7 +51,7 @@ Azure change proposes self-hosted software, check
 8. Apply the [acceptance gates](references/acceptance-gates.md) and decide:
    accept, accept with conditions (never for destructive or access-widening
    gaps), or reject.
-9. Fill the [evidence record](assets/templates/infrastructure-evidence-template.md)
+9. Fill the [evidence record](assets/templates/infrastructure-evidence.md.template)
    and the [review report](assets/templates/review-report.md.template),
    including skipped checks with reasons.
 10. Hand apply, deploy, and rollback to the named operator with the evidence;

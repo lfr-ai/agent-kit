@@ -17,6 +17,8 @@ applyTo: "**/evals/**,**/evaluation/**"
   difference smaller than the minimum detectable difference.
 - Declare gating metrics, floors and regression tolerances before running; update baselines only by an explicit
   decision.
+- For routing, score the proposed label and final action separately. Track missed and unnecessary reviews, tool errors,
+  latency and total cost per success against a simpler baseline.
 - Keep evaluation reports content-free (metrics, ids, digests), and keep evaluation tests offline with fakes or
   recorded outputs.
 - Use the `kit-llm-evaluation` skill for datasets, judges, statistics, sweeps and gates.

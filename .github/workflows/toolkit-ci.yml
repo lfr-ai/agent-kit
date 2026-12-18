@@ -177,11 +177,11 @@ jobs:
           uv run --locked --no-sync cz check --rev-range "$commit_range"
       - name: Install locked JavaScript tooling without lifecycle scripts
         run: bun install --frozen-lockfile
-      - name: Linters, secrets, spelling and lockfile checks
+      - name: All-file hygiene, lint and security hooks
         env:
           # The branch-name hook guards local commits, not CI verification on main.
-          # The audit job and verify matrix already run the dependency hooks.
-          SKIP: no-commit-to-branch,uv-lock,dependency-audit,dependency-licenses
+          # Audit and verify already run the dependency and native checks.
+          SKIP: no-commit-to-branch,uv-lock,dependency-audit,dependency-licenses,native-contract
         run: uv run --locked pre-commit run --all-files --show-diff-on-failure
       # Repository-wide, so it runs in CI rather than on each commit; fails above
       # the `threshold` in .jscpd.json.

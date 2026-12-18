@@ -69,7 +69,7 @@ class ProvenanceService:
         )
         check_delivery_drift(delivery, native_actual, findings)
         check_hook_source(native_actual, findings)
-        check_hook_configuration(snapshot, findings)
+        check_hook_configuration(snapshot, findings, delivery=delivery)
         check_mcp_configuration(snapshot, findings)
         permitted = recorded.keys() | delivery.keys() | metadata_paths
         check_recorded_files(recorded, actual, permitted, findings)

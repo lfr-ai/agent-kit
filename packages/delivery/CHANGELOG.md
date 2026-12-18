@@ -15,7 +15,7 @@ starter that consumes it, following
   pin:
   - GitHub: set `AZURE_DEPLOY_CLIENT_ID` (replaces `AZURE_CLIENT_ID`) and
     `AZURE_IMAGE_CLIENT_ID` on each environment, for example from
-    `task bootstrap:azure -- --purpose deploy|image --emit github`.
+    `bootstrap_azure.py --purpose deploy|image --emit github`.
   - Azure DevOps: connections default to `azure-deploy-<env>` and
     `azure-image-<env>`. `serviceConnection` is now a pattern that must contain
     `{environment}` (for example `sc-billing-{environment}-deploy`); replace a

@@ -84,7 +84,7 @@ applies to the stack:
 - [Import graph tool](../assets/import_graph.py)
 - [Impact report template](../assets/impact-report.md.template)
 - [Import-linter contract template](../assets/importlinter.ini.template)
-- [Stage worksheet](../assets/templates/graph-stages-template.md)
+- [Stage worksheet](../assets/templates/graph-stages.md.template)
 
 ## Sources
 

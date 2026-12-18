@@ -29,11 +29,13 @@ xfail_strict = true
 empty_parameter_set_mark = fail_at_collect
 
 # Every tier is a registered marker; conftest.py applies them by directory.
+# Each description names the stage that runs it: the inner loop selects
+# -m "(unit or property) and not slow"; the full gate and CI run every marker.
 markers =
-    unit: fast and isolated; no network, no real services, filesystem only via tmp_path
-    property: property-based tests driven by Hypothesis
-    integration: exercises a real boundary (database, subprocess, HTTP server)
-    slow: takes more than about a second; skipped unless --run-slow is given
+    unit: fast and isolated; no network, no real services, filesystem only via tmp_path; inner loop and full gate
+    property: property-based tests driven by Hypothesis; inner loop (dev profile) and full gate
+    integration: exercises a real boundary (database, subprocess, HTTP server); full gate and CI, never the inner loop
+    slow: takes more than about a second; excluded from the inner loop only, still runs in the full gate
 
 # Warnings are errors in the project's own code. Add narrowly scoped ignores
 # for third-party warnings you cannot fix, with a reason and an owner, e.g.

@@ -5,8 +5,8 @@ read-only repository context. Matching definitions live in
 [Claude's project manifest](../.mcp.json) and
 [VS Code's workspace manifest](../.vscode/mcp.json). Review date: 2026-11-02;
 MCP specification revision 2026-07-28. Facts below come from the vendor
-sources listed at the end; no server was started or authenticated for this
-review.
+sources listed at the end; they are documentation facts, not observations from
+starting or authenticating a server.
 
 ## Defaults
 
@@ -20,15 +20,15 @@ only servers configured in this workspace.
 | `github` | `https://api.githubcopilot.com/mcp/` | http | OAuth handled by the host; uses the signed-in account's access | `X-MCP-Readonly: true`, toolsets limited to `repos,issues,pull_requests,actions`, `X-MCP-Lockdown: true` | issue and pull-request text is untrusted input; lockdown is a best-effort content filter, not a security boundary |
 
 GitHub's headers restrict its exposed tools; they do not replace account
-permissions or host authorization. VS Code MCP auto-start remains `never`;
-hosts can still require trust, explicit startup, or OAuth consent.
+permissions or host authorization. VS Code MCP auto-start is `never`;
+hosts can also require trust, explicit startup, or OAuth consent.
 
 ## Opt-in servers
 
 Every other server is delivered by an optional package or proposed below.
 Opt-in means the consumer installs the package, then reviews and starts the
 server in the host. None is configured in this workspace, because none is
-needed for the repository's current tools and each adds local execution,
+needed for the repository's own tools and each adds local execution,
 account access or external-service scope.
 
 | Server | Package | Command or endpoint | Transport | Authorization | Read-only mode | Risk |
@@ -102,27 +102,27 @@ queries. It is not ready for production use according to its own README.
 
 Ship it as a user-level template, not a bundle declaration: it needs a
 per-user configuration file that lists namespaces and credentials, which a
-checked-in manifest must not carry. The existing `temporal-docs` entry stays
+checked-in manifest must not carry. The `temporal-docs` entry is
 the default for documentation lookups.
 
 ### Considered and not proposed
 
 | Server | Why not |
 | --- | --- |
-| Sentry (official remote and stdio) | the documented stdio token needs write scopes and no read-only switch was found |
-| Datadog (official remote) | OAuth and toolset selection are documented, but no read-only mode was found in the reviewed pages; it is per site and not available for GovCloud |
+| Sentry (official remote and stdio) | the documented stdio token needs write scopes and the documentation names no read-only switch |
+| Datadog (official remote) | OAuth and toolset selection are documented, but the reviewed pages name no read-only mode; it is per site and not available for GovCloud |
 | `azure-devops` | organization-specific endpoint and identity |
 | `gitnexus` | [PolyForm Noncommercial 1.0.0](https://github.com/abhigyanpatwari/GitNexus) license and an operator-built local index; kept as an inactive opt-in editor template, off by default |
 | Database and Temporal-endpoint servers | need the consumer's own endpoint and credentials; use the [editor templates](../packages/shared/.apm/skills/kit-editor/references/mcp.md) |
 
-Sentry and Datadog may be added later, with an adoption review, once an
-official read-only mode is documented.
+Sentry and Datadog qualify for an adoption review only when their vendors
+document an official read-only mode.
 
 ## APM delivery
 
 Packages declare reviewed servers under `dependencies.mcp` in their `apm.yml`, and
-`apm install` writes them to each detected host (`.mcp.json`, `.github/mcp.json`,
-or the user-level files with `apm install -g`). Servers are declared in place
+`apm install` writes them to the project `.mcp.json` shared by Copilot CLI and
+Claude Code (or user-level files with `apm install -g`). Servers are declared in place
 (`registry: false`) with exact pins, because registry entries can move.
 
 | Package | Servers |
@@ -147,16 +147,16 @@ transitive self-defined servers unless the consumer passes
 Session compositions omit MCP.
 
 These manifests do not grant MCP tools to every generated agent role. The
-existing role allowlists remain scoped; a role should receive an MCP tool only
+role allowlists are scoped; a role should receive an MCP tool only
 when its task needs it and the host supports a reviewed per-role grant.
 
 ### Pin refresh candidates
 
-The declared pins predate newer releases found in the registries on 2026-11-24.
-They are not applied because a bump needs a manifest and digest review,
-and each pin check must still pass:
+The registries list releases newer than the declared pins (checked
+2026-11-24). A bump needs a manifest and digest review, and each pin check
+must pass:
 
-| Server | Declared | Newer release seen |
+| Server | Declared | Newer release (2026-11-24) |
 | --- | --- | --- |
 | `@azure/mcp` | 2.0.5 | stable 3.0.0 (a major release); the registry's `latest` tag points at a 4.0.0 beta, so never use an unpinned runner |
 | `@playwright/mcp` | 0.0.85 | 0.0.86 (inside the 14-day cooldown) |
@@ -189,7 +189,7 @@ source-package paths in `dependencies.allow`. The profile manifest declares the
 selected MCP configuration directly, so the consumer template relies on APM's
 default of disabled transitive trust; keep its `mcp.allow` list narrow. Both
 policies restrict transport to `http` and `stdio` and require `self_defined: allow`.
-Adding a server name still needs the review described above.
+Adding a server name needs the review described above.
 
 To add a server: declare it in the owning package, add its name to the shared
 list (all four places), review its pin and executables, and add a negative

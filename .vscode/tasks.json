@@ -4,43 +4,13 @@
   "tasks": [
     {
       "label": "Check",
-      "detail": "Fast inner loop: fix format and lint, then types, imports, fast unit and property tests; writes files (task check).",
+      "detail": "Fast inner loop: fix lint and format, then types, imports, fast unit and property tests; writes files (task check).",
       "type": "process",
       "command": "task",
       "args": ["check"],
       "presentation": {
         "panel": "dedicated",
         "clear": true
-      }
-    },
-    {
-      "label": "Lint",
-      "detail": "Ruff lint, read-only (task lint).",
-      "type": "process",
-      "command": "task",
-      "args": ["lint"],
-      "presentation": {
-        "reveal": "silent"
-      }
-    },
-    {
-      "label": "Format",
-      "detail": "Apply Ruff formatting and safe fixes; writes files (task format).",
-      "type": "process",
-      "command": "task",
-      "args": ["format"],
-      "presentation": {
-        "reveal": "silent"
-      }
-    },
-    {
-      "label": "Type check",
-      "detail": "ty over every Python root in ty.toml (task typecheck).",
-      "type": "process",
-      "command": "task",
-      "args": ["typecheck"],
-      "presentation": {
-        "reveal": "silent"
       }
     },
     {
@@ -53,24 +23,6 @@
         "kind": "test",
         "isDefault": true
       },
-      "presentation": {
-        "panel": "dedicated",
-        "clear": true
-      }
-    },
-    {
-      "label": "Test Python matrix (tox)",
-      "detail": "Run the locked tox environments sequentially (task test:matrix).",
-      "type": "process",
-      "command": "task",
-      "args": ["test:matrix"]
-    },
-    {
-      "label": "Pre-commit (all files)",
-      "detail": "Every pre-commit-stage hook on all files (task precommit).",
-      "type": "process",
-      "command": "task",
-      "args": ["precommit"],
       "presentation": {
         "panel": "dedicated",
         "clear": true
@@ -92,17 +44,6 @@
       }
     },
     {
-      "label": "APM smoke",
-      "detail": "Released APM CLI in disposable packages (task apm:smoke).",
-      "type": "process",
-      "command": "task",
-      "args": ["apm:smoke"],
-      "presentation": {
-        "panel": "dedicated",
-        "clear": true
-      }
-    },
-    {
       "label": "Bootstrap locked environment",
       "detail": "Audit the locks, install locked environments and hooks (task bootstrap).",
       "type": "process",
@@ -114,48 +55,23 @@
       }
     },
     {
-      "label": "Register agent-kit checkout (Windows)",
-      "detail": "Persist AGENT_KIT_DIR in the Windows user environment (task checkout:register).",
+      "label": "PR: status",
+      "detail": "Read-only delivery preflight: branch, local changes, pull request and checks (task pr -- status).",
       "type": "process",
       "command": "task",
-      "args": ["checkout:register"]
+      "args": ["pr", "--", "status"]
     },
     {
-      "label": "Commit (Conventional Commits)",
-      "detail": "Interactive commitizen prompt for the staged changes (task commit).",
+      "label": "PR: deliver (operator)",
+      "detail": "Resumable from any stage: commit, push, open, watch checks, coding-agent repair, squash merge, back to the base branch (task pr).",
       "type": "process",
       "command": "task",
-      "args": ["commit"],
+      "args": ["pr"],
       "presentation": {
         "focus": true,
         "panel": "dedicated",
         "clear": true
       }
-    },
-    {
-      "label": "Preview version and changelog",
-      "detail": "Read-only Commitizen preview (task version:preview).",
-      "type": "process",
-      "command": "task",
-      "args": ["version:preview"]
-    },
-    {
-      "label": "Prepare version (operator)",
-      "detail": "Confirmed version-file and lock update; no commit or tag (task version:prepare).",
-      "type": "process",
-      "command": "task",
-      "args": ["version:prepare"],
-      "presentation": {
-        "focus": true,
-        "panel": "dedicated"
-      }
-    },
-    {
-      "label": "Build release artifacts",
-      "detail": "Build and verify exact local release products without publishing (task release:build).",
-      "type": "process",
-      "command": "task",
-      "args": ["release:build"]
     }
   ]
 }

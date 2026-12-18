@@ -1,7 +1,7 @@
 # Edge hardening: rate limits, headers, and exposure
 
-Reviewed 2026-10-23; rate limiting section extended and re-verified
-2026-10-27 (product facts as of 2026-10).
+Reviewed 2026-10-23; rate limiting facts verified 2026-10-27 (product facts
+as of 2026-10).
 
 ## Rate limiting: edge or application
 
@@ -117,7 +117,7 @@ host (one cap for the whole site), so set `ipStrategy` for a per-client cap.
 
 ## Azure Front Door
 
-Added and verified 2026-11-06. Front Door is not
+Verified 2026-11-06. Front Door is not
 needed to expose a Container App or bind a custom domain: Container Apps
 ingress terminates TLS and binds custom domains with managed certificates.
 Add Front Door only for a stated need: an edge WAF on a public endpoint,

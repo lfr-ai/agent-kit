@@ -75,8 +75,8 @@ endpoint stays optional in every stage, since it needs an existing network and
 DNS zone before the first Terraform run.
 
 Diagnostic settings would need a workspace, which is usually created by the
-Terraform that depends on this account. Add them later from a separate,
-reviewed change once the workspace exists. Azure Activity Log still records
+Terraform that depends on this account. Add them in a separate reviewed change
+after the workspace exists. Azure Activity Log records
 control plane changes such as key settings and role assignments.
 
 ## Offline checks and pins
@@ -85,10 +85,10 @@ Checked tool pins: **Bicep 0.49.2** and **Terraform 1.17.2** (declared minimum *
 allows **Azure/azapi 2.x from 2.13.0**. API versions: `Microsoft.Storage` 2025-06-01,
 `Microsoft.Network` private endpoints 2025-01-01, role assignments 2022-04-01
 and locks 2020-05-01. `Microsoft.Storage` 2025-06-01
-was the newest version in the Bicep 0.39.26 type index. Bicep 0.49.2 and
+is the newest version in the Bicep 0.39.26 type index. Bicep 0.49.2 and
 Azure/azapi 2.13.0 both know 2025-08-01 and 2026-04-01, and the REST
-specifications publish newer versions. Adopt one in both sources in a later
-reviewed change.
+specifications publish newer versions. Adopting one is a reviewed change to
+both sources.
 
 The integration test relocates the exact source closure, then runs Bicep
 format, lint, `build`, and `build-params` for the dev and prod examples. It
@@ -115,8 +115,6 @@ incremental mode. Never switch Bicep/Terraform ownership by applying the other
 source; review import and state migration first.
 
 ## Sources
-
-Checked on 2026-11-11:
 
 - [azurerm backend](https://developer.hashicorp.com/terraform/language/backend/azurerm)
   (`use_azuread_auth`, OIDC, container-scoped `Storage Blob Data Contributor`)

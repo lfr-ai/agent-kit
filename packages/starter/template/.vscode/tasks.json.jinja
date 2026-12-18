@@ -1,0 +1,76 @@
+{
+  "version": "2.0.0",
+  "problemMatcher": [],
+  "tasks": [
+    {
+      "label": "Verify",
+      "detail": "Run the completion gate (task verify).",
+      "type": "process",
+      "command": "task",
+      "args": ["verify"],
+      "group": {"kind": "build", "isDefault": true},
+      "presentation": {"panel": "dedicated", "clear": true}
+    }
+{%- if service == 'api' %},
+    {
+      "label": "Check",
+      "detail": "Apply lint fixes and formatting, then check the application (task check).",
+      "type": "process",
+      "command": "task",
+      "args": ["check"]
+    },
+    {
+      "label": "Test",
+      "detail": "Run the Python application tests (task test).",
+      "type": "process",
+      "command": "task",
+      "args": ["test"],
+      "group": {"kind": "test", "isDefault": true},
+      "presentation": {"panel": "dedicated", "clear": true}
+    },
+    {
+      "label": "Start API",
+      "detail": "Run the local API; stop with Ctrl+C (task start).",
+      "type": "process",
+      "command": "task",
+      "args": ["start"],
+      "presentation": {"panel": "dedicated", "focus": true}
+    }
+{%- endif %}
+{%- if web == 'react' %},
+    {
+      "label": "Check web",
+      "detail": "Run web formatting checks, lint, types and tests (task web:check).",
+      "type": "process",
+      "command": "task",
+      "args": ["web:check"],
+      "presentation": {"panel": "dedicated", "clear": true}
+    },
+    {
+      "label": "Start web",
+      "detail": "Run the web development server; stop with Ctrl+C (task web:dev).",
+      "type": "process",
+      "command": "task",
+      "args": ["web:dev"],
+      "presentation": {"panel": "dedicated", "focus": true}
+    }
+{%- endif %}
+{%- if ci == 'github' %},
+    {
+      "label": "PR: status",
+      "detail": "Read-only delivery preflight: branch, local changes, pull request and checks (task pr -- status).",
+      "type": "process",
+      "command": "task",
+      "args": ["pr", "--", "status"]
+    },
+    {
+      "label": "PR: deliver (operator)",
+      "detail": "Resumable from any stage: commit, push, open, watch checks, coding-agent repair, squash merge, back to the base branch (task pr).",
+      "type": "process",
+      "command": "task",
+      "args": ["pr"],
+      "presentation": {"focus": true, "panel": "dedicated", "clear": true}
+    }
+{%- endif %}
+  ]
+}

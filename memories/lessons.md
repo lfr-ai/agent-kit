@@ -32,7 +32,7 @@ tests. Do not infer inventory changes from another checkout.
 
 Five instructions repeated the same bullets: three applied to `**/*.py`, two to every
 file. They are now `kit-backend` + `kit-python-conventions` (Python) and `kit-safety`
-(always-on). `tests/unit/repo_guards/test_context_budget.py` caps each profile at one always-on
+(always-on). `tests/guards/test_context_budget.py` caps each profile at one always-on
 instruction and two sharing a scope. Gotcha: a `:` inside a frontmatter
 `description` breaks the YAML; `task verify -- source` reports it.
 
@@ -41,7 +41,7 @@ instruction and two sharing a scope. Gotcha: a `:` inside a frontmatter
 `uv run --locked python -m scripts.checks.release` compares the archive with a fresh composition, so any change
 under `packages/` (even one instruction line) fails it until the owned
 `build/capabilities/*.zip` and its `build/release/` copy are removed and rebuilt
-with `task capabilities:build`. Evidence: `source archive: invalid content or license`
+with `task release:build`. Evidence: `source archive: invalid content or license`
 after a docstring-guidance edit; passed after rebuilding.
 
 ## Python docstrings use double-backtick inline literals
@@ -310,7 +310,7 @@ a 150-minute session deadline, and every CPU with 75 minutes in CI. Gotchas: an
 unreferenced `FileLock(...).acquire()` is
 garbage-collected and released, so keep the lock in a variable; pytest-cov
 erases `.coverage.*` before conftest hooks run, so the lock cannot protect
-coverage data. Evidence: `tests/unit/repo_guards/test_pytest_run_lock.py` and a
+coverage data. Evidence: `tests/guards/test_pytest_run_lock.py` and a
 held-lock run that printed `Waiting up to 1800 s` and started no workers until
 the holder exited.
 

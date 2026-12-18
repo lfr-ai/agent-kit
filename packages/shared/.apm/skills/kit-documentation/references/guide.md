@@ -18,7 +18,8 @@ Label illustrative commands that have not been exercised.
 - Commands match the locked version and do not silently require global state.
 - Defaults, errors and supported versions agree with implementation/tests.
 - The page distinguishes inspection, executed tests and live certification.
-- Old guidance made false by the change is removed or marked superseded.
+- Guidance made false by the change is removed or replaced with a link to the
+  owning page.
 
 ## Failure and recovery
 

@@ -83,7 +83,7 @@ platform-kit-runtime = { git = "https://github.com/lfr-ai/agent-kit", subdirecto
 {%- endif %}
 
 {%- else %}
-dev = [{{ pin('apm-cli') }}]
+dev = [{{ pin('apm-cli') }}{% if web == 'react' %}, {{ pin('go-task-bin') }}{% endif %}]
 
 [tool.uv]
 # The floor provides the preview `uv audit` the checks run; the cap keeps every machine on the tested uv minor.

@@ -92,7 +92,7 @@ and exercise matching/mismatched callback bindings, expiry, issuer/audience
 defense-in-depth, roles/scopes and verifier failure propagation. Re-run:
 
 ```powershell
-.venv/Scripts/python.exe -m pytest -q tests/unit/repo_guards/test_identity_resources.py
+.venv/Scripts/python.exe -m pytest -q tests/guards/test_identity_resources.py
 ```
 
 In the consumer, add real-library tests for wrong signature, disallowed

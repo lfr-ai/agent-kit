@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tomllib
 
+from copier import Settings
 import pytest
 from scripts.checks.conventions import CHECKER
 from tests.integration.starter.rendering import Renders
@@ -175,6 +176,54 @@ def test_executable_services_require_api(
 ) -> None:
     with pytest.raises(ValueError, match="requires service=api"):
         renders.shared(_answers(service="none", **{option: selection}))
+
+
+_AGENT_BASE = _answers(
+    framework="fastapi", ai_service="text", auth="entra-bearer", iac="none"
+)
+_AGENT_ANSWERS = {**_AGENT_BASE, "ai_agents": True}
+
+
+@pytest.mark.parametrize("enabled", [False, True], ids=["default", "enabled"])
+def test_ai_agents_are_opt_in_for_bearer_protected_text(
+    renders: Renders, enabled: bool
+) -> None:
+    project = renders.shared(_AGENT_ANSWERS if enabled else _AGENT_BASE)
+    saved = yaml.safe_load(
+        (project / ".copier-answers.yml").read_text(encoding="utf-8")
+    )
+    assert saved.get("ai_agents") is enabled
+    assert (project / "src/app/agents.py").is_file() is enabled
+
+
+@pytest.mark.parametrize(
+    ("answers", "requirement"),
+    [
+        # Avoid triggering the text or bearer validators before the agent option.
+        (_answers(service="none"), "service=api"),
+        (_answers(framework="django"), "framework=fastapi"),
+        ({**_AGENT_BASE, "ai_service": "none"}, "ai_service=text"),
+        ({**_AGENT_BASE, "auth": "none"}, "auth=entra-bearer"),
+        ({**_AGENT_BASE, "iac": "bicep"}, "iac=none"),
+        ({**_AGENT_BASE, "iac": "terraform"}, "iac=none"),
+    ],
+    ids=["no-api", "django", "no-text", "no-bearer", "bicep", "terraform"],
+)
+def test_ai_agents_reject_unsupported_renders(
+    renders: Renders, answers: dict[str, str], requirement: str
+) -> None:
+    with pytest.raises(ValueError, match=requirement):
+        renders.shared({**answers, "ai_agents": True})
+
+
+def test_ai_agents_cannot_bypass_iac_validation_as_a_hidden_default(
+    renders: Renders,
+) -> None:
+    with pytest.raises(ValueError, match="iac=none"):
+        renders.shared(
+            {**_AGENT_BASE, "iac": "bicep"},
+            settings=Settings(defaults={"ai_agents": True}),
+        )
 
 
 _SUPPORTED_STAGES = ("local", "dev", "test", "staging", "prod")
@@ -556,7 +605,9 @@ async def check():
                 ))
                 assert result.text == "answer"
                 assert result.usage.total_tokens == 3
+                assert not http.is_closed
             assert not hasattr(app.state, "text_generator")
+            assert http.is_closed, "Gateway client survived application shutdown"
     assert len(sent) == 1
 with asyncio.Runner() as runner:
     runner.get_loop()
@@ -570,6 +621,7 @@ with asyncio.Runner() as runner:
 
 _AI_ENTRA_LIFECYCLE_PROBE = """
 import asyncio, json, os, socket, time
+from contextlib import AsyncExitStack
 from unittest.mock import patch
 from azure.core.credentials import AccessToken
 from platform_kit_runtime.ai import AsyncTokenProvider
@@ -588,12 +640,13 @@ class Credential:
         return AccessToken(f"synthetic-token-{self.calls}", int(time.time()) + 60)
     async def close(self):
         events.append("credential.close")
-def generator(*, config, token_provider: AsyncTokenProvider):
+def generator(*, config, token_provider: AsyncTokenProvider, stack: AsyncExitStack):
     assert config.entra_authentication is True
     assert config.api_key is None
     events.append("generator.create")
     if os.environ.get("FAIL_STARTUP"):
         raise RuntimeError("synthetic startup failure")
+    stack.callback(events.append, "generator.close")
     return token_provider
 async def check():
     from app.main import app
@@ -633,7 +686,11 @@ def test_generated_ai_owns_explicit_renewable_credential_lifecycle(
     assert json.loads(result.stdout) == [
         "credential.create",
         "generator.create",
-        *([] if fail_startup else ["credential.token", "credential.token"]),
+        *(
+            []
+            if fail_startup
+            else ["credential.token", "credential.token", "generator.close"]
+        ),
         "credential.close",
     ]
 
@@ -1087,6 +1144,177 @@ def test_selected_services_use_runtime_factories_and_close_resources(
         assert events.count("redis.hit") == 6
 
 
+_DECISION_ENV = {
+    "APP_DECISION_ENDPOINT": "https://decision.invalid",
+    "APP_DECISION_DEPLOYMENT": "synthetic-router",
+    "APP_DECISION_THRESHOLD": "0.85",
+}
+_AGENT_ENV = {
+    **{
+        key: value for key, value in _FEATURE_ENV.items() if key.startswith("APP_AUTH_")
+    },
+    **_AI_ENTRA_ENV,
+    **_DECISION_ENV,
+}
+_INVALID_AGENT_SETTINGS = (
+    *((field, None) for field in _DECISION_ENV),
+    ("APP_DECISION_THRESHOLD", _SENSITIVE_MARKER),
+    ("APP_AI_MANAGED_IDENTITY_CLIENT_ID", None),
+    ("APP_AI_ENTRA_AUTHENTICATION", "false"),
+)
+
+
+def _agent_settings_error(field: str, value: str | None) -> _Probe:
+    environment = _AGENT_ENV.copy()
+    if value is None:
+        del environment[field]
+    else:
+        environment[field] = value
+    if field == "APP_AI_ENTRA_AUTHENTICATION":
+        # Valid key-based text settings must not authorize an agent deployment.
+        del environment["APP_AI_MANAGED_IDENTITY_CLIENT_ID"]
+        environment["APP_AI_API_KEY"] = _SENSITIVE_MARKER
+    return _probe(
+        f"""
+import traceback
+from app.settings import ConfigurationError, load_settings
+try:
+    load_settings()
+except ConfigurationError as error:
+    assert {field!r} in error.fields, error.fields
+    print(traceback.format_exc())
+else:
+    raise AssertionError("Agent settings accepted invalid {field}")
+""",
+        environment,
+    )
+
+
+@pytest.fixture(scope="module")
+def agent_probes(renders: Renders) -> dict[_Probe, subprocess.CompletedProcess[str]]:
+    return _run_batch(
+        renders.shared(_AGENT_ANSWERS),
+        (_agent_settings_error(*case) for case in _INVALID_AGENT_SETTINGS),
+    )
+
+
+@pytest.mark.parametrize(("field", "value"), _INVALID_AGENT_SETTINGS)
+def test_ai_agents_require_decision_settings_and_managed_identity(
+    agent_probes: dict[_Probe, subprocess.CompletedProcess[str]],
+    field: str,
+    value: str | None,
+) -> None:
+    result = _checked(agent_probes[_agent_settings_error(field, value)], field)
+    assert _SENSITIVE_MARKER not in result.stdout + result.stderr
+
+
+_AGENT_LIFECYCLE_PROBE = """
+import asyncio, os
+from contextlib import asynccontextmanager
+from unittest.mock import patch
+from fastapi import Request
+from httpx import ASGITransport, AsyncClient
+import pytest
+from platform_kit_runtime.identity import (
+    AuthenticationRequiredError, PermissionDeniedError, Principal,
+)
+
+def no_network(*args, **kwargs):
+    raise AssertionError("Agent startup or handler attempted network access")
+
+closed_clients = set()
+class Credential:
+    def __init__(self, *, client_id):
+        self.client_id = client_id
+    async def close(self):
+        closed_clients.add(self.client_id)
+
+class Validator:
+    async def validate(self, *, token, audience):
+        assert audience == os.environ["APP_AUTH_AUDIENCE"]
+        scopes = {
+            "role-only": {"access"},
+            "agent-only": {"Agent.Run"},
+            "authorized": {"access", "Agent.Run"},
+        }[token]
+        return Principal(
+            tenant_id="tenant", subject_id="subject", scopes=frozenset(scopes),
+            roles=frozenset({"Agent.Run"}) if token == "role-only" else frozenset(),
+        )
+
+@asynccontextmanager
+async def bearer(*, config):
+    yield Validator()
+
+async def check_handler(app):
+    from app.agents import handle_agent
+    from platform_kit_runtime.agents import AgentResult, AgentRoute
+    from platform_kit_runtime.ai import AIUsage
+
+    def request(token=None):
+        headers = [(b"authorization", f"Bearer {token}".encode())] if token else []
+        return Request({"type": "http", "app": app, "headers": headers})
+
+    expected = AgentResult(
+        route=AgentRoute.DIRECT, text="synthetic answer", tools=(),
+        usage=AIUsage(input_tokens=2, output_tokens=1, total_tokens=3),
+    )
+    prompts = []
+    class Runner:
+        async def run(self, *, prompt):
+            prompts.append(prompt)
+            return expected
+
+    with patch.object(app.state, "agent_runner", Runner()):
+        with pytest.raises(AuthenticationRequiredError):
+            await handle_agent(request(), prompt="anonymous")
+        await app.state.bearer_guard(request("role-only"))
+        for token in ("role-only", "agent-only"):
+            with pytest.raises(PermissionDeniedError):
+                await handle_agent(request(token), prompt="denied")
+        assert not prompts, "Denied requests reached the agent runner"
+        prompt = "Keep  this prompt intact."
+        with pytest.raises(TypeError):
+            await handle_agent(request("authorized"), prompt)
+        assert await handle_agent(request("authorized"), prompt=prompt) is expected
+        assert prompts == [prompt], prompts
+
+async def check():
+    from app.main import app
+    async with app.router.lifespan_context(app):
+        paths = set(app.openapi()["paths"])
+        assert paths == {"/health/live", "/health/ready", "/technical/identity"}, paths
+        async with AsyncClient(transport=ASGITransport(app=app),
+                               base_url="http://local.test") as client:
+            for path in ("/agent", "/agents", "/text"):
+                response = await client.post(path)
+                assert response.status_code == 404, (path, response.status_code)
+        assert callable(app.state.agent_runner.run)
+        await check_handler(app)
+    assert not hasattr(app.state, "agent_runner"), "Runner survived shutdown"
+    assert closed_clients == {os.environ["APP_AI_MANAGED_IDENTITY_CLIENT_ID"]}
+
+with asyncio.Runner() as loop:
+    loop.get_loop()
+    with patch("socket.socket.connect", no_network), \\
+         patch("socket.getaddrinfo", no_network), \\
+         patch("azure.identity.aio.ManagedIdentityCredential", Credential), \\
+         patch("azure.identity.aio.DefaultAzureCredential", side_effect=AssertionError), \\
+         patch("platform_kit_runtime.identity.open_entra_bearer", bearer):
+        loop.run(check())
+"""
+
+
+def test_ai_agents_start_offline_and_only_run_for_scoped_internal_requests(
+    renders: Renders,
+) -> None:
+    _run(
+        project=renders.shared(_AGENT_ANSWERS),
+        code=_AGENT_LIFECYCLE_PROBE,
+        **_AGENT_ENV,
+    )
+
+
 def test_redis_requires_an_explicit_policy(renders: Renders) -> None:
     project = renders.shared(_answers(cache="redis"))
     result = _run(
@@ -1106,13 +1334,18 @@ else:
     assert "Invalid APP_" in json.loads(result.stdout)
 
 
-@pytest.mark.parametrize("iac", ["none", "bicep", "terraform"])
+@pytest.mark.parametrize(
+    ("iac", "agents"),
+    [("none", False), ("bicep", False), ("terraform", False), ("none", True)],
+    ids=["none", "bicep", "terraform", "agents"],
+)
 def test_full_generated_service_passes_its_own_checks_offline(
-    renders: Renders, tmp_path: Path, iac: str
+    renders: Renders, tmp_path: Path, iac: str, agents: bool
 ) -> None:
     deployable = {"cache": "none", "telemetry": "application-insights"}
     options = {**_OPTIONS, **(deployable if iac != "none" else {})}
-    project = renders.copy(_answers(iac=iac, **options), tmp_path / "app")
+    answers = {**_answers(iac=iac, **options), "ai_agents": agents}
+    project = renders.copy(answers, tmp_path / "app")
     environment = {
         **{
             key: value

@@ -2,7 +2,7 @@
 
 ## Readiness
 
-The initial 0.1.x line remains early-adoption. Do not mark it stable because
+The 0.1.x line is early-adoption. Do not mark it stable because
 metadata tests pass; native-session compatibility needs separate evidence.
 GitHub workflow execution, protected reviewers, and attestation availability
 cannot be validated solely from the local files.
@@ -23,8 +23,8 @@ For the first release:
 1. Review the complete staged and unstaged changes on a release branch.
    Check publication contacts, synthetic fixtures, licenses and Git history
    for private data; checking only today's worktree does not clear history.
-2. Resolve the [Copier license decision](dependency-security.md#copier-development-tool).
-   Do not skip its gate or label a failed release build as approved.
+2. Check that the [Copier license exception](dependency-security.md#copier-development-tool)
+   is still within its expiry date. Do not skip its gate or label a failed release build as approved.
 3. Keep the existing `0.1.0` version if that is the intended first version.
    `version:prepare` calculates a *new* version; it is not required merely to
    publish an already prepared version. Review every versioned manifest and
@@ -35,7 +35,7 @@ For the first release:
    protections. The current draft-publishing job is public-repository-only;
    private repositories need a reviewed workflow and plan-specific protections.
 6. The operator merges the reviewed source and creates/pushes the approved
-   version tag. This triggers the existing release workflow; it does not deploy
+   version tag. This triggers the release workflow; it does not deploy
    applications. Wait for verification and the protected environment approval.
 7. Review the resulting draft prerelease, source commit, checksums and
    attestations. Run the `gh attestation verify` commands in "Verify artifacts"
@@ -60,7 +60,7 @@ Use the Task entry points rather than reconstructing flags:
 | --- | --- | --- |
 | Preview next version and commit-derived notes | `task version:preview` | Nothing |
 | Prepare versions from Conventional Commits | `task version:prepare` | Version metadata and `uv.lock`, after confirmation |
-| Build and verify exact local release products | `task release:build` | Two wheels, two sdists, source ZIP, checksums and staging |
+| Build and verify exact local release products | `task release:build` | Two wheels, two sdists, capability ZIP, checksums and staging |
 | Publish a reviewed workflow-created draft | `task release:publish TAG=v0.1.0` | Remote release visibility, after confirmation |
 
 `version:prepare` requires clean tracked changes. Run it on an operator-created
@@ -175,7 +175,7 @@ For public repositories, it creates build-provenance attestations and a **draft
 prerelease**, never an automatic stable publication. The GitHub CLI uses only
 the job-scoped token, not a developer's authenticated profile.
 No PyPI publishing or persistent credential is configured.
-The independently built runtime is now included in the checked artifact set.
+The checked artifact set includes the independently built runtime.
 This does not configure runtime PyPI publication or make the maintainer package
 a public Python product.
 

@@ -163,8 +163,7 @@ def test_bicep_format_lint_and_examples(relocated: Path) -> None:
     iac.build_examples(folder, _run)
 
 
-def test_bicep_server_admin_and_database(relocated: Path) -> None:
-    resources = json.loads(iac.build_bicep(relocated / "bicep", _run))["resources"]
+def _assert_bicep_server_admin_and_database(resources: dict) -> None:
     assert set(resources) == {
         "server",
         "requireSecureTransport",
@@ -237,9 +236,12 @@ def test_bicep_server_admin_and_database(relocated: Path) -> None:
     assert "allowedExtensions" in rules["dependsOn"]
 
 
-def test_bicep_network_operations_and_contract(relocated: Path) -> None:
+def test_compiled_bicep_preserves_database_and_network_contract(
+    relocated: Path,
+) -> None:
     template = json.loads(iac.build_bicep(relocated / "bicep", _run))
     resources = template["resources"]
+    _assert_bicep_server_admin_and_database(resources)
     guards.assert_endpoint_group(resources["endpoint"], "postgresqlServer")
     guards.assert_optional_endpoint(resources)
     guards.assert_diagnostics(

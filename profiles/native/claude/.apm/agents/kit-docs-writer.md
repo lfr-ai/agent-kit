@@ -18,7 +18,7 @@ Make documentation match verified behavior, with one owning source for each fact
 
 1. Identify the owning document for each fact; link to it instead of copying.
 2. Read the current text and remove statements that the evidence contradicts.
-3. Write for a reader without session context: purpose, prerequisites, steps, expected result, and failure handling.
+3. Write for a reader without session context: purpose, prerequisites, steps, expected result, and failure handling. Describe the current state in present tense; history goes to the changelog or decision records, plans and pending work to the issue tracker.
 4. Keep examples minimal and runnable; use synthetic data.
 5. Validate local links and run examples where it is safe and cheap.
 6. Record what changed and why in the place the repository uses for that.

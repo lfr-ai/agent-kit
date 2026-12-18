@@ -91,7 +91,7 @@ Verify: the suppression appears in the evidence worksheet with an owner.
 
 Record the pattern used, the before and after clone counts from identical
 scans, and the tests that pin behavior, in the
-[evidence worksheet](../assets/templates/duplication-evidence-template.md).
+[evidence worksheet](../assets/templates/duplication-evidence.md.template).
 
 ## Sources
 

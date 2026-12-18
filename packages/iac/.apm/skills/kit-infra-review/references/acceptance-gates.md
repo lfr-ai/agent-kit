@@ -2,7 +2,7 @@
 
 Use this matrix to decide whether a change is ready for the operator. A gate
 is met only with evidence recorded in the
-[evidence record](../assets/templates/infrastructure-evidence-template.md).
+[evidence record](../assets/templates/infrastructure-evidence.md.template).
 
 ## Universal gates
 

@@ -5,7 +5,9 @@
 [`scripts/verify.py`](../scripts/verify.py) owns the check sequence.
 [Taskfile.yml](../Taskfile.yml) and CI invoke it without sync, formatting or output
 refresh. After [bootstrap](devtools.md#entry-points), run `task verify`, or
-`task verify -- docs` for local documentation links. A failed gate stops the run;
+`task verify -- docs` for local documentation links. A failed lock check stops
+the run; the static gates all finish and print a summary, and any static
+failure skips the tests;
 fix its owning source and rerun. Pre-commit supplements, not replaces, CI.
 
 GitHub loads workflows only from the flat `.github/workflows` directory, so a
@@ -14,7 +16,8 @@ purpose prefix groups them: `toolkit-*` (this repository's CI and release),
 
 [CI](../.github/workflows/toolkit-ci.yml) requires the
 [dependency audit](../.github/workflows/security-dependency-audit.yml) before installs.
-Then `verify` (gate plus packaging), `precommit` (all hooks on Ubuntu) and
+Then `verify` (gate plus packaging), `precommit` (the [all-file hook sweep](devtools.md#hooks-and-runtimes)
+on Ubuntu) and
 `smoke` run in parallel. Verify/smoke use Ubuntu/Windows and Python 3.13/3.14;
 the coverage-upload job follows verify. The audit also runs daily.
 
@@ -45,7 +48,7 @@ owns its minimum, and [tox.ini](../tox.ini) reuses the installed uv.
 | Version pins | Exact tool pins, frozen hook commits, image and feature digests, no package runners or unlocked installs |
 | Dependency vulnerabilities | Explicit network gate: hashed lock audit and wheel-only installs before syncing; required in CI and scheduled daily |
 | Release products | Exact artifact inventory, version/license alignment, independent source composition, checksums |
-| Unit/property tests | Synthetic profile, collision, path, provenance, and process boundaries |
+| Test tiers | Unit and property tests, repository guards, and integration tests, including `slow`, with branch coverage |
 | Architecture | Declarative inward import contracts |
 | Documentation | Approved root artifacts, source entry files and local links, excluding consumer templates |
 | Actual APM | [Smoke selections](../scripts/apm_smoke.py) install selected source-package closures in disposable consumer projects, compile both targets, compare selected resources and replay the lock; it does not verify a published profile meta-package |
@@ -76,12 +79,9 @@ credentials, global setup changes, consumer projects or external resources.
 
 ## Research output hygiene
 
-Research commands previously downloaded pages to relative filenames, so their
-output landed in the checkout root. The documentation scanner compounded this
-by skipping unknown root documents rather than rejecting them.
-
-The existing `docs` gate now rejects unapproved root document/data/configuration
-artifacts, including untracked files. Its explicit project-owned names preserve
+A download to a relative filename lands in the checkout root. The `docs` gate
+rejects unapproved root document/data/configuration artifacts, including
+untracked files. Its explicit project-owned names preserve
 canonical documentation, tool configuration and native MCP metadata. It runs in
 `task verify` and CI; it never deletes files. Nested authored
 documentation and sites remain supported.
@@ -127,7 +127,7 @@ updating ZIP hashes cannot legitimize edits. Packaged-text changes make old
 `build/` archives stale (`source archive: invalid content or license`).
 The builder refuses overwrite: move/delete only identified stale archives in
 `build/capabilities/*.zip` and `build/release/*.zip`, then run
-`task capabilities:build -- --profile fullstack --feature iac`, then
+`uv run --locked --no-sync python scripts/build_capabilities.py --profile fullstack --feature iac`, then
 `uv run --locked python -m scripts.checks.release --tag <tag>`.
 The live-verified coverage baseline fingerprints identity keys, rejecting
 equal-count name substitutions.

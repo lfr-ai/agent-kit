@@ -5,8 +5,8 @@ module that imports it. The factory targets the Azure OpenAI v1 endpoint
 (``https://<resource>.openai.azure.com/openai/v1/`` or
 ``https://<resource>.services.ai.azure.com/openai/v1/``), only for deployments
 documented to support that API. Claude uses a different API. The injected
-adapter also accepts an operator-owned gateway's ``/v1`` client; the historical
-``AzureOpenAIChatClient`` name is retained for compatibility, not URL validation.
+adapter also accepts an operator-owned gateway's ``/v1`` client; the
+``AzureOpenAIChatClient`` name does not imply URL validation.
 It resolves model aliases
 to deployments, disables SDK retries (retries belong to ``ResilientChatClient`` so
 budgets and deadlines stay visible), and maps SDK exceptions to the port's typed

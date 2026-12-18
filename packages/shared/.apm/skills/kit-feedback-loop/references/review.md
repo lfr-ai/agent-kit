@@ -44,10 +44,11 @@ not in invented certainty.
 
 ## Depth and independent review
 
-Start with the existing deterministic checks and one focused reviewer.
-The authorized coordinator can assign additional specialists when distinct
-risks require substantial separate context: identity/inputs, architecture,
-delivery, or a complex independent subsystem. Do not fan out by default.
+Start with the existing deterministic checks. A small change gets one focused
+reviewer. For a large diff, audit or cleanup, the coordinator runs the
+multi-lens review fleet in `kit-subagent-delivery` in parallel without asking,
+adding specialists for distinct risks: identity/inputs, architecture, delivery,
+or a complex independent subsystem.
 
 Supply each reviewer the patch, intent, relevant contracts and check evidence.
 Let specialists form their own conclusions before consolidating reports.

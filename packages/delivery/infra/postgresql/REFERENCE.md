@@ -15,7 +15,7 @@ disabled defaults.
 Declared on purpose:
 
 - `version: '18'`: the newest GA major version. Check extension support before
-  adoption: some extensions aren't available on PostgreSQL 18 yet.
+  adoption: some extensions aren't available on PostgreSQL 18.
 - `authConfig`: Entra ID authentication is turned on and password
   authentication, which is on by default, is turned off. No administrator login
   or password is ever sent.
@@ -126,8 +126,8 @@ allows **Azure/azapi 2.x from 2.13.0**. API versions: `Microsoft.DBforPostgreSQL
 2025-08-01, `Microsoft.Network` 2025-01-01, locks 2020-05-01 and
 `Microsoft.Insights/diagnosticSettings` 2021-05-01-preview (the version AVM and
 the sibling compositions use). These are the newest GA versions in the Bicep
-0.39.26 type index. A newer GA PostgreSQL API exists but is not yet in that index.
-Adopt it as a separate reviewed change with a matching Bicep upgrade. No
+0.39.26 type index. A newer GA PostgreSQL API exists outside that index;
+adopting it is a separate reviewed change with a matching Bicep upgrade. No
 external modules, restore or provider download.
 
 The integration test relocates the exact source closure, then runs Bicep

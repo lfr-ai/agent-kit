@@ -10,6 +10,15 @@ bundles one by one: they install a generated profile from
 
 Each bundle is an APM package named `agent-kit-<directory>`.
 
+Every catalog profile includes `shared`, which owns the
+[question and decision policy](shared/.apm/skills/kit-agent-runtime/references/user-interaction.md)
+for all bundles. Workers escalate questions to the main conversation; automatic
+"user unavailable" replies never count as a decision or approval. Delegation and
+parallel execution of independent workers are decided by the coordinator, never
+asked. Consumers
+update their pinned profile through APM to receive source changes. The portable
+editor template is opt-in, not automatically merged into consumer settings.
+
 | Package | Description |
 | --- | --- |
 | [`shared`](shared/apm.yml) | Core agent guidance for planning, testing, documentation, security and verification. |

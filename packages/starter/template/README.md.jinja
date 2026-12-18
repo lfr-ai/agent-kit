@@ -6,16 +6,76 @@ guidance and, with React, the optional MSAL browser integration. Browser sign-in
 does not implement backend authorization. Nothing is installed or provisioned
 by Copier. Prerequisites: Python 3.13+, uv 0.12/0.13, Git and Task.
 
+## Terminal workflows and VS Code launchers
+
+Run `task` to list the workflows defined in `Taskfile.yml`. That file owns the
+commands, prerequisites and ordering. The `.vscode/tasks.json` file supplies
+labels and terminal presentation only. In VS Code, **Tasks: Run Task** runs
+those same targets; **Run Build Task** calls `task verify` after project setup.
+{%- if service == 'api' %}
+**Run Test Task** calls `task test`; **Check** applies lint and formatting
+fixes before checking the application. **Start API** runs the local API.
+{%- endif %}
+{%- if web == 'react' %}
+**Check web** and **Start web** call the matching `web:*` targets.
+Run a standalone production build with `bun run build` in `web/`.
+{%- endif %}
+
+Servers start only when requested. Stop them with Ctrl+C. Debug configurations
+are separate: the debugger starts or attaches to a process, not a workflow.
+{%- if 'copilot' in agent_provider %}
+
+`task verify` checks the committed VS Code Copilot defaults: set `mode` to
+`interactive` inside `chat.defaultConfiguration` and set `chat.autoReply` to
+`false`. When resolving a Copier update, keep other settings and existing
+`approvals`; do not replace the file. The checker reads strict JSON. To adopt a
+multi-root workspace, place the defaults inside its `settings` object and
+pass the `.code-workspace` path to `scripts/check_chat_settings.py` in verification.
+These settings do not switch a running Autopilot chat; test a new Agent-mode chat
+with a harmless question. APM does not rewrite workspace settings.
+{%- endif %}
+
+## Setup and verification
+{%- if web == 'react' %}
+
+Run `bun install` in `web/` before `task setup` so setup can verify the web app.
+{%- endif %}
+
 1. Review `apm.yml` and `apm-policy.yml`. The selected profile must exist in the
    reviewed toolkit release; unpublished coordinates cannot be installed.
-2. Run `task setup` when you want agent capabilities. It installs the pinned APM
-   CLI and profile, compiles {{ agent_provider | join(' and ') }}, and audits them.
-3. Review installed files and commit `uv.lock`, `apm.lock.yaml` and the Copier
-   answers. Never edit generated capabilities or lockfile hashes by hand.
-4. Run `task verify` locally. CI runs `task ci` from committed locks; it ends
+2. For agent capabilities, run `task setup`. It installs the pinned APM CLI
+   and profile, compiles for {{ agent_provider | join(' and ') }}, then runs `task verify`
+   (including policy and audit checks). The root `apm.yml` starts with
+   `executables: {}`, so unapproved hooks and MCP servers stay pending.
+   - Run `uv run --locked --no-sync apm approve --pending` and review each
+     listed package's hooks and MCP definitions.
+   - Only after explicit operator approval, run
+     `uv run --locked --no-sync apm approve <package>` with the exact package
+     identity from that list. Leave other packages pending.
+   - Approval updates `apm.yml` without deploying executables. Rerun `task setup`
+     after approvals to reinstall, compile and audit. Verify that approved hooks
+     run in each selected host; a passing audit does not prove activation.
+3. Review installed files and commit `apm.yml`, `uv.lock`, `apm.lock.yaml` and
+   the Copier answers. Never edit generated capabilities or lockfile hashes by hand.
+4. Run `task verify` to recheck without reinstalling. CI runs `task ci` from
+   committed locks;
+   {% if web == 'react' %}its Python step `task ci:python` ends{% else %}it ends{% endif %}
    with `task duplication`, which runs jscpd from a digest-pinned container
    image and fails when duplicated lines exceed the `threshold` in `.jscpd.json`.
    It scans the whole repository, so it runs in CI rather than as a commit hook.
+{%- if ci == 'github' %}
+5. After `task setup`, check a branch with the read-only `task pr -- status`, then
+   deliver it with one command, `task pr -- --message "fix(scope): summary"
+   `: it commits only staged changes with hooks, pushes, opens the pull request, waits for
+   the checks, opens a supervised coding-agent repair session on failures and
+   offers a squash merge, asking before every commit and remote change, then,
+   unless `--keep-branch` or `--auto` is given, deletes the branch and switches
+   back to the base branch. Started on the base branch, it first moves the
+   staged work to a topic branch. Review and stage any fixes yourself before
+   continuing or rerunning. Agents are
+   denied `task pr` except the read-only `task pr -- status`; it needs the
+   GitHub CLI and an interactive terminal.
+{%- endif %}
 
 Keep the checkout outside OneDrive, Dropbox, iCloud Drive and other sync roots.
 Setup and development tasks run the read-only `scripts/check_workspace.py`
@@ -27,28 +87,34 @@ preserve uncommitted work, and recreate `.venv` after moving; do not copy its
 absolute-path launchers. No task disables syncing or antivirus protection.
 
 The committed `.vscode/settings.json` excludes dependency, build, Terraform,
-coverage and cache output from watching/search. These settings affect VS Code,
-not OneDrive, Defender or every extension's own watcher. Run one heavy
+coverage and cache output from watching/search. Formatter settings and extension
+recommendations follow the selected stack, rather than requiring every tool in
+every project. These settings affect VS Code, not OneDrive, Defender or every
+extension's own watcher. Run one heavy
 verification workflow at a time across editors and agents; separate worktrees
 isolate files but still share CPU. Do not run competing coverage writers.
 {%- if service == 'api' %}
 Tests stay serial without pytest-xdist; successful tests' temporary directories
-are removed, while failures retain evidence. If parallelism is deliberately
-introduced later, cap it (for example `-n auto --maxprocesses=2`), coordinate
-concurrent runs, and do not add plugin-only options before installing the plugin.
+are removed, while failures retain evidence. If you add parallelism, cap it
+(for example `-n auto --maxprocesses=2`), coordinate concurrent runs, and do
+not add plugin-only options before installing the plugin.
 The development server watches only `src`, not the whole checkout. Changes to
 configuration outside `src` require an explicit restart.
 {%- endif %}
 
-APM owns skill, instruction, agent and hook delivery. Both the orchestrator and
-debugger and their workers arrive through the profile's native agent packages.
+APM delivers skills and instructions. The profile's native agent packages
+provide the orchestrator, debugger and their workers.
 To update capabilities, select a reviewed profile release, run setup, and review
 the lock and installed-file differences. To roll back, restore the previous
 reviewed manifests and locks and reinstall frozen. Dependency bots are not
 assumed to update APM coordinates automatically.
-The policy permits the selected profile and its exact pinned dependency/server
-closure. Review policy changes together with profile or version changes; a new
-optional package is not automatically authorized by its presence in the toolkit.
+Review the package identities and MCP server names in `apm-policy.yml` with
+each profile or version change.
+
+**MCP access is separate.** `dependencies.mcp: []` in the root `apm.yml` adds
+no direct servers, but the profile still declares its own. APM approval neither
+authenticates nor starts a server. Check the endpoint, host trust and tool
+permissions before connecting.
 
 The APM manifest starts with a restrictive `LicenseRef-Proprietary` placeholder,
 not an open-source license grant. Choose your application's license explicitly,
@@ -143,7 +209,7 @@ through `copier update`.
 `web/` holds a Vite, React and TypeScript app shell managed with Bun. See
 `web/README.md` to install, develop, test and build it, or run the `web:*` tasks.
 `task verify` includes its checks; `task ci` uses its committed `web/bun.lock`
-without updating it. Run `task web:build` separately for a release artifact.
+without updating it. Run `bun run build` in `web/` for a release artifact.
 The development proxy does not provision production SPA hosting or `/api`
 routing. Keep runtime browser configuration public and configure the production
 origin explicitly; never deploy the Vite development or preview server.
@@ -275,7 +341,7 @@ budget with real PostgreSQL and identity transport before production use.
 
 The FastAPI application serves `/health/live` and `/health/ready` through the
 runtime's public `create_app` factory. Interactive docs are off. There is no
-business logic, {% if web != 'react' %}frontend, {% endif %}database schema, migration or seed data.
+business logic, {% if web != 'react' %}frontend, {% endif %}{% if not ai_jobs %}database schema, {% endif %}migration or seed data.
 {% if web == 'react' %}The single-page app is in `web/`.{% else %}`kind=fullstack` still generates only the API.{% endif %}
 
 The runtime Git dependency is pinned by `rev` to the explicitly reviewed
@@ -347,8 +413,14 @@ Health access events remain DEBUG. Uvicorn's raw access logging is disabled.
 
 ### Run locally
 
+{% if ai_agents -%}
+For offline tests, use `task test -- tests/test_agents.py` after local setup.
+The tests use synthetic settings and fakes. To start the API, fill in the
+bearer, chat and Decision settings described below before `task start`:
+{%- else -%}
 For the default API, no Azure account, CLI login, cloud resource or APM install
 is needed:
+{%- endif %}
 
 ```sh
 cp .env.example .env
@@ -373,6 +445,9 @@ Selected executable options:
 - Shared rate limiting: `{{ cache }}`.
 - Bearer authentication: `{{ auth }}`.
 - Internal text generation: `{{ ai_service }}`.
+{%- if ai_agents %}
+- Internal agent handler: `ai_agents=true`.
+{%- endif %}
 - Azure tracing: `{{ telemetry }}`.
 {% if data == 'postgresql' %}
 
@@ -431,7 +506,100 @@ shared runtime configuration but is not a callback registration in this API.
 Health remains public. Live token validation needs Entra discovery/JWKS access;
 offline tests substitute the validator and do not certify an Entra tenant.
 {% endif %}
-{% if ai_service == 'text' %}
+{% if ai_agents %}
+
+### Internal agent requests
+
+The `kit_commit` pin selects a published runtime revision with
+`platform_kit_runtime.agents` and `create_text_generator(stack=...)`{% if ai_jobs %},
+plus `AgentJobs` and `PostgreSQLAgentJobStore`{% endif %}. The consumer lockfile
+pins the resolved runtime. Copier checks the shape of the pin,
+not which features the remote commit contains.
+
+Import `handle_agent` from `app.agents` and call
+`await handle_agent(request, prompt=prompt)` with a FastAPI request during the
+application lifespan. `BearerGuard` checks the same token and permissions as
+`/technical/identity`. The handler then requires the delegated `Agent.Run`
+scope. An application role named `Agent.Run` does not count. The handler passes
+the prompt unchanged to the runner and returns its `AgentResult`.
+No inference route is exposed. Startup makes no model call; actual requests
+may incur costs. Apply budget and content controls before calling the handler.
+
+Qualify a chat deployment that supports strict function calls and disabling
+parallel calls; a text-only deployment cannot serve the manager.
+Use `APP_AI_MODEL=openai/<deployment>` and the HTTPS `/openai/v1/` base in
+`APP_AI_API_BASE`. Set `APP_AI_ENTRA_AUTHENTICATION=true` and supply the client
+UUID of a user-assigned identity in `APP_AI_MANAGED_IDENTITY_CLIENT_ID`. It
+needs access to chat (`https://ai.azure.com/.default`) and Decision
+(`https://cognitiveservices.azure.com/.default`). There is no ambient login,
+key or gateway fallback. Omit `APP_AI_API_KEY` and `APP_AI_API_VERSION`.
+
+For every stage, set `APP_DECISION_ENDPOINT` to the Foundry HTTPS origin
+without a path, `APP_DECISION_DEPLOYMENT` to the Microsoft-Decision-1.1
+deployment name and `APP_DECISION_THRESHOLD` to the minimum routing probability
+(greater than 0, at most 1). These resources must already exist. The lifespan
+owns the shared credential, `app.state.text_generator` and `app.state.agent_runner`.
+Shutdown removes both references and closes the runner and text generator's
+client pool before closing the credential.
+
+The runner asks Decision to select a route. `AgentResult` includes the effective
+route, optional text, tool names and token usage. Handle `review` explicitly:
+
+- `review`: An explicit review decision or a probability below the threshold
+  stops the run with `text=None`. No generator or tool runs. The application
+  decides how to arrange human review.
+- `direct`: The shared text generator produces one answer.
+- `agent`: A manager can make at most two read-only calls to distinct tools
+  (`word_count`, `summarize`, `review`) before answering.
+- `fleet`: A summary and a critique run in parallel, then a synthesis call
+  produces the answer. The critique tool does not approve anything.
+{% if ai_jobs %}
+
+### Resumable agent jobs
+
+`ai_jobs=true` adds internal handlers in `app.agent_jobs` and a separate
+worker. No public job endpoint, scheduler or database migration is installed.
+
+1. Use the same reviewed revision, database, Decision and chat deployments for
+   API and worker. Set `APP_AI_MANAGED_IDENTITY_CLIENT_ID` to the identity
+   assigned to each workload. For Entra database access, configure each
+   workload's `APP_POSTGRES_MANAGED_IDENTITY_CLIENT_ID` and matching database
+   role separately. In your Alembic environment,
+   include `AGENT_JOB_METADATA` from `platform_kit_runtime.database` alongside
+   your existing metadata. Review and apply the `agent_jobs` migration as an
+   operator. Use a runtime role without schema administration privileges.
+2. This PostgreSQL table holds prompts and results. Require approved storage,
+   encryption, restricted access, retention and deletion, no SQL parameter
+   logs, and quota and data checks before admission. Never submit secrets.
+3. Import `submit_agent_job`, `agent_job_status` and `cancel_agent_job` from
+   `app.agent_jobs`. All three require the API bearer permissions and
+   `Agent.Run`. Tenant and subject come from the verified principal.
+
+   ```python
+   job = await submit_agent_job(request, job_id=operation_uuid, prompts=prompts)
+   snapshot = await agent_job_status(request, job_id=job.job_id)
+   ```
+
+   Supply a stable UUID and an ordered tuple of 1-32 permitted prompts.
+   Reusing the ID with different prompts fails. Do not serialize the entire
+   snapshot to the client. Use `snapshot.state` and `snapshot.results`.
+4. Run `task test -- tests/test_agent_jobs.py` offline. After operator approval,
+   schedule `python -m app.agent_worker` separately. Each invocation attempts
+   one step and exits, even if more steps remain. Schedule frequently enough
+   for the one-hour job deadline. Bound replicas and disable platform retries
+   so the application owns recovery. A crash can repeat a billed call after
+   lease expiry; up to three attempts are permitted per unfinished step.
+5. `review` requires human handling. `failed` does not automatically retry.
+   `await cancel_agent_job(request, job_id=job.job_id)` fences late results;
+   it cannot undo a remote call. Inspect status after a cancellation race.
+   Alert on failures, overdue leases, oldest queued age and review backlog.
+
+Before changing models or worker code, test recovery on saved synthetic jobs.
+Canary new work in an isolated queue, monitor completion, review misses, cost
+and latency, and drain old jobs on compatible workers. Restore the previous
+producer on rollback; never replay committed steps to change versions.
+{% endif %}
+{% elif ai_service == 'text' %}
 
 Direct text generation requires an Azure model selector in `APP_AI_MODEL`
 (`azure/`, `azure_ai/` or `openai/` plus a deployment), its required
@@ -460,10 +628,11 @@ Azure OpenAI v1 does not serve Claude; that model needs its separately reviewed
 Azure-hosted upstream protocol/route. Offline client wire tests do not run a
 LiteLLM proxy or certify upstream translation, residency or live deployments.
 
-The lifespan creates
-the runtime's `TextGenerator` on `app.state.text_generator` and removes that
-reference on shutdown. Its public API has no close method or owned client
-lifespan. Consumers inject that value into their application service:
+The FastAPI lifespan exposes the runtime's `TextGenerator` on
+`app.state.text_generator` and removes the reference on shutdown. It registers
+the SDK pool with `create_text_generator(stack=...)` so the pool closes before
+any managed identity credential, including on failed startup. Inject the
+generator into the authorized application service:
 
 ```python
 generator: TextGenerator = request.app.state.text_generator
@@ -506,12 +675,24 @@ Start with
 `task test -- tests/test_health.py -k {{ 'probes' if framework == 'django' else 'live' }}`
 or the test for the behavior being changed. `task test -- --lf` reruns the last failures;
 `task test` runs all application tests. Default discovery is limited to `tests`,
-not installed agent capabilities. `task typecheck` runs the pinned `ty` checker
+not installed agent capabilities. `uv run --locked --no-sync ty check` runs the
+pinned `ty` checker
 over its default project scope, including sources, tests and scripts, without
-installing dependencies. `task check` fixes formatting/lint, checks types and
-runs the application suite before integration. `task verify` additionally
-audits APM and checks application formatting/lint without changing files; CI
-reaches the same type gate through `verify`. Full verification is not the per-edit loop.
+installing dependencies.
+
+| Stage | Command | Runs |
+| --- | --- | --- |
+| Per edit | `task test -- <path or -k selector>` | the focused tests |
+| Inner loop | `task check` | writes Ruff fixes and formatting, checks types, runs application tests except `integration` and `slow`{% if web == 'react' %}, then `web:check`{% endif %} |
+| Completion gate | `task verify` | read-only: locks, APM policy and audit, formatting, lint, types and every test |
+| CI | `task {{ 'ci:python' if web == 'react' else 'ci' }}` | installs from the committed locks, runs `{{ 'verify:python' if web == 'react' else 'verify' }}`, then the duplication check |
+
+The generated tests are all fast and isolated, so `task check` runs every one.
+The `integration` and `slow` markers are registered in `pytest.ini`; `task check`
+excludes them with `-m "not integration and not slow"`, while `task verify`
+remains unfiltered.
+No commit hook is generated; any you add should check only staged files in
+seconds, and none should run on pre-push. Full verification is not the per-edit loop.
 Tests mock dependency probes; they do not prove live database, Redis, Entra or
 model connectivity. Validate real dependencies explicitly in your environment.
 
@@ -572,9 +753,9 @@ database-principal/grant step in the deployment guide; first-run readiness is no
 unattended. Provisioner-owned service settings cannot be overridden through user
 environment values or secrets.
 
-Azure Redis provisioning is currently blocked pending a supported Entra token
-renewal/shutdown lifecycle. Existing local Redis with `iac=none` is unaffected;
-no cloud key/secret fallback is supplied.
+Azure Redis is not provisioned because no supported Entra token
+renewal/shutdown lifecycle exists; the Redis rate limiter is available only
+with `iac=none`, and no cloud key/secret fallback is supplied.
 {% endif %}
 CI, image publication and Azure deployment require separate repository
 setup, reviewed immutable pins and operator approval. Alert destinations are

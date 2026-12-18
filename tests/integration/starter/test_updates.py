@@ -1,7 +1,8 @@
 """Synthetic version-to-version Copier qualification, not published-history certification.
 
-Only the current config and template are copied. Two immutable local tags differ
-in one README heading; legacy answers omit ``framework`` and ``web`` explicitly.
+Only current template inputs are copied. Two immutable local tags differ in
+one README heading and the Copilot question defaults and checker.
+Legacy answers omit ``framework`` and ``web`` explicitly.
 No generated tasks, dependency resolution, remote Git, or application runtime runs.
 """
 
@@ -9,6 +10,7 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import functools
+import json
 import os
 from pathlib import Path
 import shutil
@@ -25,6 +27,15 @@ _TIMEOUT_SECONDS = 180
 _V1 = "v1.0.0"
 _V2 = "v2.0.0"
 _ANSWERS = ".copier-answers.yml"
+_SETTINGS = ".vscode/settings.json"
+_CHECKER = "scripts/check_chat_settings.py"
+_CHECKER_COMMAND = (
+    b"      - uv run --locked --no-sync python scripts/check_chat_settings.py\n"
+)
+_CHAT_DEFAULTS = (
+    b'  "chat.defaultConfiguration": {\n    "mode": "interactive"\n  },\n'
+    b'  "chat.autoReply": false,\n'
+)
 _TITLE_V1 = b"# update-app\n"
 _TITLE_V2 = b"# update-app (synthetic v2)\n"
 _KIT_COMMIT = "a" * 40  # Render-only coordinate; never resolved.
@@ -207,10 +218,26 @@ def local_copier(tmp_path_factory: pytest.TempPathFactory) -> Iterator[LocalCopi
         config = yaml.safe_load((source / "copier.yml").read_bytes())
         for feature in ("_tasks", "_migrations", "_jinja_extensions"):
             assert not config.get(feature), f"{feature} needs a separate safety review"
+        template_root = source / "packages/starter/template"
+        settings = template_root / f"{_SETTINGS}.jinja"
+        taskfile = template_root / "Taskfile.yml.jinja"
+        current, current_tasks = settings.read_bytes(), taskfile.read_bytes()
+        assert _CHAT_DEFAULTS in current
+        settings.write_bytes(current.replace(_CHAT_DEFAULTS, b"", 1))
+        checker = next(
+            (template_root / "scripts").glob("*check_chat_settings.py*.jinja")
+        )
+        checker_include = checker.read_bytes()
+        checker.unlink()
+        assert _CHECKER_COMMAND in current_tasks
+        taskfile.write_bytes(current_tasks.replace(_CHECKER_COMMAND, b"", 1))
         runner.git(source, "init", "--quiet")
         runner.commit(source)
         runner.git(source, "tag", _V1)
         readme = source / "packages/starter/template/README.md.jinja"
+        settings.write_bytes(current)
+        checker.write_bytes(checker_include)
+        taskfile.write_bytes(current_tasks)
         original = readme.read_bytes()
         title = b"# {{ project_name }}\n"
         assert original.startswith(title), (
@@ -361,10 +388,16 @@ def test_update_preserves_consumer_changes_and_locks_then_is_a_noop(
 ) -> None:
     root = local_copier.consumer(seeds[case], tmp_path / "consumer")
     _edit_consumer(root)
+    settings = root / _SETTINGS
+    content = settings.read_bytes()
+    settings.write_bytes(content.replace(b"{\n", b'{\n  "window.zoomLevel": 1,\n', 1))
     local_copier.commit(root)
     expected = _files(root)
     saved = _answers(root)
     assert expected["README.md"].startswith(_TITLE_V1)
+    previous_settings = json.loads(expected[_SETTINGS])
+    assert previous_settings["window.zoomLevel"] == 1
+    assert "chat.defaultConfiguration" not in previous_settings
 
     local_copier.update(root)
 
@@ -374,6 +407,16 @@ def test_update_preserves_consumer_changes_and_locks_then_is_a_noop(
         "framework": "django" if case == "django-react" else "fastapi",
         "web": "react" if case == "django-react" else "none",
     }, "Update must advance provenance and retain/replay the selected answers"
+    assert json.loads(settings.read_bytes()) == {
+        **previous_settings,
+        "chat.defaultConfiguration": {"mode": "interactive"},
+        "chat.autoReply": False,
+    }
+    expected[_SETTINGS] = settings.read_bytes()
+    expected[_CHECKER] = (root / _CHECKER).read_bytes()
+    expected["Taskfile.yml"] = expected["Taskfile.yml"].replace(
+        b"      - uv lock --check\n", b"      - uv lock --check\n" + _CHECKER_COMMAND, 1
+    )
     expected["README.md"] = expected["README.md"].replace(_TITLE_V1, _TITLE_V2, 1)
     expected[_ANSWERS] = (root / _ANSWERS).read_bytes()
     _assert_files(root, expected)
@@ -385,6 +428,41 @@ def test_update_preserves_consumer_changes_and_locks_then_is_a_noop(
     _assert_files(root, expected)
     assert not local_copier.git(root, "status", "--porcelain"), "No-op dirtied Git"
     assert local_copier.git(root, "rev-parse", "HEAD") == head, "No-op created a commit"
+
+
+def test_existing_library_receives_and_runs_chat_checker(
+    local_copier: LocalCopier, tmp_path: Path
+) -> None:
+    seed = tmp_path / "seed"
+    local_copier.copier(
+        tmp_path,
+        "copy",
+        "--vcs-ref",
+        _V1,
+        "--data",
+        "kind=library",
+        str(local_copier.source),
+        str(seed),
+    )
+    settings = seed / _SETTINGS
+    settings.write_bytes(
+        settings.read_bytes().replace(
+            b"{\n", b'{\n  "chat.tools.terminal.autoApprove": {"echo": false},\n', 1
+        )
+    )
+    root = local_copier.consumer(seed, tmp_path / "consumer")
+    assert not (root / _CHECKER).exists()
+    before = json.loads((root / _SETTINGS).read_bytes())
+
+    local_copier.update(root)
+
+    assert _CHECKER_COMMAND in (root / "Taskfile.yml").read_bytes()
+    assert json.loads((root / _SETTINGS).read_bytes()) == {
+        **before,
+        "chat.defaultConfiguration": {"mode": "interactive"},
+        "chat.autoReply": False,
+    }
+    local_copier.run(root, sys.executable, "-I", _CHECKER)
 
 
 def test_deselection_removes_generated_web_files_but_keeps_consumer_files(

@@ -12,16 +12,22 @@ The **consumer repository** declares the profile it needs. For a Python backend:
 ```yaml
 name: my-service
 version: "0.1.0"
+license: MIT
 targets: [copilot, claude]
+includes: []
 dependencies:
   apm:
     - lfr-ai/agent-kit/profiles/backend#<reviewed-tag>
   mcp: []
 ```
 
+Use your project's license and a reviewed release tag in place of
+`<reviewed-tag>`. The empty `includes` list is for consumers that do not deploy
+their own APM primitives.
+
 `backend` is a compact meta-package whose pinned dependencies are the catalog's
 `shared` plus `backend` source packages and the two native role packages.
-Each native dependency uses APM 0.35.1 object-form `targets` selection and the
+Each native dependency uses APM 0.39.4 object-form `targets` selection and the
 same reviewed tag. Do not list those transitive packages in the
 consumer manifest: APM resolves them through the profile reference. The
 resulting `apm.lock.yaml` records the resolved source revisions and hashes.
@@ -61,10 +67,11 @@ For Agent Kit profiles, allow the profile and source-package paths, including
 `lfr-ai/agent-kit/profiles/native/claude`, and only the
 MCP names needed by the selected profile. Each profile manifest declares the
 selected MCP configuration directly, so the template relies on APM's default
-`mcp.trust_transitive: false`.
+`mcp.trust_transitive: false`. APM parks transitive MCP servers until they are
+approved with `apm approve` or installed with `--trust-transitive-mcp`.
 
 The Copier starter renders this allowlist for its selected profile closure,
-rather than permitting every toolkit package and MCP server. APM 0.35.1 matches
+rather than permitting every toolkit package and MCP server. APM 0.39.4 matches
 canonical package identities without `#ref` here; manifests and locks retain
 the version pins. Its `*` wildcard matches one path segment, so
 `profiles/*` does not cover `profiles/starters/<slug>` or `profiles/native/<host>`.
@@ -86,7 +93,7 @@ For a source-free consumer, declare `includes: []` and retain
 but rejects missing or automatic includes. Do not also put `includes` in
 `required_fields`: that separate rule requires a nonempty value.
 
-APM 0.35.1 does not automatically apply every local policy file during
+APM 0.39.4 does not automatically apply every local policy file during
 installation. Run `apm policy status --policy-source ./apm-policy.yml --check
 --json` and `apm audit --ci --policy ./apm-policy.yml` in CI. Where available,
 enforce the same rules through organization-managed APM policy; a local file
@@ -146,11 +153,12 @@ into templates; that creates stale, independently-owned copies.
 
 ## Evidence and limits
 
-The native profile smoke is designed to install through released APM into relocated consumers
+The native profile smoke installs through released APM into relocated consumers
 using local replacement rules, not a published tag or a pre-populated discovery
 tree. It checks filenames and exact metadata/body bytes for Copilot-only,
 Claude-only and both, followed by audit and frozen replay.
-See [compatibility](compatibility.md) for recorded results, timeout limits and
-the recovered legacy deployment-ledger issue. Local replacement tests do not
+See [compatibility](compatibility.md) for smoke evidence, timeout limits and
+the [deployment-ledger recovery
+procedure](compatibility.md#legacy-deployment-ledger-recovery). Local replacement tests do not
 certify native IDE/model sessions, publication of a release tag or downloading
 that release in a fresh consumer.

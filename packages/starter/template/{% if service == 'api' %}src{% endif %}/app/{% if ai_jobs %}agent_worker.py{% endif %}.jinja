@@ -1,0 +1,47 @@
+"""Run at most one agent step per ``python -m app.agent_worker`` invocation."""
+
+import asyncio
+import logging
+
+from platform_kit_runtime.agents import AgentJobError, AgentJobs, JobState
+from platform_kit_runtime.ai import AIError
+from platform_kit_runtime.database import DatabaseError
+from platform_kit_runtime.identity import IdentityError
+
+# Under ``python -m``, __name__ is not part of the configured app logger hierarchy.
+_LOGGER = logging.getLogger("app.agent_worker")
+
+
+async def _work_once() -> JobState | None:
+    from app.main import app  # noqa: PLC0415 - include configuration in the command's error boundary
+
+    async with app.router.lifespan_context(app):
+        jobs: AgentJobs = app.state.agent_jobs
+        return await jobs.work_once()
+
+
+def main() -> int:
+    """Return 1 on job or worker failure, otherwise 0, including when idle."""
+    try:
+        state = asyncio.run(_work_once())
+    except (
+        AgentJobError,
+        AIError,
+        IdentityError,
+        DatabaseError,
+        RuntimeError,
+    ) as error:
+        outcome = f"error.{type(error).__name__}"
+        failed = True
+    else:
+        outcome = "idle" if state is None else state.value
+        failed = state is JobState.FAILED
+
+    event = f"agent.worker.{outcome}"
+    level = logging.ERROR if failed else logging.INFO
+    _LOGGER.log(level, event, extra={"event": event})
+    return int(failed)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

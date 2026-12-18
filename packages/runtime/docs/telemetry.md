@@ -125,7 +125,7 @@ generator = OpenAITextGenerator(
 
 You can inject any `InferenceTracer` implementation. When no tracer is given,
 the adapter uses `SilentInferenceTracer`, which records nothing.
-The historical `AzureOpenAITextGenerator` import remains a compatibility alias.
+`AzureOpenAITextGenerator` is a compatibility alias of `OpenAITextGenerator`.
 Direct construction enforces the same authentication/provider agreement as the
 public factory before opening an SDK client.
 

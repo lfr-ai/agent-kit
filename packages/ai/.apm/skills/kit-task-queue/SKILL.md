@@ -48,10 +48,20 @@ license: MIT
     [verify_queue_messages.py](assets/verify_queue_messages.py) against
     [queue_template.json.template](assets/queue_template.json.template).
 
+## Long-running AI jobs
+
+Run [one bounded slice per delivery](references/leases-and-scheduling.md#resumable-ai-jobs).
+Resume from the last committed checkpoint, not from the start of the job.
+Give one system ownership of progress and retries. If available, consult
+`kit-agent-systems` for agent budgets and review gates, `kit-temporal` for
+durable external operations or `kit-langgraph` for graph checkpoints and pauses.
+
 ## Acceptance gates
 
 - Message schema versioning present; incompatible versions dead-letter.
 - Duplicate delivery runs side effects once, proven by a test.
+- Redelivery after a checkpoint skips the completed slice; a stale worker
+  cannot advance the job.
 - Retries are bounded and jittered; permanent errors are never retried.
 - Dead-letter policy, alerts, and replay procedure are documented.
 - Lease, handler, and downstream timeouts are consistent and tested.

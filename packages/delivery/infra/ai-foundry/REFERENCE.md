@@ -38,8 +38,8 @@ pin an upgrade option only as a reviewed change.
     the resource: inference for OpenAI models through `openai/v1`. It cannot
     list keys or change deployments, and Microsoft states it grants access to
     OpenAI models only.
-  - `Foundry User` (`53ca6127-db72-4b80-b1b0-d745d6d5456d`, formerly
-    `Azure AI User`) on the project: Microsoft's documented developer role at
+  - `Foundry User` (`53ca6127-db72-4b80-b1b0-d745d6d5456d`) on the project:
+    Microsoft's documented developer role at
     project scope. Its data actions stay inside the project.
   - If the app only calls existing agents, `Foundry Agent Consumer`
     (`eed3b665-ab3a-47b6-8f48-c9382fb1dad6`) at project or agent scope is

@@ -64,7 +64,7 @@ Specialist skills in the same package carry the per-layer detail:
 
 ## Templates
 
-- [Evidence record](../assets/templates/infrastructure-evidence-template.md)
+- [Evidence record](../assets/templates/infrastructure-evidence.md.template)
 - [Review report](../assets/templates/review-report.md.template)
 - [Change-type worksheets](../assets/templates/change-type-worksheets.md.template)
 

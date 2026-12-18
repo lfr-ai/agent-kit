@@ -2,7 +2,9 @@
 
 import argparse
 import bisect
+from collections.abc import Callable
 from enum import StrEnum, auto, unique
+from functools import cache
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -51,6 +53,9 @@ _TRUNCATED = "\n[findings truncated]"
 # Hosts kill the hook after 30 s; the gates share one deadline that leaves time for
 # `uv run` startup and the response.
 _DEADLINE_SECONDS = 20
+# Leave room for the executable, quoting and UTF-16 expansion on Windows.
+_BATCH_PATH_CHARS = 12_000
+_PATH_QUOTING_CHARS = 3
 _TIMED_OUT = (
     f"The fast gates did not finish within {_DEADLINE_SECONDS} s; "
     "run `task check` before handoff."
@@ -138,10 +143,11 @@ def targets(payload: object, *, host: Host) -> bool:
     return host is not Host.CLAUDE or not foreign
 
 
-def _commands(path: Path, *, root: Path) -> list[list[str]]:
-    """Return the fast gate commands for one file inside the resolved ``root``."""
-    resolved = path.resolve()
-    if not resolved.is_file() or not resolved.is_relative_to(root):
+def _commands(
+    resolved: Path, *, root: Path, ruff_bin: Callable[[], str]
+) -> list[list[str]]:
+    """Return gate prefixes for one resolved file inside ``root``."""
+    if not resolved.is_relative_to(root) or not resolved.is_file():
         return []
     python = resolved.suffix == _PYTHON_SUFFIX
     if not python and not resolved.name.endswith(_TEMPLATE_SUFFIX):
@@ -151,14 +157,26 @@ def _commands(path: Path, *, root: Path) -> list[list[str]]:
     if python:
         # Run the binary directly: `python -m ruff` starts it as a grandchild on
         # Windows, which keeps the pipes open after a timeout kills the parent.
-        ruff = [os.fsdecode(find_ruff_bin())]
-        commands.append([*ruff, "check", "--quiet", "--output-format=concise"])
+        ruff = ruff_bin()
+        commands.append([ruff, "check", "--quiet", "--output-format=concise"])
         # Without --quiet a failed check names the file; quiet output is empty.
-        commands.append([*ruff, "format", "--check"])
+        commands.append([ruff, "format", "--check"])
     options = file_options(relative)
     if options is not None:
         commands.append([sys.executable, str(CHECKER), *options])
-    return [[*command, str(resolved)] for command in commands]
+    return commands
+
+
+def _batches(prefix: tuple[str, ...], files: list[str]) -> list[list[str]]:
+    batches: list[list[str]] = []
+    size = 0
+    for path in files:
+        if not batches or size + len(path) > _BATCH_PATH_CHARS:
+            batches.append(list(prefix))
+            size = 0
+        batches[-1].append(path)
+        size += len(path) + _PATH_QUOTING_CHARS
+    return batches
 
 
 def report(paths: tuple[Path, ...], *, root: Path = _ROOT) -> str:
@@ -172,8 +190,21 @@ def report(paths: tuple[Path, ...], *, root: Path = _ROOT) -> str:
     Returns:
         str: Concatenated diagnostics, empty when every file is clean or out of scope.
     """
+
+    @cache
+    def ruff_bin() -> str:
+        return os.fsdecode(find_ruff_bin())
+
     root = root.resolve()
-    commands = [command for path in paths for command in _commands(path, root=root)]
+    groups: dict[tuple[str, ...], list[str]] = {}
+    for path in dict.fromkeys(path.resolve() for path in paths):
+        for prefix in _commands(path, root=root, ruff_bin=ruff_bin):
+            groups.setdefault(tuple(prefix), []).append(str(path))
+    commands = [
+        command
+        for prefix, files in groups.items()
+        for command in _batches(prefix, files)
+    ]
     return _reports(commands, root=root)
 
 
@@ -198,7 +229,7 @@ def _reports(commands: list[list[str]], *, root: Path) -> str:
         report = _run(command, root=root, deadline=deadline)
         if report:
             reports.append(report)
-        if report == _TIMED_OUT:
+        if report and report.startswith(_TIMED_OUT):
             break
     return "\n".join(reports)
 
@@ -217,8 +248,14 @@ def _run(command: list[str], *, root: Path, deadline: float) -> str | None:
             text=True,
             timeout=remaining,
         )
-    except subprocess.TimeoutExpired:
-        return _TIMED_OUT
+    except subprocess.TimeoutExpired as error:
+        # Partial output can be bytes even in text mode and end mid-character.
+        parts = [
+            part.decode(errors="replace") if isinstance(part, bytes) else part
+            for part in (error.stdout, error.stderr)
+            if part
+        ]
+        return "\n".join((_TIMED_OUT, *parts)).rstrip()
     if result.returncode == 0:
         return None
     output = (result.stdout + result.stderr).strip()

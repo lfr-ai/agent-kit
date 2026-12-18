@@ -66,7 +66,7 @@ _SCRIPTS = {
     "format": "biome check --write .",
     "check": "biome check . && tsc -b && vitest run",
 }
-_WEB_TASKS = {"web:install", "web:dev", "web:check", "web:build", "web:ci"}
+_WEB_TASKS = {"web:dev", "web:check", "web:ci"}
 _IGNORED = ("web/node_modules/", "web/dist/")
 # Each case is (answers, identity, api).
 _SELECTIONS = {
@@ -251,7 +251,7 @@ def test_web_adds_tasks_ignores_and_documentation(
 ) -> None:
     project = renders.shared(answers)
     tasks = yaml.safe_load(_text(project, "Taskfile.yml"))["tasks"]
-    assert tasks.keys() >= _WEB_TASKS
+    assert {name for name in tasks if name.startswith("web:")} == _WEB_TASKS
     assert all(tasks[name]["dir"] == "web" for name in _WEB_TASKS)
     ignored = _text(project, ".gitignore").splitlines()
     assert all(entry in ignored for entry in _IGNORED)
@@ -283,7 +283,7 @@ def test_selected_web_participates_in_completion_gates(
     assert tasks["web:ci"]["dir"] == "web"
     assert tasks["web:ci"]["cmds"] == [
         {"task": "workspace:check"},
-        "bun install --frozen-lockfile",
+        "bun install --frozen-lockfile --ignore-scripts",
         {"task": "web:check"},
     ]
     assert tasks["web:check"]["cmds"][-1] == "bun run check"

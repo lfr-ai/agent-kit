@@ -1,0 +1,46 @@
+"""Offline checks for the one-step agent worker command."""
+
+import logging
+from importlib import import_module
+from runpy import run_module
+from unittest.mock import patch
+
+import pytest
+from platform_kit_runtime.agents import AgentJobError, AgentJobs, JobState
+from platform_kit_runtime.ai import AIError
+from platform_kit_runtime.database import DatabaseError
+from platform_kit_runtime.identity import IdentityError
+
+
+@pytest.mark.parametrize(
+    ("outcome", "event", "code"),
+    [
+        (None, "agent.worker.idle", 0),
+        (JobState.QUEUED, "agent.worker.queued", 0),
+        (JobState.FAILED, "agent.worker.failed", 1),
+        (AgentJobError(), "agent.worker.error.AgentJobError", 1),
+        (AIError(), "agent.worker.error.AIError", 1),
+        (IdentityError(), "agent.worker.error.IdentityError", 1),
+        (DatabaseError(), "agent.worker.error.DatabaseError", 1),
+        (RuntimeError("private detail"), "agent.worker.error.RuntimeError", 1),
+    ],
+    ids=["idle", "more-work", "job-failed", "job", "ai", "identity", "db", "runtime"],
+)
+def test_worker_attempts_one_step_within_the_app_lifespan(
+    outcome: JobState | Exception | None, event: str, code: int
+) -> None:
+    main = import_module("app.main")
+    with (
+        patch.object(main, "create_text_generator"),
+        patch.object(main, "open_agent_runner"),
+        patch.object(AgentJobs, "work_once", side_effect=[outcome]) as step,
+        patch.object(logging.getLogger("app.agent_worker"), "log") as report,
+        pytest.raises(SystemExit) as stopped,
+    ):
+        run_module("app.agent_worker", run_name="__main__")
+
+    step.assert_awaited_once_with()
+    assert not hasattr(main.app.state, "agent_jobs")
+    assert stopped.value.code == code
+    level = logging.ERROR if code else logging.INFO
+    report.assert_called_once_with(level, event, extra={"event": event})

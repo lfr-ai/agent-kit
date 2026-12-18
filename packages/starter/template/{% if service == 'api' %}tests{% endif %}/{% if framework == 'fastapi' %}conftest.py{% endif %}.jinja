@@ -38,10 +38,24 @@ def _feature_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Non
 {%- endif %}
 {%- if ai_service == 'text' %}
     monkeypatch.setenv("APP_AI_MODEL", "openai/synthetic")
+{%- if not ai_agents %}
     monkeypatch.setenv("APP_AI_API_KEY", "synthetic-key")
+{%- endif %}
     monkeypatch.setenv("APP_AI_API_BASE", "https://provider.invalid/openai/v1/")
+{%- if ai_agents %}
+    monkeypatch.delenv("APP_AI_API_KEY", raising=False)
+    monkeypatch.delenv("APP_AI_API_VERSION", raising=False)
+    monkeypatch.setenv("APP_AI_ENTRA_AUTHENTICATION", "true")
+    monkeypatch.setenv(
+        "APP_AI_MANAGED_IDENTITY_CLIENT_ID", "33333333-3333-4333-8333-333333333333"
+    )
+    monkeypatch.setenv("APP_DECISION_ENDPOINT", "https://decision.invalid")
+    monkeypatch.setenv("APP_DECISION_DEPLOYMENT", "synthetic-router")
+    monkeypatch.setenv("APP_DECISION_THRESHOLD", "0.85")
+{%- else %}
     monkeypatch.setenv("APP_AI_ENTRA_AUTHENTICATION", "false")
     monkeypatch.delenv("APP_AI_MANAGED_IDENTITY_CLIENT_ID", raising=False)
+{%- endif %}
 {%- endif %}
 {%- if data == 'none' and cache == 'none' and auth == 'none' and ai_service == 'none' %}
     monkeypatch.delenv("APP_RATE_LIMIT", raising=False)

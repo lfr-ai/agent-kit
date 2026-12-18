@@ -5,6 +5,9 @@ env:
   # A default only: Task lets an AGENT_KIT_DIR already in the process environment win.
   AGENT_KIT_DIR: "{{.ROOT_DIR}}"
 
+vars:
+  PR_DELIVERY: packages/shared/.apm/skills/kit-repository-setup/assets/pr_delivery.py
+
 tasks:
   default:
     desc: List the available targets
@@ -38,60 +41,24 @@ tasks:
     cmds:
       - powershell -NoProfile -NonInteractive -File scripts/register_checkout.ps1
 
-  bootstrap:azure:
-    desc: Plan explicit Azure identity setup offline; only operator-supplied --apply permits cloud changes
-    cmds:
-      - uv run --locked --no-sync python packages/delivery/scripts/bootstrap_azure.py {{.CLI_ARGS}}
-
-  lint:
-    desc: Ruff lint (read-only)
-    cmds:
-      - uv run --locked --no-sync python scripts/verify.py lint
-
-  format:
-    desc: Explicit authoring formatter (writes files)
-    cmds:
-      - uv run --locked --no-sync ruff check --fix
-      - uv run --locked --no-sync ruff format
-
-  typecheck:
-    desc: ty over every Python root declared in ty.toml
-    cmds:
-      - uv run --locked --no-sync python scripts/verify.py types
-
   test:
     desc: All test tiers; pass pytest paths, markers, or options after --
     cmds:
       - uv run --locked --no-sync pytest -n auto {{.CLI_ARGS}}
 
   check:
-    desc: Fast inner loop - fix format and lint, then types, imports, and fast unit and property tests
+    desc: Inner loop (writes files) - fix lint and format, then types, imports, and fast unit and property tests; guards/integration are excluded by default, extra paths after -- opt in (e.g. tests/guards/test_x.py)
     cmds:
-      - task: format
+      - uv run --locked --no-sync ruff check --fix
+      - uv run --locked --no-sync ruff format
       - uv run --locked --no-sync ty check
       - uv run --locked --no-sync lint-imports
       - uv run --locked --no-sync pytest tests/unit tests/property -n auto -m "not slow" --failed-first -q {{.CLI_ARGS}}
 
-  test:matrix:
-    desc: Test Python 3.13, Python 3.14 and coverage in isolated tox environments
-    cmds:
-      - uv run --locked --no-sync tox {{.CLI_ARGS}}
-
   verify:
-    desc: Read-only local and CI quality gate; pass one gate after --
+    desc: Read-only local and CI quality gate; one gate after -- (lint, types, ...)
     cmds:
       - uv run --locked --no-sync python scripts/verify.py {{.CLI_ARGS}}
-
-  precommit:
-    desc: Pre-commit-stage hooks on every file
-    cmds:
-      - uv run --locked --no-sync pre-commit run --all-files
-
-  commit:
-    desc: Write a Conventional Commit interactively
-    interactive: true
-    cmds:
-      - uv run --locked --no-sync cz commit
 
   version:preview:
     desc: Preview the next version and generated changelog without writing files
@@ -115,9 +82,7 @@ tasks:
     cmds:
       - uv build --package agent-kit --out-dir build/distributions
       - uv build --package platform-kit-runtime --out-dir build/distributions
-      - task: capabilities:build
-        vars:
-          CLI_ARGS: --profile fullstack --feature iac
+      - uv run --locked --no-sync python scripts/build_capabilities.py --profile fullstack --feature iac
       - uv run --locked --no-sync python -m scripts.checks.release
 
   release:publish:
@@ -136,10 +101,11 @@ tasks:
       - gh release view {{.TAG | shellQuote}} --repo lfr-ai/agent-kit
       - gh release edit {{.TAG | shellQuote}} --repo lfr-ai/agent-kit --draft=false
 
-  capabilities:build:
-    desc: Create a new licensed APM source archive without replacing an existing artifact
+  pr:
+    desc: 'Resumable delivery - commit staged changes only, push, open, watch, repair, squash-merge, back to base (operator; -- -m "fix(x): ..." --merge). Read-only: -- status'
+    interactive: true
     cmds:
-      - uv run --locked --no-sync python scripts/build_capabilities.py {{.CLI_ARGS}}
+      - uv run --locked --no-sync python {{.PR_DELIVERY}} {{.CLI_ARGS}}
 
   profiles:build:
     desc: Generate compact catalog-backed APM profile manifests

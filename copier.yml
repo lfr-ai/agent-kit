@@ -176,6 +176,23 @@ ai_service:
     The text generator is part of the FastAPI runtime; use framework=fastapi.
     {% endif %}
 
+ai_agents:
+  type: bool
+  help: >-
+    Add an internal Decision-routed handler, not a public endpoint. Requires the delegated
+    Agent.Run scope and a user-assigned managed identity for chat and Decision.
+  default: false
+  # Validate in the always-visible kit_commit question, including hidden defaults.
+  when: >-
+    {{ service == 'api' and framework == 'fastapi' and ai_service == 'text'
+       and auth == 'entra-bearer' and iac == 'none' }}
+
+ai_jobs:
+  type: bool
+  help: Add internal PostgreSQL agent jobs and a separately launched one-step worker.
+  default: false
+  when: "{{ ai_agents and data == 'postgresql' }}"
+
 registry:
   type: str
   help: >-
@@ -238,6 +255,17 @@ kit_commit:
     existing-container-app requires iac=none.
     {% elif cache == 'redis' and iac != 'none' %}
     Azure Redis Entra runtime integration is not supported yet. Use iac=none for local Redis.
+    {% elif ai_agents and (service != 'api' or framework != 'fastapi'
+       or ai_service != 'text' or auth != 'entra-bearer' or iac != 'none') %}
+    ai_agents requires service=api, framework=fastapi, ai_service=text, auth=entra-bearer and iac=none.
+    {% elif ai_jobs and (not ai_agents or data != 'postgresql') %}
+    ai_jobs requires ai_agents=true and data=postgresql.
+    {% elif kind not in ['backend', 'fullstack'] and (ai or ai_service != 'none') %}
+    AI capabilities require a backend or fullstack project.
+    {% elif kind == 'library' and (identity or auth != 'none') %}
+    The library starter does not select identity capabilities.
+    {% elif kind == 'library' and iac != 'none' %}
+    The library starter does not select infrastructure capabilities.
     {% elif (service == 'api' or web == 'react' or kit_commit)
        and (not (kit_commit | regex_search('^[0-9a-f]{40}$'))
        or kit_commit | regex_search('[^0-9a-f]')

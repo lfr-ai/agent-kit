@@ -171,7 +171,7 @@ it needs.
 | Azure OpenAI and Foundry model clients and managed prompts | `kit-ai-boundaries` (prompt, agent, LLM, `**/chat/**/*.py` and queue paths) | `kit-llm-client` | `kit-orchestrator` |
 | Model gateways (Azure-only LiteLLM proxy) | `kit-ai-boundaries` | `kit-llm-gateway` | `kit-orchestrator` |
 | LLM evaluation (golden datasets, judges, statistics, CI gates, sweeps) | `kit-llm-evaluation` (`**/evals/**`, `**/evaluation/**`) | `kit-llm-evaluation` | `kit-eval-reviewer` |
-| Agent loops, tools, guardrails and budgets | `kit-agent-systems` (`**/agents/**/*.py`, `**/tools/**/*.py`), `kit-ai-boundaries` | `kit-agent-systems` | `kit-orchestrator` |
+| Agent routing, tools, long-running jobs and budgets | `kit-agent-systems` (`**/agents.py`, `**/agent_jobs.py`, `**/agent_worker.py`, `**/agents/**/*.py`, `**/tools/**/*.py`), `kit-ai-boundaries` | `kit-agent-systems`, `kit-decision-calibration`, `kit-task-queue` | `kit-orchestrator` |
 | LangGraph workflows | `kit-ai-boundaries` | `kit-langgraph` | `kit-orchestrator` |
 | Retrieval pipelines | `kit-rag` (retrieval, embedding, vector and Cypher paths) | `kit-retrieval` | `kit-orchestrator` |
 | Background task queues | `kit-ai-boundaries` | `kit-task-queue` | none |
@@ -199,7 +199,7 @@ explicitly selected package, not dormant templates or an implicit dependency.
 Azure is the only
 supported cloud provider; another cloud needs its own IaC, delivery and gateway
 capabilities, added behind the existing skills, and a deliberate update to
-`tests/unit/repo_guards/test_azure_only.py` before use.
+`tests/guards/test_azure_only.py` before use.
 
 ## Regenerate and verify
 

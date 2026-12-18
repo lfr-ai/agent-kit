@@ -1,0 +1,53 @@
+"""Internal agent job handlers; only the verified bearer principal supplies ownership."""
+
+from uuid import UUID
+
+from fastapi import Request
+from platform_kit_runtime.agents import AgentJob, AgentJobs
+
+from app.agents import authorize_agent
+
+
+async def submit_agent_job(
+    request: Request, *, job_id: UUID, prompts: tuple[str, ...]
+) -> AgentJob:
+    """Submit ordered ``prompts`` under ``job_id`` for the caller on ``request``.
+
+    Return the new job or the snapshot of an identical submission. Authorization
+    failures raise ``IdentityError``; invalid, conflicting or unavailable jobs
+    raise ``AgentJobError``.
+    """
+    principal = await authorize_agent(request)
+    jobs: AgentJobs = request.app.state.agent_jobs
+    return await jobs.submit(
+        job_id=job_id,
+        tenant_id=principal.tenant_id,
+        subject_id=principal.subject_id,
+        prompts=prompts,
+    )
+
+
+async def agent_job_status(request: Request, *, job_id: UUID) -> AgentJob:
+    """Return the snapshot of ``job_id`` owned by the caller on ``request``.
+
+    Authorization failures raise ``IdentityError``. Missing, inaccessible or
+    unavailable jobs raise ``AgentJobError``.
+    """
+    principal = await authorize_agent(request)
+    jobs: AgentJobs = request.app.state.agent_jobs
+    return await jobs.status(
+        job_id=job_id, tenant_id=principal.tenant_id, subject_id=principal.subject_id
+    )
+
+
+async def cancel_agent_job(request: Request, *, job_id: UUID) -> AgentJob:
+    """Cancel the caller's ``job_id`` from ``request`` and return its final snapshot.
+
+    Authorization failures raise ``IdentityError``. Missing, inaccessible,
+    unavailable or concurrently changed jobs raise ``AgentJobError``.
+    """
+    principal = await authorize_agent(request)
+    jobs: AgentJobs = request.app.state.agent_jobs
+    return await jobs.cancel(
+        job_id=job_id, tenant_id=principal.tenant_id, subject_id=principal.subject_id
+    )

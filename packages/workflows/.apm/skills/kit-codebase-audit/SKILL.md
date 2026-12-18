@@ -55,6 +55,8 @@ and `kit-duplication-review`; this procedure covers the whole repository.
    or more consumers that a typed decorator or context manager should own
    (`kit-python-decorators`), tests by tier and documentation.
    Sample hot spots (churn times complexity) instead of reading everything.
+   For a large repository, a coordinator can give each lens to its own
+   read-only reviewer with the review fleet in `kit-subagent-delivery`.
 7. **Grade every finding** with the
    [severity and confidence rubric](references/severity-rubric.md). Collapse
    repeated instances of one root cause into a systemic finding with a count.

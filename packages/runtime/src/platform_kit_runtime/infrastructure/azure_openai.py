@@ -67,6 +67,10 @@ class OpenAIClient(Protocol):
     admin_api_key: str | None
     webhook_secret: str | None
 
+    async def close(self) -> None:
+        """Release the client's connection pool."""
+        ...
+
     @property
     def chat(self) -> ChatResource:
         """Chat namespace."""
@@ -93,13 +97,14 @@ class OpenAIClientModule(Protocol):
     RateLimitError: type[Exception]
     InternalServerError: type[Exception]
     APIStatusError: type[Exception]
+    APIResponseValidationError: type[Exception]
 
 
 @runtime_checkable
 class SDKResponse(Protocol):
     """Parsed SDK response; only its plain ``model_dump`` is trusted."""
 
-    def model_dump(self) -> object:
+    def model_dump(self, *, warnings: bool = True) -> object:
         """Return the response as plain, still unvalidated data."""
         ...
 
@@ -184,7 +189,8 @@ def open_client(
     return client
 
 
-def _mapping(value: object) -> dict[str, object]:
+def response_mapping(value: object) -> dict[str, object]:
+    """Require a string-keyed provider object or raise ``AIProtocolError``."""
     if not isinstance(value, dict):
         raise AIProtocolError
     result: dict[str, object] = {}
@@ -195,17 +201,19 @@ def _mapping(value: object) -> dict[str, object]:
     return result
 
 
-def _tokens(value: object) -> int:
+def token_count(value: object) -> int:
+    """Require a nonnegative integer token count, excluding booleans."""
     if type(value) is not int or value < 0:
         raise AIProtocolError
     return value
 
 
-def _usage(value: object) -> AIUsage:
-    data = _mapping(value)
-    prompt = _tokens(data.get("prompt_tokens"))
-    completion = _tokens(data.get("completion_tokens"))
-    total = _tokens(data.get("total_tokens"))
+def chat_usage(value: object) -> AIUsage:
+    """Validate reported chat token counts and their sum."""
+    data = response_mapping(value)
+    prompt = token_count(data.get("prompt_tokens"))
+    completion = token_count(data.get("completion_tokens"))
+    total = token_count(data.get("total_tokens"))
     if total != prompt + completion:
         raise AIProtocolError
     return AIUsage(input_tokens=prompt, output_tokens=completion, total_tokens=total)
@@ -222,8 +230,8 @@ def _has_non_text_output(message: dict[str, object]) -> bool:
 def _text_choice(value: object) -> tuple[str, AIFinishReason]:
     if not isinstance(value, list) or len(value) != 1:
         raise AIProtocolError
-    choice = _mapping(value[0])
-    message = _mapping(choice.get("message"))
+    choice = response_mapping(value[0])
+    message = response_mapping(choice.get("message"))
     content = message.get("content")
     role = message.get("role")
     non_assistant_text = role != AIRole.ASSISTANT or not isinstance(content, str)
@@ -281,8 +289,37 @@ def sanitized_tokens(
     return token
 
 
-def _token_rejected() -> NoReturn:
+def token_rejected() -> NoReturn:
+    """Reject an invalid bearer without passing through provider diagnostics."""
     raise AIAuthenticationError from AIError()
+
+
+def classify_chat_error(*, sdk: OpenAIClientModule, error: Exception) -> AIError:
+    """Translate a chat failure to a safe category without vendor diagnostics."""
+    if isinstance(error, AIError):
+        return error
+    status_failure = _classify_status(error)
+    if status_failure is not None:
+        return status_failure
+    if isinstance(error, (sdk.AuthenticationError, sdk.PermissionDeniedError)):
+        return AIAuthenticationError()
+    if isinstance(
+        error,
+        (sdk.BadRequestError, sdk.NotFoundError, sdk.UnprocessableEntityError),
+    ):
+        return AIConfigurationError()
+    if isinstance(
+        error,
+        (
+            TimeoutError,
+            sdk.APIConnectionError,
+            sdk.RateLimitError,
+            sdk.InternalServerError,
+            sdk.APIStatusError,
+        ),
+    ):
+        return AIUnavailableError()
+    return AIProtocolError()
 
 
 class OpenAITextGenerator:
@@ -315,7 +352,7 @@ class OpenAITextGenerator:
         api_key: APIKeySource | None = (
             config.api_key
             if token_provider is None
-            else sanitized_tokens(token_provider, rejected=_token_rejected)
+            else sanitized_tokens(token_provider, rejected=token_rejected)
         )
         if api_key is None or has_ambient_headers():
             raise AIConfigurationError
@@ -331,42 +368,19 @@ class OpenAITextGenerator:
             num_retries=config.num_retries,
         )
 
-    def _classify(self, error: Exception) -> AIError:
-        if isinstance(error, AIError):
-            return error
-        status_failure = _classify_status(error)
-        if status_failure is not None:
-            return status_failure
-        sdk = self._sdk
-        if isinstance(error, (sdk.AuthenticationError, sdk.PermissionDeniedError)):
-            return AIAuthenticationError()
-        if isinstance(
-            error,
-            (sdk.BadRequestError, sdk.NotFoundError, sdk.UnprocessableEntityError),
-        ):
-            return AIConfigurationError()
-        if isinstance(
-            error,
-            (
-                TimeoutError,
-                sdk.APIConnectionError,
-                sdk.RateLimitError,
-                sdk.InternalServerError,
-                sdk.APIStatusError,
-            ),
-        ):
-            return AIUnavailableError()
-        return AIProtocolError()
+    async def close(self) -> None:
+        """Release the pool without closing the caller-owned token provider."""
+        await self._client.close()
 
     def _result(self, response: object) -> TextResult:
         if not isinstance(response, SDKResponse):
             raise AIProtocolError
-        data = _mapping(response.model_dump())
+        data = response_mapping(response.model_dump(warnings=False))
         text, finish_reason = _text_choice(data.get("choices"))
         return TextResult(
             text=text,
             finish_reason=finish_reason,
-            usage=_usage(data.get("usage")),
+            usage=chat_usage(data.get("usage")),
         )
 
     async def generate(self, *, request: TextRequest) -> TextResult:
@@ -408,7 +422,7 @@ class OpenAITextGenerator:
                     )
                     result = self._result(response)
             except Exception as error:  # noqa: BLE001 - all SDK exceptions require a content-free boundary
-                failure = self._classify(error)
+                failure = classify_chat_error(sdk=self._sdk, error=error)
             else:
                 span.succeeded(result=result)
                 return result

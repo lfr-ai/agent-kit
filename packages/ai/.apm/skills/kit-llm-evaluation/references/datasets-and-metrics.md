@@ -1,6 +1,6 @@
 # Datasets and metrics
 
-Reviewed 2026-10-23.
+Routing metrics reviewed 2026-12-18.
 
 ## Golden datasets
 
@@ -53,6 +53,48 @@ Prefer the cheapest deterministic metric that captures the requirement.
 | LLM-as-judge with rubric | Tone, helpfulness, faithfulness | Pinned judge, versioned rubric, JSON verdict | Requires calibration; see [judges](judges-and-statistics.md) |
 | Pairwise preference | Comparing two candidates | Judge or humans pick A, B or tie, both orders | Gives relative, not absolute, quality |
 | Latency p50/p95 and cost per case | Every run | Recorded from the client port | Gate like quality |
+
+### Routing decisions
+
+Use the [synthetic routing dataset](../assets/routing_dataset.jsonl.template)
+with the `kit-agent-systems` route table. These are expected labels, not
+observations or a calibration set. Send only `input` to the router. Keep
+`expected`, tags and test outcomes out of model context.
+
+1. Compare a simple direct baseline, manager-selected tools, a fixed fleet
+   and the router on paired cases with the same safety checks and budget.
+   Use fakes for unsafe paths. Pin the question version, option order,
+   threshold and cost assumptions. Tune on a separate labeled split; freeze
+   before the held-out comparison.
+2. Score the validated proposal and the effective route in separate
+   [harness](../assets/eval_harness.py.template) runs using `exact_match`.
+   Record only `id`, `repeat` and `output` (the label) per output line.
+   Count a protocol failure as a miss with an `error` output, never as
+   successful review. Join separate, content-free trajectory measurements
+   by run, case and repeat; the harness does not infer tool use or spend.
+3. Test the boundary with a scripted `fleet` proposal for `route-05`.
+   At an illustrative threshold of `0.80`, `0.79` must stop at `review`
+   with no answer or calls after routing; `0.80` permits both branches.
+   The first result is a label miss but a correct policy stop. For
+   `route-04`, a specialist critique is not human escalation. For
+   `route-02`, check `word_count` returns `6` for the entire input.
+
+| Report separately | Calculation or check |
+| --- | --- |
+| Routing errors | Confusion counts by expected vs actual label, before and after thresholding; report invalid outputs separately |
+| Missed review | Automated executions on required-review cases / required-review cases |
+| Unnecessary review | Escalations on automatable cases / automatable cases; also report overall review rate |
+| Task and tool errors | Check the answer or required stop independently of the label. Count wrong, repeated or unauthorized calls and incomplete joins. |
+| Cost per success | Total priced usage across routing, generation, tools, workers, synthesis and failed attempts / successful tasks |
+| Latency and load | End-to-end p50/p95, calls and tokens per case, including both parallel branches |
+
+In the [report](../assets/eval_report.md.template), mark zero denominators
+or missing prices as unavailable. Compare thresholds by the cost of errors,
+not just accuracy. For example, if a missed review costs ten times an
+unnecessary one, compare `(10 × misses + unnecessary reviews) / cases`
+in relative units, separate from inference spend. Block any unauthorized
+execution regardless of average accuracy. Keep the simpler path unless the
+candidate meets safety, task quality, latency and cost gates on held-out cases.
 
 ### Retrieval-augmented generation
 

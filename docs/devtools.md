@@ -5,6 +5,10 @@ owning CLI handles one-off work. Prerequisites: [contributing](../CONTRIBUTING.m
 
 ## Entry points
 
+Use these targets from a terminal, CI or an agent. The
+[VS Code task adapter](editor.md#taskfile-targets-and-vs-code-tasks) offers
+shortcuts for a subset of them; it does not define the workflows.
+
 | Need | Command |
 | --- | --- |
 | List targets | `task` |
@@ -16,16 +20,17 @@ owning CLI handles one-off work. Prerequisites: [contributing](../CONTRIBUTING.m
 | Python conventions, named numbers, docstrings | `task verify -- conventions` |
 | Explanations for active suppression comments | `task verify -- suppressions` |
 | Tests, or a pytest selector | `task test`, `task test -- tests/integration` |
-| Fast subset | `task test -- -m "not integration and not slow"` |
-| tox Python matrix and coverage | `task test:matrix`, `task test:matrix -- -e unit` |
-| Format, lint, types | `task format`, `task lint`, `task typecheck` |
-| Fast inner loop (fix, types, unit and property tests) | `task check` |
-| All pre-commit-stage hooks | `task precommit` |
-| Conventional Commit | `task commit` |
+| Fast subset | `task test -- -m "not integration and not guards and not slow"` |
+| tox Python matrix and coverage | `uv run --locked --no-sync tox`, `... tox -e unit` |
+| Read-only format, lint, types | `task verify -- format`, `task verify -- lint`, `task verify -- types` |
+| Fast inner loop (fix, types, unit and property tests; no guards or integration) | `task check` |
+| All pre-commit-stage hooks | `uv run --locked --no-sync pre-commit run --all-files` |
+| Conventional Commit | `task pr` prompts without `--message`; the `commit-msg` hook runs `cz check` |
 | Version and changelog preview / preparation | `task version:preview`, `task version:prepare` |
 | Release products / operator publication | `task release:build`, `task release:publish TAG=v0.1.0` |
+| Pull request delivery preflight (read-only) | `task pr -- status` |
+| Operator delivery in one resumable command from any stage: commit, push, open, checks, repair, squash merge, switch to the base branch | `task pr -- --message "fix(x): ..."` |
 | Real APM delivery | `task apm:smoke` |
-| Capability source archive | `task capabilities:build -- --profile fullstack` |
 | Re-register the clone path on Windows | `task checkout:register` |
 
 One-off commands, not Task targets:
@@ -35,12 +40,16 @@ uv run --locked --no-sync python scripts/verify.py --help
 uv run --locked python -m scripts.checks.resources --json
 uv run --locked python -m scripts.render_native --write
 bun run --bun jscpd
+uv run --locked --no-sync python scripts/build_capabilities.py --profile fullstack
+uv run --locked --no-sync python packages/delivery/scripts/bootstrap_azure.py --help
 ```
 
 Notes:
 
 - The [Taskfile](../Taskfile.yml) owns targets; [editor tasks](editor.md#start)
-  wrap recurring ones. Do not add a target per executable.
+  launch a curated subset. A public target should combine steps or enforce
+  meaningful defaults, prerequisites or safety checks. Use internal targets
+  for shared implementation steps and the owning CLI for standalone commands.
 - Share editor-task defaults only where VS Code's schema permits inheritance,
   such as `problemMatcher`. Process tasks retain their own `type`, `command`
   and arguments. Keep Taskfile command order, prompts and dependency-audit
@@ -49,7 +58,7 @@ Notes:
   cannot bump them.
 - The verifier never syncs dependencies; a stale lock or missing tool fails.
   See the [verification contract](verification.md).
-- Test tiers: [tests/README.md](../tests/README.md); `task test:matrix`
+- Test tiers: [tests/README.md](../tests/README.md); tox matrix
   concurrency: [PROJECT.md](../PROJECT.md#commands).
 - Keep the clone on a local, non-synced path such as `C:\dev`, not a OneDrive
   known folder like Documents: sync and real-time scanning then process every
@@ -76,13 +85,9 @@ Notes:
 - Workload queue, worker sizing (`AGENT_KIT_TEST_WORKERS` overrides it) and
   session deadlines: [tests/README.md](../tests/README.md#running). Iterate with
   `task check`, then the touched gates; the full `task verify` runs in CI.
-- Clone outside OneDrive, ideally onto a Windows
-  [Dev Drive](https://learn.microsoft.com/windows/dev-drive/), which scans files
-  with Defender in asynchronous performance mode. Under a synced folder, sync and
-  real-time scanning slow every `.venv`, render and test file operation.
 - During local workload scopes, unset `GOMAXPROCS` and `RAYON_NUM_THREADS`
-  default to at most two for child tools that honor those settings. Existing
-  values remain unchanged, and CI receives no new defaults. These are
+  default to at most two for child tools that honor those settings. Values that
+  are already set are kept, and CI receives no such defaults. These are
   per-process Go and default Rayon pool limits, not machine-wide CPU caps; see
   the [Go runtime](https://pkg.go.dev/runtime#hdr-Environment_Variables) and
   [Rayon thread pool](https://docs.rs/rayon/latest/rayon/struct.ThreadPoolBuilder.html#method.num_threads)
@@ -96,13 +101,31 @@ Notes:
 ## Hooks and runtimes
 
 [.pre-commit-config.yaml](../.pre-commit-config.yaml) owns hook order, frozen
-SHAs, image digests and stages: **pre-commit** by default for fast
-file-scoped checks and **commit-msg** for Commitizen. There is no pre-push or
-manual stage: repository-wide gates (ty, import contracts, pins, drift, docs)
-run in `task verify` before handoff and in the CI verify matrix, so pushes stay
-instant. CI runs the pre-commit stage on every file and skips
-`no-commit-to-branch`, `uv-lock`, `dependency-audit` and `dependency-licenses`,
-which guard local commits or run in the audit job and verify matrix.
+SHAs, and [hook stages](https://pre-commit.com/#confining-hooks-to-run-at-certain-stages).
+There is no pre-push or manual hook stage.
+
+The advisory [edit hook](../scripts/edit_feedback.py) resolves and deduplicates
+edited paths, batches Ruff checks and separates convention checks by options
+for source, tests and templates. Long path lists split into bounded command
+lines. All subprocesses share 20 seconds. A timeout asks for `task check`;
+it does not mark unchecked files clean. In the mixed-file regression fixture
+(five source files, two tests, one template and a repeated source path) this
+reduces launches from 25 to five. This measures launches, not elapsed time.
+
+| Stage | Quality checks |
+| --- | --- |
+| Per edit | Focused `task test -- <file-or-node>` and advisory agent edit checks |
+| Local inner loop | `task check`: Ruff fixes and formatting, types, import contracts, fast unit and property tests |
+| Pre-commit | Staged-file hygiene, schemas, secrets, spelling and lint; workflow changes trigger Actions scans; the native contract also runs on deletions |
+| Pre-commit, dependency or license policy changes | Lock and audit hooks match dependency inputs; the license check also matches the allowlist. Expect these commits to take longer. |
+| Commit-msg | Commitizen validates the message; no test suite runs at commit time |
+| Full verification | Types, architecture, provenance, pins, docs and other static gates, followed by every test tier with branch coverage; use `task verify -- <gate>` for targeted agent handoff |
+| CI only | All-file hook sweep, dependency audit before installs, duplication, OS/Python matrix, APM consumer smoke, hosted scans, and artifact validation |
+
+CI's [all-file hook sweep](../.github/workflows/toolkit-ci.yml) skips the
+local branch hook and checks owned by other jobs: `uv-lock`,
+`dependency-audit`, `dependency-licenses`, and `native-contract`. The audit
+and verify jobs must still succeed for the required summary to pass.
 
 The local `executables-have-shebangs` hook reads Git index modes instead of
 working-tree permissions, which differ on Windows and Linux. It checks text
@@ -110,10 +133,18 @@ files marked executable in Git, preserves literal filenames, and decodes Git's
 NUL-delimited paths as UTF-8. The reverse shebang-to-executable check remains
 the upstream hook.
 
-Existing clones may delete a stale `.git/hooks/pre-push` left by an older
-bootstrap. Local hooks reuse the bootstrapped environment
+The local `native-contract` hook runs [native.py](../scripts/checks/native.py)
+on every commit (it reads a fixed set of files, so it is fast and also catches
+deletions and dependency changes). It detects an Autopilot default, an automatic
+question reply or a drifted hook launcher before push; `--no-verify` and `SKIP`
+bypass it, so the `native` gate in `task verify` and CI stays authoritative.
+
+Bootstrap installs only the `pre-commit` and `commit-msg` hook types, so a
+`.git/hooks/pre-push` file in a clone is stale and safe to delete. Local hooks reuse the bootstrapped environment
 (`uv run --locked --no-sync`); only `dependency-licenses` syncs, and only after
-`dependency-audit` has audited a changed lock; see
+`dependency-audit` has audited the lock. Changes to either uv workspace
+manifest (the toolkit or runtime package) or to `uv.lock` select the local
+lock, audit, and license hooks; see
 [dependency security](dependency-security.md).
 
 | Requirement | Detail |
@@ -131,7 +162,7 @@ directory first on `PATH`, or remove the stray copy from that interpreter
 (`python -m pip uninstall uv`, then `pyenv rehash`); do not rewrite user-global
 shims by hand.
 
-Generated capabilities, native agents and locks still get read-only checks; only
+Generated capabilities, native agents and locks get read-only checks; only
 the four whitespace/newline/line-ending/BOM fixers exclude owned outputs. Fix
 canonical source and regenerate with its owner; never edit attested output.
 
@@ -153,7 +184,7 @@ canonical source and regenerate with its owner; never edit attested output.
 
 The offline docs gate checks local files, not external links or anchors, and no
 tool checks external links automatically: third-party hosts time out at random
-and made CI unreliable. Check an external link by hand when you add one.
+and make CI unreliable. Check an external link by hand when you add one.
 
 ### Lint policy versus audit discovery
 
@@ -183,8 +214,8 @@ audit, not CI enforcement. Separate files are useful when an audit selects
 additional rules, but are not required merely to change failure behavior.
 
 The duplication template similarly retains its intentional source scope and
-threshold. jscpd 5.4.1 already respects `.gitignore`; removing `gitignore: true`
-does not broaden the scan. See the
+threshold. jscpd 5.4.1 respects `.gitignore` by default, so the template sets
+no `gitignore` option. See the
 [portable configuration guide](../packages/workflows/.apm/skills/kit-duplication-review/references/jscpd-configuration.md)
 for consumer-specific exclusions and the supported opt-out.
 
@@ -198,7 +229,7 @@ heuristic review guidance, not static or runtime certification; see the
 [bundled checker contract](../packages/backend/.apm/skills/kit-python-service/SKILL.md#bundled-checkers)
 for the AST gate's limits. In this repository, INI comments belong on separate
 lines: inline text is retained in values, as recorded by the
-[INI regression](../tests/unit/repo_guards/test_devtool_workflow.py).
+[INI regression](../tests/guards/test_devtool_workflow.py).
 
 The [Python instructions](../.apm/instructions/kit-python.instructions.md) and
 [portable checker](../packages/backend/.apm/skills/kit-python-service/assets/check_python.py)

@@ -1,5 +1,6 @@
 """Exercise Copier's APM onboarding foundation without installing capabilities."""
 
+import json
 from pathlib import Path
 import shutil
 import subprocess
@@ -7,6 +8,7 @@ import tomllib
 
 from apm_cli.policy.parser import load_policy
 from apm_cli.policy.policy_checks import run_policy_checks
+from copier import Settings
 import pytest
 from tests.integration.starter.rendering import Renders
 import yaml
@@ -191,6 +193,32 @@ def test_starter_rejects_unsupported_combinations(
         renders.shared(data)
 
 
+@pytest.mark.parametrize(
+    ("kind", "defaults", "message"),
+    [
+        ("frontend", {"ai": True}, "AI capabilities require"),
+        ("frontend", {"ai_service": "text"}, "AI capabilities require"),
+        ("library", {"ai": True}, "AI capabilities require"),
+        ("library", {"identity": True}, "library starter does not select identity"),
+        (
+            "library",
+            {"auth": "entra-bearer"},
+            "library starter does not select identity",
+        ),
+        (
+            "library",
+            {"iac": "terraform"},
+            "library starter does not select infrastructure",
+        ),
+    ],
+)
+def test_starter_rejects_hidden_defaults_for_unsupported_profiles(
+    renders: Renders, kind: str, defaults: dict[str, object], message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        renders.shared({"kind": kind}, settings=Settings(defaults=defaults))
+
+
 @pytest.mark.parametrize("target", ["copilot", "claude"])
 def test_starter_preserves_one_selected_target(renders: Renders, target: str) -> None:
     destination = renders.shared({"agent_provider": [target]})
@@ -325,7 +353,26 @@ def test_starter_task_commands_parse_without_installing(
         for path in destination.rglob("*")
         if path.is_file()
     }
-    for task in ["setup", "ci"]:
+    listing = subprocess.run(  # noqa: S603 - resolved Task; no target means default
+        [executable],
+        cwd=destination,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=_TASK_TIMEOUT_SECONDS,
+    )
+    assert listing.returncode == 0, listing.stderr
+    assert "* verify:" in listing.stdout
+    launchers = {
+        task["label"]: task
+        for task in json.loads(
+            (destination / ".vscode/tasks.json").read_text(encoding="utf-8")
+        )["tasks"]
+    }
+    verify = launchers["Verify"]
+    assert verify["command"] == "task"
+    assert launchers["PR: status"]["args"] == ["pr", "--", "status"]
+    for task in ["setup", "ci", *verify["args"]]:
         result = subprocess.run(  # noqa: S603 - resolved Task; fixed dry-run arguments
             [executable, "--dry", task],
             cwd=destination,
@@ -335,10 +382,19 @@ def test_starter_task_commands_parse_without_installing(
             timeout=_TASK_TIMEOUT_SECONDS,
         )
         assert result.returncode == 0, result.stderr
-        assert "apm install" in result.stdout + result.stderr
-        assert "apm audit --ci --policy ./apm-policy.yml" in (
-            result.stdout + result.stderr
-        )
+        output = result.stdout + result.stderr
+        assert ("apm install" in output) is (task in {"setup", "ci"})
+        assert "apm audit --ci --policy ./apm-policy.yml" in output
+    status = subprocess.run(  # noqa: S603 - resolved Task; fixed dry-run arguments
+        [executable, "--dry", "pr", "--", "status"],
+        cwd=destination,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=_TASK_TIMEOUT_SECONDS,
+    )
+    assert status.returncode == 0, status.stderr
+    assert "pr_delivery.py status" in status.stdout + status.stderr
     after = {
         path.relative_to(destination): path.read_bytes()
         for path in destination.rglob("*")

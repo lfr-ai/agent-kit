@@ -1,15 +1,30 @@
-"""Text inference orchestration and its single safe diagnostic boundary."""
+"""Text inference orchestration over a caller-owned port."""
 
+from collections.abc import Generator
+from contextlib import contextmanager
+from contextvars import ContextVar
 import logging
 
-from platform_kit_runtime.core.ai import (
-    AIError,
-    TextGenerator,
-    TextRequest,
-    TextResult,
-)
+from platform_kit_runtime.core.ai import AIError, TextGenerator, TextRequest, TextResult
 
 _LOGGER = logging.getLogger(__name__)
+_INFERENCE_ACTIVE = ContextVar("inference_active", default=False)
+
+
+@contextmanager
+def inference_diagnostics(*, logger: logging.Logger, event: str) -> Generator[None]:
+    """Log a typed failure once at the outermost call, including joined tasks."""
+    if _INFERENCE_ACTIVE.get():
+        yield
+        return
+    token = _INFERENCE_ACTIVE.set(True)
+    try:
+        yield
+    except AIError as error:
+        logger.warning(event, extra={"ai_failure": error.code})
+        raise
+    finally:
+        _INFERENCE_ACTIVE.reset(token)
 
 
 class TextGenerationService:
@@ -24,13 +39,10 @@ class TextGenerationService:
         self._generator = generator
 
     async def generate(self, *, request: TextRequest) -> TextResult:
-        """Return the provider's text response and log a handled failure once.
+        """Return the provider's text response and propagate typed failures.
 
-        A typed ``AIError`` is logged with its fixed code only and re-raised,
-        without fallback or repair; caller cancellation propagates unlogged.
+        A standalone request logs its failure code. A composed agent run
+        owns that diagnostic at its outer boundary.
         """
-        try:
+        with inference_diagnostics(logger=_LOGGER, event="ai.inference_failed"):
             return await self._generator.generate(request=request)
-        except AIError as error:
-            _LOGGER.warning("ai.inference_failed", extra={"ai_failure": error.code})
-            raise

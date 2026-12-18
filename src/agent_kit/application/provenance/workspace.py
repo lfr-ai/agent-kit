@@ -29,7 +29,7 @@ def json_value(document: SourceDocument | None) -> object:
         return None
     try:
         return json.loads(document.text, object_pairs_hook=unique_json_object)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
 
 

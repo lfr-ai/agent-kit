@@ -51,7 +51,9 @@ proven problems over a long list of opinions. Do not edit files.
     interactions. Mark resolved findings explicitly; do not repeat stale comments.
 
 Use the [evidence-driven review guide](../skills/kit-feedback-loop/references/review.md)
-for risk-based depth, specialist routing and review-quality feedback.
+for risk-based depth, specialist routing and review-quality feedback. For a
+large diff, a coordinator can split this review into one read-only reviewer per
+lens with the [review fleet](../skills/kit-subagent-delivery/references/delivery.md#review-fleet).
 
 ## Acceptance gates
 

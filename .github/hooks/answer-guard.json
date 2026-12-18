@@ -4,7 +4,8 @@
     "preToolUse": [
       {
         "matcher": "task_complete",
-        "command": "uv run --locked --no-sync python -m scripts.answer_guard copilot",
+        "bash": "if [ -x .venv/bin/python ]; then .venv/bin/python -I scripts/answer_guard.py copilot; else uv run --no-project --offline --no-config python -I scripts/answer_guard.py copilot; fi",
+        "powershell": "if (Test-Path .venv/Scripts/python.exe) { .venv/Scripts/python.exe -I scripts/answer_guard.py copilot } else { uv run --no-project --offline --no-config python -I scripts/answer_guard.py copilot }",
         "timeoutSec": 30
       }
     ]

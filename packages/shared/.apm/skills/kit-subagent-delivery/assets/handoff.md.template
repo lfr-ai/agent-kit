@@ -5,7 +5,7 @@
 
 ## Changed paths
 
-- `<path>`: <created | modified | deleted>, <one-line reason>
+- <none for read-only work, otherwise each changed path, action and reason>
 
 ## Evidence
 

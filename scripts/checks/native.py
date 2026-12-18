@@ -1,10 +1,21 @@
 """Validate this repository's explicit native adapter contract."""
 
+from __future__ import annotations
+
+from itertools import product
 import json
 from pathlib import Path
+import runpy
 import sys
+from typing import TYPE_CHECKING
+
+from jinja2 import StrictUndefined, TemplateError
+from jinja2.sandbox import SandboxedEnvironment
 
 from scripts.edit_feedback import CLAUDE_EDIT_TOOLS, COPILOT_EDIT_TOOLS
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 _ROOT = Path(__file__).resolve().parent.parent.parent
 _COMMAND = "uv run --locked --no-sync python scripts/session_context.py"
@@ -356,10 +367,36 @@ _VSCODE_TOOLCHAIN = {
     "chat.tools.terminal.autoApprove": _TERMINAL_APPROVAL,
 }
 
+_WORKSPACE_SETTINGS = ".vscode/settings.json"
+_INTERACTION_SETTINGS_FILES = (
+    _WORKSPACE_SETTINGS,
+    "packages/shared/.apm/skills/kit-editor/assets/settings.json.template",
+)
+_STARTER_SETTINGS = "packages/starter/template/.vscode/settings.json.jinja"
+_DEFAULT_CHAT_CONFIGURATION = "chat.defaultConfiguration"
+_CHAT_CHECKER = (
+    _ROOT / "packages/shared/.apm/skills/kit-editor/assets/check_chat_settings.py"
+)
+
 
 def _differs(value: object, expected: object) -> bool:
     """Compare JSON values strictly, so ``0`` never stands in for ``False``."""
     return value != expected or type(value) is not type(expected)
+
+
+def _shipped_interaction_contract(
+    settings: object, *, source: str, validate: Callable[[object], list[str]]
+) -> list[str]:
+    """Apply the consumer rules, plus forbid shipping an approval override."""
+    failures = [f"{source}: {finding}" for finding in validate(settings)]
+    if isinstance(settings, dict):
+        configuration = settings.get(_DEFAULT_CHAT_CONFIGURATION)
+        if isinstance(configuration, dict) and configuration.keys() - {"mode"}:
+            failures.append(
+                f"{source}: VS Code '{_DEFAULT_CHAT_CONFIGURATION}' must set only "
+                "'mode' in shipped settings, not approvals or other members."
+            )
+    return failures
 
 
 def _vscode_contract(settings: object) -> list[str]:
@@ -386,6 +423,61 @@ def _vscode_contract(settings: object) -> list[str]:
     if settings.get("chat.useClaudeHooks", False) is not False:
         failures.append("VS Code Local must not execute mirrored Claude hooks.")
     return failures
+
+
+def _vscode_failures(root: Path) -> list[str]:
+    """Validate interaction defaults wherever editor settings are shipped."""
+    checker = runpy.run_path(str(_CHAT_CHECKER))
+    parse: Callable[[str], object] = checker["parse_settings"]
+    validate: Callable[[object], list[str]] = checker["interaction_failures"]
+    failures: list[str] = []
+    for source in _INTERACTION_SETTINGS_FILES:
+        try:
+            settings = parse((root / source).read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            failures.append(f"{source}: VS Code settings file is missing.")
+            continue
+        except ValueError as exc:
+            failures.append(f"{source}: invalid JSON ({exc}).")
+            continue
+        failures.extend(
+            _shipped_interaction_contract(settings, source=source, validate=validate)
+        )
+        if source == _WORKSPACE_SETTINGS and isinstance(settings, dict):
+            failures.extend(_vscode_contract(settings))
+    failures.extend(_starter_vscode_failures(root, parse=parse, validate=validate))
+    return failures
+
+
+def _starter_vscode_failures(
+    root: Path,
+    *,
+    parse: Callable[[str], object],
+    validate: Callable[[object], list[str]],
+) -> list[str]:
+    """Check interaction defaults in every rendered editor tooling selection."""
+    failures: set[str] = set()
+    try:
+        source = (root / _STARTER_SETTINGS).read_text(encoding="utf-8")
+        template = SandboxedEnvironment(undefined=StrictUndefined).from_string(source)
+        for service, web, iac, ci in product(
+            ("none", "api"),
+            ("none", "react"),
+            ("none", "bicep", "terraform"),
+            ("github", "azure-devops"),
+        ):
+            rendered = template.render(service=service, web=web, iac=iac, ci=ci)
+            settings = parse(rendered)
+            failures.update(
+                _shipped_interaction_contract(
+                    settings, source=_STARTER_SETTINGS, validate=validate
+                )
+            )
+    except FileNotFoundError:
+        failures.add(f"{_STARTER_SETTINGS}: settings file is missing.")
+    except (TemplateError, ValueError) as exc:
+        failures.add(f"{_STARTER_SETTINGS}: cannot render JSON settings ({exc}).")
+    return sorted(failures)
 
 
 def _copilot_hook_failures(root: Path) -> list[str]:
@@ -436,11 +528,13 @@ def _copilot_hook_failures(root: Path) -> list[str]:
     present = sorted(path.name for path in hooks.glob("*.json"))
     if present != sorted(expected):
         return [f"Copilot hook files {present} differ from the reviewed set."]
-    for name, events in expected.items():
-        document = json.loads((hooks / name).read_text(encoding="utf-8"))
-        if document != {"version": 1, "hooks": events}:
-            return ["Copilot hook contract changed without a contract review."]
-    return []
+    return [
+        f".github/hooks/{name}: Copilot hook contract changed without a contract "
+        "review."
+        for name, events in expected.items()
+        if json.loads((hooks / name).read_text(encoding="utf-8"))
+        != {"version": 1, "hooks": events}
+    ]
 
 
 def _claude_settings_failures(root: Path) -> list[str]:
@@ -522,8 +616,7 @@ def check(root: Path) -> list[str]:
     """Find changed policy scope or hook execution ownership."""
     failures = _copilot_hook_failures(root)
     failures.extend(_claude_settings_failures(root))
-    vscode = json.loads((root / ".vscode/settings.json").read_text(encoding="utf-8"))
-    failures.extend(_vscode_contract(vscode))
+    failures.extend(_vscode_failures(root))
     if not (root / "scripts/session_context.py").is_file():
         failures.append("Local session context script is missing.")
     if not (root / "scripts/edit_feedback.py").is_file():

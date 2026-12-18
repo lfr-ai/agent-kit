@@ -16,66 +16,24 @@ APM installer.
 ## Why use it?
 
 - Start with one stack-specific profile instead of a large, always-on prompt.
-- Keep reusable guidance in one reviewed source, with pinned installs and
-  explicit update and rollback paths.
+- Keep reusable guidance in one reviewed source and pin the packages you use.
 - Ship procedures alongside templates and runnable checks—not just advice.
 
-**Status:** pre-release (0.1.0). Source validation and disposable APM smoke
-checks are automated; these do not certify every agent host, model or published
-profile. See [tested contracts and limits](docs/compatibility.md).
-
-No release is published yet (checked 2026-11-19). To try the current source, use
-the [contributor workflow](#contributing); the consumer walkthrough below
-requires a reviewed release and is not runnable with its placeholder.
+The source checkout supports validation and disposable APM smoke tests.
+See [compatibility](docs/compatibility.md) for the delivery contracts and the
+limits of that evidence.
 
 ## Install a profile in your project
 
 These steps are for a **consumer repository**—the application or service where
 you want to use the guidance. You need Git and the
-[APM CLI](https://github.com/microsoft/apm#installation); the maintainer-tested
-version is 0.35.1. You do not need this repository's Python/Bun toolchain.
-Choose a reviewed release containing the profile you need, then add one
-profile reference to your project's root `apm.yml`:
-
-```yaml
-name: my-service
-version: "0.1.0"
-targets: [copilot, claude]
-dependencies:
-  apm:
-    - lfr-ai/agent-kit/profiles/backend#<reviewed-tag>
-  mcp: []
-```
-
-`backend` already includes `shared`; you do not add `packages/shared` separately.
-Replace `<reviewed-tag>` with a published release tag that contains the profile manifests. The
-placeholder is not an installable version; if no suitable release exists,
-profile adoption is not ready.
-
-Before auditing, save and review the
-[consumer policy template](.apm/skills/kit-apm-adopt/assets/apm-policy.yml.template)
-as `apm-policy.yml` in your project. Allow the chosen profile and source-package
-paths and only the MCP servers you intend to use. Then install, compile and
-audit:
-
-```powershell
-apm install --target copilot,claude --no-trust-bin
-apm compile --target copilot
-apm compile --target claude
-apm audit --ci --policy ./apm-policy.yml
-```
-
-The profile declares its selected MCP
-configuration directly, so transitive MCP trust can stay disabled. The lockfile
-records the resolved source revisions and integrity data; review and commit
-`apm.lock.yaml`. In CI, use
-`apm install --frozen` and `apm audit` so the reviewed lock and installed files
-are checked rather than refreshed silently.
-
-> **APM policy note:** APM 0.35.1 does not automatically apply every
-> project-local policy file during installation. A successful policy-status
-> check is not an install-time enforcement boundary; wire policy and audit
-> checks into CI. See [policy and trust boundaries](docs/policy.md).
+[APM CLI](https://github.com/microsoft/apm#installation); this repository pins
+APM CLI 0.39.4. You do not need its Python/Bun toolchain.
+Remote installation requires a reviewed release tag that contains the profile
+and its package dependencies. The [consumer walkthrough](docs/setup-completeness.md#2-choose-a-profile-in-the-consumer-repository)
+covers the manifest, local policy, installation, compilation, audit, and frozen
+CI replay. Use the [contributor workflow](#contributing) to exercise delivery
+from a source checkout.
 
 ## Choose a profile
 
@@ -119,14 +77,11 @@ This repository is where maintainers edit reusable source under
 The catalog records inheritance, budgets and validation rules. It is not read by
 APM at install time.
 
-The generated `profiles/` directories contain compact APM meta-package
-manifests. Each references the pinned source packages selected by the catalog;
-no skills, instructions or assets are copied. That is why a consumer can
-reference `backend` once while the generated manifest pins its `shared` and
-`backend` source-package closure. The generated manifests are checked against
-their canonical sources and should not be edited by hand. The APM smoke checks
-source-package delivery; it does not certify resolution of a released profile's
-dependency closure (see [compatibility](docs/compatibility.md)).
+The generated profile meta-packages contain manifests rather than copies of
+the portable capabilities. A single `backend` reference selects `shared`,
+`backend`, and the native role packages for the requested targets. The
+separate [profile reference](.agents/agentic-setup/profiles.md) explains
+selection, generation, and ownership.
 
 Maintainers use repository tasks—not a consumer-facing Agent Kit CLI:
 
@@ -139,36 +94,18 @@ task apm:smoke
 ### Consumer repository
 
 The consumer owns its root `apm.yml`, `apm.lock.yaml`, policy, application
-checks, project facts, private knowledge and secrets. APM installs the selected
-profile into that repository's agent-tool locations. To update, change the
-reviewed profile reference, run `apm install`, review the lock and resulting
-files, then commit the change. To roll back, restore the previous reference and
-lock.
+checks, project facts, private knowledge, and secrets. APM installs the
+selected profile into that repository's agent-tool locations. The lock records
+the resolved revisions and integrity data.
 
 ## What profiles deliver—and what they do not
 
-Profiles package the selected APM instructions, skills, prompts, hooks and
-declared MCP configuration. APM then handles installation, compilation,
-integrity and auditing. A profile is a convenience package, not a sandbox or a
-replacement for host permissions, application tests or security review.
-
-Native agent-role files are currently generated for this repository's own
-Copilot and Claude setup; they are **not** included in consumer profile
-packages. See [compatibility](docs/compatibility.md) for what has and has not
-been verified.
-
-## Why APM and the catalog?
-
-- **APM is the consumer install path.** It resolves a pinned package reference,
-  records the lock, compiles for the selected hosts and audits installed files.
-- **The catalog is the source-repository authoring index.** It describes which
-  reusable bundles make up each profile and lets maintainers validate those
-  selections before publishing.
-- **Generated profile meta-packages connect the two.** APM consumes one small
-  package manifest and resolves its pinned source-package dependencies; it does
-  not interpret Agent Kit's catalog or profile inheritance. The manifest also
-  declares the selected MCP configuration directly, so consumers can keep
-  transitive MCP trust disabled.
+Profiles deliver selected instructions, skills, prompts, hooks, declared MCP
+configuration, and target-specific native roles. Each profile declares its MCP
+configuration directly, so consumers can keep transitive MCP trust disabled.
+A profile is not a sandbox or a replacement for host permissions, application
+tests, or security review. Disposable smoke tests cover local dependency
+resolution, not remote release resolution or live IDE and model behavior.
 
 ## Documentation
 

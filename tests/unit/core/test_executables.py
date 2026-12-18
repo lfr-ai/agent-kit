@@ -45,9 +45,10 @@ _HTTP = {
     "url": "https://example.com/mcp",
     "headers": {"X-MCP-Readonly": "true"},
 }
+_SHIPPED = ["guard.sh", "guard.ps1", "guard.py"]
 _HOOK_ENTRY = {
-    "bash": f"{_BASH_LAUNCHER}./scripts/guard.py",
-    "powershell": f"{_POWERSHELL_LAUNCHER}./scripts/guard.py",
+    "bash": f"{_BASH_LAUNCHER}./scripts/guard.sh",
+    "powershell": f"{_POWERSHELL_LAUNCHER}./scripts/guard.ps1",
     "timeoutSec": 10,
 }
 
@@ -133,42 +134,42 @@ def test_duplicate_names_are_rejected() -> None:
 
 
 def test_valid_hook_has_no_issues() -> None:
-    assert hook_issues(_hook_text(), ["guard.py"]) == []
+    assert hook_issues(_hook_text(), _SHIPPED) == []
 
 
 def test_hook_may_restate_the_command_type() -> None:
     """Copilot defaults ``type`` to ``command``, so the field is optional but closed."""
-    assert hook_issues(_hook_text({"type": "command"}), ["guard.py"]) == []
+    assert hook_issues(_hook_text({"type": "command"}), _SHIPPED) == []
 
 
 def test_hook_may_block_the_action_when_it_fails() -> None:
     """Claude Code's documented ``onFailure`` keeps a crashed guard fail-closed."""
-    assert hook_issues(_hook_text({"onFailure": "block"}), ["guard.py"]) == []
+    assert hook_issues(_hook_text({"onFailure": "block"}), _SHIPPED) == []
 
 
 @pytest.mark.parametrize("value", ["continue", "BLOCK", True, None, ["block"]])
 def test_hook_failure_policy_only_accepts_block(value: object) -> None:
-    assert hook_issues(_hook_text({"onFailure": value}), ["guard.py"])
+    assert hook_issues(_hook_text({"onFailure": value}), _SHIPPED)
 
 
 @pytest.mark.parametrize(
     "changes",
     [
-        {"bash": f"{_BASH_LAUNCHER}./scripts/other.py"},
-        {"bash": f"{_BASH_LAUNCHER}./scripts/guard.py; id"},
-        {"powershell": f"{_POWERSHELL_LAUNCHER}./scripts/guard.py; id"},
+        {"bash": f"{_BASH_LAUNCHER}./scripts/other.sh"},
+        {"bash": f"{_BASH_LAUNCHER}./scripts/guard.sh; id"},
+        {"powershell": f"{_POWERSHELL_LAUNCHER}./scripts/guard.ps1; id"},
         {"bash": "python3 ./scripts/guard.py"},
         {"powershell": "python ./scripts/guard.py"},
+        {"bash": "sh ./scripts/guard.sh"},
+        {"bash": "bash -x ./scripts/guard.sh"},
         {
-            "bash": _BASH_LAUNCHER.replace("python3 python", "perl")
-            + "./scripts/guard.py"
+            "powershell": "pwsh -NoProfile -ExecutionPolicy Bypass -File ./scripts/guard.ps1"
         },
-        {
-            "powershell": _POWERSHELL_LAUNCHER.replace("'python'", "'pwsh'")
-            + "./scripts/guard.py"
-        },
-        {"bash": f"{_POWERSHELL_LAUNCHER}./scripts/guard.py"},
-        {"bash": f"{_BASH_LAUNCHER}./scripts/../guard.py"},
+        {"powershell": f"{_POWERSHELL_LAUNCHER}./scripts/guard.sh"},
+        {"bash": f"{_POWERSHELL_LAUNCHER}./scripts/guard.ps1"},
+        {"bash": f"{_BASH_LAUNCHER}./scripts/guard.ps1"},
+        {"bash": f"{_BASH_LAUNCHER}./scripts/../guard.sh"},
+        {"bash": f"{_BASH_LAUNCHER}$(pwd)/scripts/guard.sh"},
         {"bash": "bash -c 'id'"},
         {"powershell": "pwsh -c id"},
         {"timeoutSec": 0},
@@ -180,7 +181,7 @@ def test_hook_failure_policy_only_accepts_block(value: object) -> None:
     ],
 )
 def test_unsafe_hook_entries_are_rejected(changes: Mapping[str, object]) -> None:
-    assert hook_issues(_hook_text(changes), ["guard.py"])
+    assert hook_issues(_hook_text(changes), _SHIPPED)
 
 
 @pytest.mark.parametrize(
@@ -199,7 +200,7 @@ def test_unsafe_hook_entries_are_rejected(changes: Mapping[str, object]) -> None
     ],
 )
 def test_malformed_hook_files_are_rejected(text: str) -> None:
-    assert hook_issues(text, ["guard.py"])
+    assert hook_issues(text, _SHIPPED)
 
 
 def test_hook_file_with_a_repeated_field_is_rejected() -> None:
@@ -208,19 +209,23 @@ def test_hook_file_with_a_repeated_field_is_rejected() -> None:
         '"timeoutSec": 10', '"timeoutSec": 99, "timeoutSec": 10'
     )
 
-    assert hook_issues(text, ["guard.py"]) == ["hook file repeats a field"]
+    assert hook_issues(text, _SHIPPED) == ["hook file repeats a field"]
+
+
+def test_deeply_nested_hook_file_is_reported_instead_of_crashing() -> None:
+    assert hook_issues("[" * 200_000, _SHIPPED) == ["hook file is not valid JSON"]
 
 
 @pytest.mark.parametrize(
     "entry",
     [
-        {**_HOOK_ENTRY, "bash": "uv run --locked --no-sync python ./scripts/guard.py"},
-        {**_HOOK_ENTRY, "command": "python3 ./scripts/guard.py"},
+        {**_HOOK_ENTRY, "bash": "uv run --locked --no-sync bash ./scripts/guard.sh"},
+        {**_HOOK_ENTRY, "command": "bash ./scripts/guard.sh"},
         {k: v for k, v in _HOOK_ENTRY.items() if k != "powershell"},
         {k: v for k, v in _HOOK_ENTRY.items() if k != "bash"},
         {
             **_HOOK_ENTRY,
-            "powershell": f'{_POWERSHELL_LAUNCHER}"$env:CLAUDE_PROJECT_DIR/scripts/guard.py"',
+            "powershell": f'{_POWERSHELL_LAUNCHER}"$env:CLAUDE_PROJECT_DIR/scripts/guard.ps1"',
         },
     ],
     ids=["uv-launcher", "single-shell-command", "no-powershell", "no-bash", "claude"],
@@ -231,20 +236,20 @@ def test_hooks_that_deny_every_tool_call_when_unable_to_run_are_rejected(
     """A fail-closed hook needs both shells, no environment sync and no host paths."""
     text = json.dumps({"version": 1, "hooks": {"preToolUse": [entry]}})
 
-    assert hook_issues(text, ["guard.py"])
+    assert hook_issues(text, _SHIPPED)
 
 
 def test_hook_script_must_ship_in_the_bundle() -> None:
     assert hook_issues(_hook_text(), [])
 
 
-@pytest.mark.parametrize("name", ["guard.py", "rules.policy"])
-def test_script_names_allow_python_and_policy(name: str) -> None:
+@pytest.mark.parametrize("name", ["guard.py", "rules.policy", "guard.sh", "guard.ps1"])
+def test_script_names_allow_launchers_python_and_policy(name: str) -> None:
     assert script_issue(name) is None
 
 
 @pytest.mark.parametrize(
-    "name", ["rules.json", "run.sh", "nested/guard.py", "../guard.py", ".py", ""]
+    "name", ["rules.json", "run.cmd", "nested/guard.sh", "../guard.py", ".py", ""]
 )
 def test_script_names_reject_other_files(name: str) -> None:
     assert script_issue(name) is not None

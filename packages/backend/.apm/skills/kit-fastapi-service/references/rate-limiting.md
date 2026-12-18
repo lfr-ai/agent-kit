@@ -1,7 +1,7 @@
 # Application rate limiting
 
 Reviewed 2026-10-23; external facts (draft status, library and server
-behavior) re-verified as of 2026-10-27. Templates:
+behavior) verified as of 2026-10-27. Templates:
 [rate_limit.py.template](../assets/rate_limit.py.template),
 [redis_rate_limit.py.template](../assets/redis_rate_limit.py.template), and
 [test_redis_rate_limit.py.template](../assets/test_redis_rate_limit.py.template).

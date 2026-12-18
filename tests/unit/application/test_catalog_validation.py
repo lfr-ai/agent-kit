@@ -68,6 +68,8 @@ if TYPE_CHECKING:
         ("packages//backend", None),
         ("packages/./backend", None),
         ("./", None),
+        ("packages/aux", None),
+        ("packages/foo:bar", None),
     ],
 )
 def test_contained_catalog_path_accepts_normal_and_rejects_unsafe(

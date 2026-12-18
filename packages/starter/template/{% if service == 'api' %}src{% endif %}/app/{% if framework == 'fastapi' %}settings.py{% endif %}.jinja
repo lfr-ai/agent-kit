@@ -21,6 +21,9 @@ from uuid import UUID
 {%- endif %}
 
 from platform_kit_runtime import RuntimeConfig
+{% if ai_agents -%}
+from platform_kit_runtime.agents import DecisionConfig
+{% endif -%}
 {% if ai_service == 'text' -%}
 from platform_kit_runtime.ai import AIConfigurationError, TextGenerationConfig
 {% endif -%}
@@ -84,6 +87,12 @@ class Settings(BaseSettings):
         tracing (bool): ``APP_TRACING``; span export needs the telemetry extra.
         max_request_body_bytes (int): ``APP_MAX_REQUEST_BODY_BYTES``; larger
             requests get 413 before a route reads them.
+{%- if ai_agents %}
+        decision_endpoint (str): ``APP_DECISION_ENDPOINT`` HTTPS resource origin.
+        decision_deployment (str): ``APP_DECISION_DEPLOYMENT`` deployment name.
+        decision_threshold (float): ``APP_DECISION_THRESHOLD`` minimum probability
+            for automatic execution, in ``(0, 1]``.
+{%- endif %}
 {%- if telemetry == 'application-insights' %}
         applicationinsights_connection_string (SecretStr | None): Set by the
             Azure deployment; it enables tracing and Azure Monitor export.
@@ -151,6 +160,11 @@ class Settings(BaseSettings):
     ai_api_version: str | None = None
     ai_entra_authentication: bool = False
     ai_managed_identity_client_id: UUID | None = None
+{%- endif %}
+{%- if ai_agents %}
+    decision_endpoint: str
+    decision_deployment: str
+    decision_threshold: float
 {%- endif %}
 
     def runtime_config(self) -> RuntimeConfig:
@@ -255,15 +269,27 @@ class Settings(BaseSettings):
         """Return explicit chat settings; reject implicit identity with ``ValueError``.
 
         ``AIConfigurationError`` propagates for invalid endpoint/auth contracts.
+{%- if ai_agents %}
+        Agents require keyless Azure v1 chat with a user-assigned identity.
+{%- else %}
         ``ai_model`` selects direct Azure or ``gateway/<job-alias>``; gateway
         mode requires a virtual key and forbids Entra and API versions.
+{%- endif %}
         """
         has_identity = self.ai_managed_identity_client_id is not None
+{%- if ai_agents %}
+        if not self.ai_entra_authentication or not has_identity:
+            message = (
+                "Agents require APP_AI_ENTRA_AUTHENTICATION=true and "
+                "APP_AI_MANAGED_IDENTITY_CLIENT_ID."
+            )
+{%- else %}
         if self.ai_entra_authentication != has_identity:
             message = (
                 "APP_AI_MANAGED_IDENTITY_CLIENT_ID is required only with "
                 "APP_AI_ENTRA_AUTHENTICATION."
             )
+{%- endif %}
             raise ValueError(message)
         return TextGenerationConfig(
             model=self.ai_model,
@@ -275,6 +301,16 @@ class Settings(BaseSettings):
             api_base=self.ai_api_base,
             api_version=self.ai_api_version,
             entra_authentication=self.ai_entra_authentication,
+        )
+{%- endif %}
+{%- if ai_agents %}
+
+    def decision_config(self) -> DecisionConfig:
+        """Return routing settings or raise ``AIConfigurationError`` if invalid."""
+        return DecisionConfig(
+            endpoint=self.decision_endpoint,
+            deployment=self.decision_deployment,
+            threshold=self.decision_threshold,
         )
 {%- endif %}
 
@@ -407,6 +443,12 @@ def load_settings() -> Settings:
     _validated(
         factory=settings.text_config,
         names=tuple(name for name in Settings.model_fields if name.startswith("ai_")),
+    )
+{%- endif %}
+{%- if ai_agents %}
+    _validated(
+        factory=settings.decision_config,
+        names=("decision_endpoint", "decision_deployment", "decision_threshold"),
     )
 {%- endif %}
     return settings

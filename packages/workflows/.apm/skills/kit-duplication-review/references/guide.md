@@ -59,7 +59,7 @@ in [duplication versus coincidence](judging-clones.md), and fixes in
 
 - [jscpd configuration template](../assets/jscpd.json.template)
 - [Report summarizer](../assets/summarize_jscpd_report.py)
-- [Evidence worksheet](../assets/templates/duplication-evidence-template.md)
+- [Evidence worksheet](../assets/templates/duplication-evidence.md.template)
 
 ## Sources
 

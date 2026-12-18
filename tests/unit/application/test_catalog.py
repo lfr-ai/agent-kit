@@ -370,10 +370,10 @@ def test_non_markdown_consumer_template_links_are_not_bundle_resources(
 ) -> None:
     asset = source_root / ".apm/skills/kit-toolkit/assets"
     asset.mkdir()
-    (asset / "llms.template.txt").write_text(
+    (asset / "llms.txt.template").write_text(
         "[Consumer facts](PROJECT.md)\n", encoding="utf-8"
     )
-    (asset / "PROJECT.template.md").write_text(
+    (asset / "PROJECT.md.template").write_text(
         "[Consumer policy](../../AGENTS.md)\n", encoding="utf-8"
     )
 

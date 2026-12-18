@@ -114,11 +114,25 @@ installation directory, which is generated and may move.
   Claude hooks can exit 0 on it so Copilot does not act twice.
 - On Windows, a bare `python` can resolve to a pyenv-win shim that outlasts the
   timeout or to the `WindowsApps` Store alias that exits 9009. Both templates
-  and the delivered `git-guard.json` therefore start with the same launcher,
-  which skips those and otherwise falls back to the bare name.
+  therefore start with an inline launcher that skips those and otherwise falls
+  back to the bare name.
 
 The delivered Git guard is registered by APM from `git-guard.json`; these templates
 are for an additional consumer-owned policy. Activate them only with their own tests.
+
+APM deploys a hook command only when it names one package-contained script after
+a plain interpreter, without shell expansion; it skips other entries with a
+"not deployed" warning. The delivered `git-guard.json` therefore runs
+`bash ./scripts/git_guard.sh` or
+`powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/git_guard.ps1`
+(`timeoutSec` 30, `onFailure: "block"`). Each launcher picks the first `python3`
+or `python` that is neither a pyenv-win shim nor the `WindowsApps` alias and runs
+`git_guard.py` beside it with the hook payload on standard input. If no usable
+interpreter is on `PATH`, the launcher reports a block and exits 2. Hook scripts
+are flat `.py`, `.policy`, `.sh` or `.ps1` files.
+A Group Policy that enforces `AllSigned` blocks the unsigned `git_guard.ps1`
+launcher. Supported Claude Code versions deny the call with
+`onFailure: "block"`; Copilot CLI timeouts are not a fail-closed guarantee.
 
 ## Verifying a registration
 

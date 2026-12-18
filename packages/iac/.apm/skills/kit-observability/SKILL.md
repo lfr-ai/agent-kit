@@ -57,7 +57,7 @@ affordable, and leaks nothing. Start with the [review guide](references/guide.md
     checks shared dependencies, readiness drains first, startup covers slow
     initialization.
 12. Record results in the
-    [telemetry evidence record](assets/templates/telemetry-evidence-template.md):
+    [telemetry evidence record](assets/templates/telemetry-evidence.md.template):
     samples, sampling, retention, risky attributes, and owners of each fix.
 
 ## Acceptance gates

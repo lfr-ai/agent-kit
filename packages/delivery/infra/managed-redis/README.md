@@ -83,7 +83,7 @@ are skips, not live validation.
 
 Before adoption, rollback is removal of these sources and their test. After
 adoption, cache data, DNS records, locks and logs already sent to the workspace
-are not undone by a source revert. Existing dev and test caches that relied on
-the old public default lose public access on the next deployment; set
-`allowPublicNetworkAccess` or add a private endpoint first.
+are not undone by a source revert. A deployment without
+`allowPublicNetworkAccess` disables public access on an existing dev or test
+cache; set it or add a private endpoint first.
 See [operator gates, rollback and sources](REFERENCE.md).

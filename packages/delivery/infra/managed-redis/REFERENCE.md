@@ -106,7 +106,7 @@ From the task research, not re-fetched while authoring:
   and [lock schema](https://learn.microsoft.com/en-us/azure/templates/microsoft.authorization/2020-05-01/locks).
 - [redis-entraid client](https://github.com/redis/redis-py-entraid).
 
-Diagnostics, checked on 2026-11-06:
+Diagnostics:
 
 - [Azure Managed Redis diagnostic settings](https://learn.microsoft.com/en-us/azure/redis/monitor-diagnostic-settings)
   (database-scoped `ConnectionEvents`, Log Analytics destination, event-based

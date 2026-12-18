@@ -17,11 +17,10 @@ Generated projections and lockfiles are changed through their owning tools.
 
 - Discuss contract-breaking or dependency changes before a large implementation.
 - Keep source changes and related tests/documentation together.
-- Write [Conventional Commits](https://www.conventionalcommits.org/); `task commit`
-  prompts for one and the `commit-msg` hook runs `cz check`.
+- Write [Conventional Commits](https://www.conventionalcommits.org/); `task pr`
+  prompts for one without `--message`, and the `commit-msg` hook runs `cz check`.
 - After cloning, run `task bootstrap` ([what it does](PROJECT.md#commands));
-  `task precommit`
-  checks every file. Install uv, Bun, Node.js and Docker before running all hooks.
+  `uv run --locked --no-sync pre-commit run --all-files` checks every file. Install uv, Bun, Node.js and Docker before running all hooks.
   Alternatively, open the repository in the dev container; see
   [dev container](docs/editor.md#dev-container).
   See [developer tooling](docs/devtools.md) for checks and prerequisites.

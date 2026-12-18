@@ -1,4 +1,8 @@
-lockfile_version: '1'
+lockfile_version: '4'
+apm_version: 0.39.4
+manifest_targets:
+- claude
+- copilot
 dependencies: []
 deployments:
 - kind: project-relative
@@ -36,10 +40,10 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:8dc1d69e792e5245619c85a968e4940479e14c5e0c551abe5ee9b11f201a6227
+  content_hash: sha256:d6649558d4b83682210f5978395fd07b1f31b82d5c27cdf6d307f3e124143e89
 - kind: project-relative
   target: claude
-  value: .claude/skills/kit-apm-adopt/assets/PROJECT.template.md
+  value: .claude/skills/kit-apm-adopt/assets/PROJECT.md.template
   runtime: null
   scope: project
   owners:
@@ -66,7 +70,7 @@ deployments:
   content_hash: sha256:894ab4a35d9b4ee36f541e91ba70efd4b00b30e365f887f79a6028e9c9ab9e05
 - kind: project-relative
   target: claude
-  value: .claude/skills/kit-apm-adopt/assets/llms.template.txt
+  value: .claude/skills/kit-apm-adopt/assets/llms.txt.template
   runtime: null
   scope: project
   owners:
@@ -81,7 +85,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:59f165c0d29cca811a7ae75021de10a7997d3b3dc8cdda404fbf041843f12f10
+  content_hash: sha256:950816c648009063daf8e7622434b3b9f0f5cfd04990e0ae7a13e04a1984314e
 - kind: project-relative
   target: claude
   value: .claude/skills/kit-apm-audit
@@ -216,10 +220,10 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:8dc1d69e792e5245619c85a968e4940479e14c5e0c551abe5ee9b11f201a6227
+  content_hash: sha256:d6649558d4b83682210f5978395fd07b1f31b82d5c27cdf6d307f3e124143e89
 - kind: project-relative
   target: copilot
-  value: .agents/skills/kit-apm-adopt/assets/PROJECT.template.md
+  value: .agents/skills/kit-apm-adopt/assets/PROJECT.md.template
   runtime: null
   scope: project
   owners:
@@ -246,7 +250,7 @@ deployments:
   content_hash: sha256:894ab4a35d9b4ee36f541e91ba70efd4b00b30e365f887f79a6028e9c9ab9e05
 - kind: project-relative
   target: copilot
-  value: .agents/skills/kit-apm-adopt/assets/llms.template.txt
+  value: .agents/skills/kit-apm-adopt/assets/llms.txt.template
   runtime: null
   scope: project
   owners:
@@ -261,7 +265,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:59f165c0d29cca811a7ae75021de10a7997d3b3dc8cdda404fbf041843f12f10
+  content_hash: sha256:950816c648009063daf8e7622434b3b9f0f5cfd04990e0ae7a13e04a1984314e
 - kind: project-relative
   target: copilot
   value: .agents/skills/kit-apm-audit
@@ -400,10 +404,10 @@ deployments:
 local_deployed_files:
 - .agents/skills/kit-apm-adopt
 - .agents/skills/kit-apm-adopt/SKILL.md
-- .agents/skills/kit-apm-adopt/assets/PROJECT.template.md
+- .agents/skills/kit-apm-adopt/assets/PROJECT.md.template
 - .agents/skills/kit-apm-adopt/assets/adoption.md.template
 - .agents/skills/kit-apm-adopt/assets/apm-policy.yml.template
-- .agents/skills/kit-apm-adopt/assets/llms.template.txt
+- .agents/skills/kit-apm-adopt/assets/llms.txt.template
 - .agents/skills/kit-apm-adopt/references/guide.md
 - .agents/skills/kit-apm-audit
 - .agents/skills/kit-apm-audit/SKILL.md
@@ -422,10 +426,10 @@ local_deployed_files:
 - .claude/rules/kit-python.md
 - .claude/skills/kit-apm-adopt
 - .claude/skills/kit-apm-adopt/SKILL.md
-- .claude/skills/kit-apm-adopt/assets/PROJECT.template.md
+- .claude/skills/kit-apm-adopt/assets/PROJECT.md.template
 - .claude/skills/kit-apm-adopt/assets/adoption.md.template
 - .claude/skills/kit-apm-adopt/assets/apm-policy.yml.template
-- .claude/skills/kit-apm-adopt/assets/llms.template.txt
+- .claude/skills/kit-apm-adopt/assets/llms.txt.template
 - .claude/skills/kit-apm-adopt/references/guide.md
 - .claude/skills/kit-apm-audit
 - .claude/skills/kit-apm-audit/SKILL.md
@@ -443,12 +447,12 @@ local_deployed_files:
 - .github/instructions/kit-authoring.instructions.md
 - .github/instructions/kit-python.instructions.md
 local_deployed_file_hashes:
-  .agents/skills/kit-apm-adopt/SKILL.md: sha256:8dc1d69e792e5245619c85a968e4940479e14c5e0c551abe5ee9b11f201a6227
-  .agents/skills/kit-apm-adopt/assets/PROJECT.template.md: sha256:688d956292fe60cfe3c2482527005689b2fb329ee0ac4dfc69491daddb21d24f
+  .agents/skills/kit-apm-adopt/SKILL.md: sha256:d6649558d4b83682210f5978395fd07b1f31b82d5c27cdf6d307f3e124143e89
+  .agents/skills/kit-apm-adopt/assets/PROJECT.md.template: sha256:688d956292fe60cfe3c2482527005689b2fb329ee0ac4dfc69491daddb21d24f
   .agents/skills/kit-apm-adopt/assets/adoption.md.template: sha256:c63e10819b843c9f6ca883767524873a183a68b1ff2771c6b11a7844e6552bc8
   .agents/skills/kit-apm-adopt/assets/apm-policy.yml.template: sha256:894ab4a35d9b4ee36f541e91ba70efd4b00b30e365f887f79a6028e9c9ab9e05
-  .agents/skills/kit-apm-adopt/assets/llms.template.txt: sha256:34e543f16308d920e915102643ddaa63a087f8ff4e38ae4f1384a1a8f42bf573
-  .agents/skills/kit-apm-adopt/references/guide.md: sha256:59f165c0d29cca811a7ae75021de10a7997d3b3dc8cdda404fbf041843f12f10
+  .agents/skills/kit-apm-adopt/assets/llms.txt.template: sha256:34e543f16308d920e915102643ddaa63a087f8ff4e38ae4f1384a1a8f42bf573
+  .agents/skills/kit-apm-adopt/references/guide.md: sha256:950816c648009063daf8e7622434b3b9f0f5cfd04990e0ae7a13e04a1984314e
   .agents/skills/kit-apm-audit/SKILL.md: sha256:111cf3e8cec4e161f93430bdc881a1cf15a065b79c644f4a0e3bda21be6fe77b
   .agents/skills/kit-apm-audit/assets/apm-audit-steps.yml.template: sha256:76c426afdeb8f5af239bbb28dd1ada0c544ba978903296af1de1029b9634b21f
   .agents/skills/kit-apm-audit/references/gates.md: sha256:4ae76979d2d5bcc3c1ab44fb1caf70dd296d6210dc2b8dd22ac13d55ab4bda6e
@@ -461,12 +465,12 @@ local_deployed_file_hashes:
   .agents/skills/kit-config-review/references/guide.md: sha256:dd08579e0e4e182fc9f8615aeeec32da7754980059f24dad55c02f3d941565eb
   .claude/rules/kit-authoring.md: sha256:1453ca58c39bd6292e2dd8ab24765fe89e0f7dc01b185c1201e9e3345c559aec
   .claude/rules/kit-python.md: sha256:ee709fdef361d170f83f609073d7ab026d67bc0a4017c198c3079506f18e0c86
-  .claude/skills/kit-apm-adopt/SKILL.md: sha256:8dc1d69e792e5245619c85a968e4940479e14c5e0c551abe5ee9b11f201a6227
-  .claude/skills/kit-apm-adopt/assets/PROJECT.template.md: sha256:688d956292fe60cfe3c2482527005689b2fb329ee0ac4dfc69491daddb21d24f
+  .claude/skills/kit-apm-adopt/SKILL.md: sha256:d6649558d4b83682210f5978395fd07b1f31b82d5c27cdf6d307f3e124143e89
+  .claude/skills/kit-apm-adopt/assets/PROJECT.md.template: sha256:688d956292fe60cfe3c2482527005689b2fb329ee0ac4dfc69491daddb21d24f
   .claude/skills/kit-apm-adopt/assets/adoption.md.template: sha256:c63e10819b843c9f6ca883767524873a183a68b1ff2771c6b11a7844e6552bc8
   .claude/skills/kit-apm-adopt/assets/apm-policy.yml.template: sha256:894ab4a35d9b4ee36f541e91ba70efd4b00b30e365f887f79a6028e9c9ab9e05
-  .claude/skills/kit-apm-adopt/assets/llms.template.txt: sha256:34e543f16308d920e915102643ddaa63a087f8ff4e38ae4f1384a1a8f42bf573
-  .claude/skills/kit-apm-adopt/references/guide.md: sha256:59f165c0d29cca811a7ae75021de10a7997d3b3dc8cdda404fbf041843f12f10
+  .claude/skills/kit-apm-adopt/assets/llms.txt.template: sha256:34e543f16308d920e915102643ddaa63a087f8ff4e38ae4f1384a1a8f42bf573
+  .claude/skills/kit-apm-adopt/references/guide.md: sha256:950816c648009063daf8e7622434b3b9f0f5cfd04990e0ae7a13e04a1984314e
   .claude/skills/kit-apm-audit/SKILL.md: sha256:111cf3e8cec4e161f93430bdc881a1cf15a065b79c644f4a0e3bda21be6fe77b
   .claude/skills/kit-apm-audit/assets/apm-audit-steps.yml.template: sha256:76c426afdeb8f5af239bbb28dd1ada0c544ba978903296af1de1029b9634b21f
   .claude/skills/kit-apm-audit/references/gates.md: sha256:4ae76979d2d5bcc3c1ab44fb1caf70dd296d6210dc2b8dd22ac13d55ab4bda6e

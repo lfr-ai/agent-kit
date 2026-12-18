@@ -4,13 +4,6 @@
   "presentation": {"clear": true},
   "tasks": [
     {
-      "label": "Task: list targets",
-      "detail": "Show the Taskfile targets of the active workspace folder.",
-      "type": "process",
-      "command": "task",
-      "args": ["--list"]
-    },
-    {
       "label": "Task: verify",
       "detail": "Run the completion gate of the active workspace folder.",
       "type": "process",
@@ -20,7 +13,7 @@
     },
     {
       "label": "Task: test",
-      "detail": "Run the fast test tier of the active workspace folder.",
+      "detail": "Run the tests of the active workspace folder.",
       "type": "process",
       "command": "task",
       "args": ["test"],

@@ -5,7 +5,7 @@ Start with the [consumer contract](README.md).
 ## Defaults this composition relies on
 
 From 2026-02-01, Azure RBAC authorization and soft delete (90-day retention) are
-platform defaults. The sources still declare `enableRbacAuthorization: true` and
+platform defaults. The sources declare `enableRbacAuthorization: true` and
 `enableSoftDelete: true`, so a redeployment reverts drift to access policies.
 They do not restate the retention period or the disabled deployment,
 template-deployment and disk-encryption access. `tenantId` and `sku` are
@@ -71,8 +71,8 @@ Key Vault control-plane API versions before 2026-02-01 retire on 2027-02-27,
 and 2026-02-01 is the first with the RBAC default. It is in the Azure/azapi
 2.13.0 schema and the Bicep 0.49.2 type index, so both tools type-check the
 vault properties.
-The REST specifications also publish 2026-05-15, which neither tool knows yet:
-adopt it in a later reviewed change.
+The REST specifications also publish 2026-05-15, which neither tool's schema
+includes; adopting it is a separate reviewed change.
 
 The integration test relocates the exact source closure, then runs Bicep
 format, lint, `build`, and `build-params` for the dev and prod examples. It
@@ -98,8 +98,6 @@ ownership by applying the other source; review import and state migration
 first.
 
 ## Sources
-
-Checked on 2026-11-11:
 
 - [Azure RBAC is the default access model from API 2026-02-01](https://learn.microsoft.com/en-us/azure/key-vault/general/access-control-default)
   and [Key Vault RBAC guide and built-in roles](https://learn.microsoft.com/en-us/azure/key-vault/general/rbac-guide).

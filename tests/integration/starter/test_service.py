@@ -44,11 +44,13 @@ _FOUNDATION = {
     ".jscpd.json",
     ".vscode/extensions.json",
     ".vscode/settings.json",
+    ".vscode/tasks.json",
     "README.md",
     "Taskfile.yml",
     "apm-policy.yml",
     "apm.yml",
     "pyproject.toml",
+    "scripts/check_chat_settings.py",
     "scripts/check_workspace.py",
 }
 # ci=github (the default) gives every project gated, automatic dependency updates.
@@ -129,9 +131,7 @@ def _run(arguments: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
     )
 
 
-def test_default_service_keeps_the_onboarding_foundation_unchanged(
-    foundation: Path,
-) -> None:
+def test_default_service_renders_only_onboarding_files(foundation: Path) -> None:
     assert _files(foundation) == _FOUNDATION | _DEPENDENCY_UPDATES
     answers = yaml.safe_load(_text(foundation, ".copier-answers.yml"))
     assert answers["service"] == "none"
@@ -161,6 +161,9 @@ def test_default_service_keeps_the_onboarding_foundation_unchanged(
     )
     assert list(yaml.safe_load(taskfile)["tasks"])[-1] == "duplication"
     assert taskfile.endswith(" -c .jscpd.json --silent .\n")
+    image = taskfile.rsplit("ghcr.io/kucherenko/jscpd:", 1)[1].split(" ", 1)[0]
+    workflow = _text(foundation, ".github/workflows/ci.yml")
+    assert f"ghcr.io/kucherenko/jscpd:{image} -c .jscpd.json --silent ." in workflow
     assert "ruff" not in taskfile
     assert "pytest" not in taskfile
     readme = _text(foundation, "README.md")
@@ -408,11 +411,17 @@ def test_api_tools_use_dedicated_configuration_files(scaffold: Path) -> None:
     pytest_config = ConfigParser()
     pytest_config.read_string(_text(scaffold, "pytest.ini"))
     assert pytest_config.sections() == ["pytest"]
-    assert dict(pytest_config["pytest"]) == {
+    settings = dict(pytest_config["pytest"])
+    markers = settings.pop("markers").strip().splitlines()
+    assert settings == {
         "strict": "true",
         "filterwarnings": "error",
         "testpaths": "tests",
         "tmp_path_retention_policy": "failed",
+    }
+    assert {marker.partition(":")[0].strip() for marker in markers} == {
+        "integration",
+        "slow",
     }
 
 
@@ -821,7 +830,10 @@ def test_api_generated_project_passes_its_own_checks_offline(
         "uv run --locked --no-sync ruff check --fix src tests scripts",
         "uv run --locked --no-sync ruff format src tests scripts",
         {"task": "typecheck"},
-        {"task": "test"},
+        (
+            'uv run --locked --no-sync pytest -m "not integration and not slow" '
+            "{{.CLI_ARGS}}"
+        ),
     ]
     # Ruff and pytest discover the project's own dedicated configuration files;
     # bare Ruff runs prove installed capabilities stay excluded.

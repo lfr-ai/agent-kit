@@ -2,8 +2,9 @@
 
 Copy to ``noxfile.py``. Sessions install from ``uv.lock`` through
 ``uv sync --locked`` so nox, CI and developers test the same versions. Run
-``nox -s unit`` while iterating and ``nox`` before handoff; CI runs the same
-sessions. Coverage thresholds live in the coverage configuration
+``nox -s unit`` while iterating (it skips tests marked slow) and ``nox`` as the
+full gate, which runs every default tier and coverage including slow tests; CI
+runs the same sessions. Coverage thresholds live in the coverage configuration
 (``fail_under``), not in session arguments, so every entry point agrees.
 """
 
@@ -59,8 +60,8 @@ def layout(session: nox.Session) -> None:
 
 @nox.session(python=PYTHON_VERSIONS)
 def unit(session: nox.Session) -> None:
-    """Fast, isolated tests; run on every change."""
-    _pytest(session, "unit", "-m", "unit")
+    """Fast, isolated tests without the slow ones; the inner loop."""
+    _pytest(session, "unit", "-m", "unit and not slow")
 
 
 @nox.session(python=PYTHON_VERSIONS)

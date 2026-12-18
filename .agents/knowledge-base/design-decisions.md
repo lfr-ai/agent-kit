@@ -28,8 +28,8 @@ Status values:
 | 2026-10-20 | [One uv, parallel CI jobs and an aggregate required check](../../memories/decisions.md#2026-10-20-one-uv-parallel-ci-jobs-and-an-aggregate-required-check) | Accepted | [toolkit-ci.yml](../../.github/workflows/toolkit-ci.yml) |
 | 2026-10-26 | [One kit, installed once, improved at its source](../../memories/decisions.md#2026-10-26-one-kit-installed-once-improved-at-its-source) | Accepted | [improvement loop](../../docs/feedback.md), native-rule behavior tests |
 | 2026-11-03 | [Native refresh validates everything but writes only changes](../../memories/decisions.md#2026-11-03-native-refresh-validates-everything-but-writes-only-changes) | Accepted | `task verify -- native`, native refresh regressions |
-| 2026-11-06 | [Docstrings are proportional; Raises lists only what the body raises](../../memories/decisions.md#2026-11-06-docstrings-are-proportional-raises-lists-only-what-the-body-raises) | Accepted | `task verify -- conventions`, [docstring contract tests](../../tests/unit/repo_guards/test_docstring_contract.py) |
-| 2026-11-06 | [Lean always-on context; reviewed second pass; checked acronyms](../../memories/decisions.md#2026-11-06-lean-always-on-context-reviewed-second-pass-checked-acronyms) | Accepted | [context budget tests](../../tests/unit/repo_guards/test_context_budget.py), `acronym-case` checker rule |
+| 2026-11-06 | [Docstrings are proportional; Raises lists only what the body raises](../../memories/decisions.md#2026-11-06-docstrings-are-proportional-raises-lists-only-what-the-body-raises) | Accepted | `task verify -- conventions`, [docstring contract tests](../../tests/guards/test_docstring_contract.py) |
+| 2026-11-06 | [Lean always-on context; reviewed second pass; checked acronyms](../../memories/decisions.md#2026-11-06-lean-always-on-context-reviewed-second-pass-checked-acronyms) | Accepted | [context budget tests](../../tests/guards/test_context_budget.py), `acronym-case` checker rule |
 
 ## Decisions evidenced in source
 

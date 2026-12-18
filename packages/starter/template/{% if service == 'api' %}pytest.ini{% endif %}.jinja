@@ -7,6 +7,9 @@ strict = true
 tmp_path_retention_policy = failed
 # Any warning fails its test, so deprecations surface before they break.
 filterwarnings = error
+markers =
+    integration: exercises a real application boundary; full verification and CI only
+    slow: long-running test excluded from the inner loop but included in full verification and CI
 {%- if framework == 'django' %}
 # pytest-django loads these before collecting tests: synthetic values over the
 # production settings module.

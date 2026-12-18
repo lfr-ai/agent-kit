@@ -768,30 +768,3 @@ def test_invalid_optional_workers_fail_closed(
 ) -> None:
     with pytest.raises(ValueError, match=message):
         render_native_agents(_assets(*roles), ("copilot",))
-
-
-def test_repository_coordinators_reach_selected_bundle_implementers() -> None:
-    """The shared orchestrator delegates to implementers of selected bundles only."""
-    root = Path(__file__).resolve().parents[3]
-    snapshot = FileCatalogAdapter().load(root)
-
-    def agents(profile: str) -> list[object]:
-        plan = CatalogService().compose(snapshot, profile, (), ("copilot",))
-        files = {item.relative_path: item.content for item in plan.files}
-        metadata, _ = _metadata(files[".github/agents/kit-orchestrator.agent.md"])
-        workers = metadata["agents"]
-        assert isinstance(workers, list)
-        return workers
-
-    shared = agents("shared")
-    assert "kit-backend-implementer" not in shared
-    assert {"kit-planner", "kit-deep-thinking"} <= set(shared)
-    assert not {"kit-ddd", "kit-sdd"} & set(shared)
-    assert {
-        "kit-backend-implementer",
-        "kit-contract-iac-lint",
-        "kit-ddd",
-        "kit-sdd",
-    } <= set(agents("backend"))
-    assert "kit-frontend-implementer" in agents("frontend")
-    assert "kit-infra-reviewer" in agents("iac")

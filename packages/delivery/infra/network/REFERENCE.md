@@ -143,7 +143,7 @@ API pins:
 
 These are offline source, schema and mocked-plan checks, not Azure service
 certification. Live behavior of the following needs an explicitly authorized
-operator session later:
+operator session:
 
 - address availability and quotas;
 - Container Apps acceptance of the delegated subnet with these settings;
@@ -180,7 +180,7 @@ endpoints, or restore lost Terraform state.
 
 ## Official sources
 
-Reviewed on 2026-11-12 (public Azure documentation only):
+Public Azure documentation:
 
 - [Virtual network API](https://learn.microsoft.com/en-us/azure/templates/microsoft.network/2025-01-01/virtualnetworks)
   and [network security group API](https://learn.microsoft.com/en-us/azure/templates/microsoft.network/2025-01-01/networksecuritygroups).

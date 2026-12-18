@@ -6,14 +6,33 @@ env:
   # Skip APM lifecycle scripts and the authentication and approval prompts.
   APM_NO_SCRIPTS: "1"
   APM_NON_INTERACTIVE: "1"
+{%- if ci == 'github' %}
+
+vars:
+  # Operator-run pull-request delivery helper deployed by the APM profile.
+  PR_DELIVERY: {{ '.agents' if 'copilot' in agent_provider else '.claude' }}/skills/kit-repository-setup/assets/pr_delivery.py
+{%- endif %}
 
 tasks:
+  default:
+    desc: List the available workflows
+    cmds:
+      - '"{{ '{{.TASK_EXE}}' }}" --list'
+
   workspace:check:
     internal: true
     run: once
     # Works before setup: no project environment, Python download or network access.
     cmds:
       - uv run --no-project --no-python-downloads --offline --python ">=3.13" python scripts/check_workspace.py
+{%- if ci == 'github' %}
+
+  pr:
+    desc: 'Resumable delivery from any stage - commit, push, open, watch, agent repair, squash-merge, back to base (operator; needs gh). Read-only: -- status'
+    interactive: true
+    cmds:
+      - uv run --locked --no-sync python {{ '{{.PR_DELIVERY}}' }} {{ '{{.CLI_ARGS}}' }}
+{%- endif %}
 
   setup:
     desc: Resolve reviewed tool dependencies and install the selected APM profile
@@ -44,10 +63,13 @@ tasks:
 {%- endif %}
 
   {{ 'verify:python' if web == 'react' else 'verify' }}:
-    desc: Check locks and explicit APM policy without installing or updating
+    desc: Check locks and explicit APM policy without installing or updating{% if service == 'api' %}, plus the app's format, lint, types and tests{% endif %}
     cmds:
       - task: workspace:check
       - uv lock --check
+{%- if 'copilot' in agent_provider %}
+      - uv run --locked --no-sync python scripts/check_chat_settings.py
+{%- endif %}
       - uv run --locked --no-sync apm policy status --policy-source ./apm-policy.yml --check --json
       - uv run --locked --no-sync apm audit --ci --policy ./apm-policy.yml
 {%- if service == 'api' %}
@@ -58,7 +80,7 @@ tasks:
 {%- endif %}
 
   {{ 'ci:python' if web == 'react' else 'ci' }}:
-    desc: Install only reviewed locks and check capability integrity
+    desc: Install only reviewed locks, check capability integrity, then run verify and the duplication check (needs a container engine)
     cmds:
       - task: workspace:check
       - uv audit --locked --preview-features audit-command
@@ -85,20 +107,20 @@ tasks:
       - uv sync --locked
 
   check:
-    desc: Fix lint and formatting, check types, then run the application tests
+    desc: Fix lint and formatting (writes files), check types, then run the application tests{% if web == 'react' %} and the web app's check{% endif %}
     cmds:
       - task: workspace:check
       # Lint fixes first, then the formatter has the final say on layout, as Ruff recommends.
       - uv run --locked --no-sync ruff check --fix {{ python_paths }}
       - uv run --locked --no-sync ruff format {{ python_paths }}
       - task: typecheck
-      - task: test
+      - uv run --locked --no-sync pytest -m "not integration and not slow" {{ '{{.CLI_ARGS}}' }}
 {%- if web == 'react' %}
       - task: web:check
 {%- endif %}
 
   typecheck:
-    desc: Check Python sources, tests and scripts with the project defaults
+    internal: true
     cmds:
       - task: workspace:check
       - uv run --locked --no-sync ty check
@@ -151,13 +173,6 @@ tasks:
 {%- endif %}
 {%- if web == 'react' %}
 
-  web:install:
-    desc: Install the single-page app's dependencies with Bun
-    dir: web
-    cmds:
-      - task: workspace:check
-      - bun install
-
   web:dev:
     desc: Serve the single-page app with hot reload{% if service == 'api' %} (run task start for the API){% endif %}
     dir: web
@@ -170,7 +185,7 @@ tasks:
     dir: web
     cmds:
       - task: workspace:check
-      - bun install --frozen-lockfile
+      - bun install --frozen-lockfile --ignore-scripts
       - task: web:check
 
   web:check:
@@ -180,10 +195,4 @@ tasks:
       - task: workspace:check
       - bun run check
 
-  web:build:
-    desc: Type-check and build the single-page app into web/dist
-    dir: web
-    cmds:
-      - task: workspace:check
-      - bun run build
 {%- endif %}

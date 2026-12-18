@@ -16,7 +16,7 @@ from scripts.workload import (
     worker_count,
 )
 
-_SUITES = ("unit", "property", "integration")
+_SUITES = ("unit", "property", "guards", "integration")
 _RUN_LOCK = pytest.StashKey[AbstractContextManager[None]]()
 # Options that only report and never run tests, so they must not queue.
 _QUERY_OPTIONS = (
@@ -28,7 +28,7 @@ _QUERY_OPTIONS = (
 )
 # Unmarked fast-tier tests must stay under this setup, call and teardown total; slower
 # tests belong in the slow tier or need fewer process launches. CI fails over budget.
-_FAST_TIERS = ("unit", "property")
+_FAST_TIERS = ("unit", "property", "guards")
 _FAST_TIER_BUDGET_SECONDS = 60.0
 
 

@@ -37,9 +37,9 @@ million seconds should fail validation, not production.
 The domain and application layers never import the settings module and never
 read the environment. Instead:
 
-- The composition root builds settings, then builds adapters with the facets
-  they need: `OrderRepository(settings.database)`,
-  `InvoiceClient(base_url=settings.billing.url, timeout=settings.billing.timeout)`.
+- The composition root builds settings, then passes each adapter only the
+  [validated facet](settings-layering.md#nested-settings-as-facets) or explicit
+  constructor arguments it needs.
 - Services receive collaborators, not settings. When a service needs a policy
   value (a retry limit, a page size), pass that value or a small frozen policy
   object.
@@ -51,6 +51,44 @@ read the environment. Instead:
 
 This matches the hexagonal dependency direction: configuration is an outer-layer
 concern that is translated into constructor arguments as it crosses inward.
+
+## When to use `from_config`
+
+Prefer a direct constructor for a simple mapping. If an adapter repeatedly
+translates settings into different types or units, give it an explicit named
+constructor. For example, `BillingClient` needs a URL string and a duration
+instead of the [billing facet](../assets/settings.py.template)'s `HttpUrl` and
+seconds. Import `Self` from `typing` and `timedelta` from `datetime`, then
+define this method on the client:
+
+```python
+@classmethod
+def from_config(cls, *, config: BillingClientSettings) -> Self:
+    """Build a client from the validated billing facet."""
+    return cls(
+        base_url=str(config.base_url),
+        api_key=config.api_key,
+        timeout=timedelta(seconds=config.timeout_seconds),
+    )
+```
+
+Call `BillingClient.from_config(config=settings.billing)` at startup. `Self`
+promises an instance of the calling class, so construct with `cls`. If selection
+can return a different implementation, use a factory returning the port type.
+Do not add a mixin that guesses constructor arguments from field names or
+unpacks the entire settings model. Test the conversion with an explicit facet:
+`timeout_seconds=0.5` must yield `timedelta(milliseconds=500)` without reading
+the environment.
+
+## Trusted experiment configuration
+
+Reserve Hydra for [composed experiments](reproducible-experiments.md), not
+service startup. Hydra's `instantiate()` executes Python selected by `_target_`,
+including nested targets by default. Accept only reviewed configuration and
+overrides from trusted sources, never request data. Prefer a Python mapping
+from validated labels to reviewed factories. For `instantiate()`, follow the
+[execution controls](reproducible-experiments.md#secrets-and-code-execution-boundaries)
+for the pinned version.
 
 ## Detecting hidden configuration
 
@@ -85,12 +123,12 @@ delimiter. Omit the `input` key for secret fields.
 - Boundary values pass; just-outside values fail.
 - Precedence: a constructor argument beats the environment; the environment
   beats dotenv.
-- Secrets never appear in `repr(settings)`, `str(error)`, or JSON dumps.
+- Secrets never appear in `repr(settings)`, formatted startup errors or JSON dumps.
 - The composition root can be built from explicit settings without touching the
   environment.
 
-The [settings test template](../assets/test_settings.py.template) covers each of
-these.
+Start with the [settings test template](../assets/test_settings.py.template).
+Add exact boundary cases and construction tests for the application's adapters.
 
 ## Sources
 
@@ -98,3 +136,5 @@ these.
 - <https://docs.pydantic.dev/latest/concepts/validators/>
 - <https://docs.pydantic.dev/latest/errors/errors/>
 - <https://docs.python.org/3/library/functools.html#functools.cache>
+- [PEP 673 - Self in class methods](https://peps.python.org/pep-0673/#use-in-classmethod-signatures)
+- [Hydra: instantiating objects with config](https://hydra.cc/docs/advanced/instantiate_objects/overview/)

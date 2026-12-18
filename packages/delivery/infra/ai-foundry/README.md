@@ -21,7 +21,7 @@ authentication and state.
 | Foundry resource | `AIServices`, `S0`, system-assigned identity, custom subdomain `name`, local auth disabled. |
 | Foundry project | One project, named like the resource, for the project endpoint. |
 | Model deployments | Exactly the `deployments` list, created one at a time. The module has no default model. |
-| Role assignments | `Cognitive Services OpenAI User` on the resource and `Foundry User` (formerly `Azure AI User`) on the project, for `principalId` only. |
+| Role assignments | `Cognitive Services OpenAI User` on the resource and `Foundry User` on the project, for `principalId` only. |
 | Private endpoint and DNS zone group | Only when `privateEndpoint` is supplied. Public network access is disabled unless dev or test opts in. |
 | Diagnostic settings | Only when `logAnalyticsWorkspaceId` is supplied: `allLogs` and `AllMetrics` to that workspace. |
 | Production `CanNotDelete` lock | Toolkit production policy, scoped to the Foundry resource (inherited by its project and deployments). |

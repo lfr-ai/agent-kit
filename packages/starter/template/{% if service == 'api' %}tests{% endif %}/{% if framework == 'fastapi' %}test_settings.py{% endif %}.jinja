@@ -74,6 +74,9 @@ def test_missing_or_unknown_stage_is_rejected(
 
 
 def test_ai_managed_identity_excludes_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+{%- if ai_agents %}
+    monkeypatch.setenv("APP_AI_API_KEY", "synthetic-key")
+{%- else %}
     monkeypatch.setenv("APP_AI_ENTRA_AUTHENTICATION", "true")
     monkeypatch.setenv(
         "APP_AI_MANAGED_IDENTITY_CLIENT_ID", "33333333-3333-4333-8333-333333333333"
@@ -81,12 +84,62 @@ def test_ai_managed_identity_excludes_keys(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setenv("APP_AI_MODEL", "openai/deployment")
     monkeypatch.setenv("APP_AI_API_BASE", "https://provider.invalid/openai/v1/")
     monkeypatch.delenv("APP_AI_API_VERSION", raising=False)
+{%- endif %}
     with pytest.raises(ConfigurationError):
         load_settings()
     monkeypatch.delenv("APP_AI_API_KEY")
     config = load_settings().text_config()
     assert config.entra_authentication is True
     assert config.api_key is None
+{%- if ai_agents %}
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "APP_AI_MANAGED_IDENTITY_CLIENT_ID",
+        "APP_AI_ENTRA_AUTHENTICATION",
+        "APP_DECISION_ENDPOINT",
+        "APP_DECISION_DEPLOYMENT",
+        "APP_DECISION_THRESHOLD",
+    ],
+)
+def test_required_agent_settings_have_no_fallback(
+    monkeypatch: pytest.MonkeyPatch, field: str
+) -> None:
+    monkeypatch.delenv(field)
+    with pytest.raises(ConfigurationError) as failure:
+        load_settings()
+    assert field in failure.value.fields
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("APP_DECISION_ENDPOINT", "http://decision.invalid"),
+        ("APP_DECISION_DEPLOYMENT", " "),
+        ("APP_DECISION_THRESHOLD", "0"),
+        ("APP_DECISION_THRESHOLD", "nan"),
+        ("APP_DECISION_THRESHOLD", "1.1"),
+    ],
+)
+def test_invalid_decision_settings_fail_safely(
+    monkeypatch: pytest.MonkeyPatch, field: str, value: str
+) -> None:
+    monkeypatch.setenv(field, value)
+    with pytest.raises(ConfigurationError) as failure:
+        load_settings()
+    assert field in failure.value.fields
+    assert failure.value.__context__ is None
+
+
+def test_agents_reject_keyed_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("APP_AI_ENTRA_AUTHENTICATION", "false")
+    monkeypatch.delenv("APP_AI_MANAGED_IDENTITY_CLIENT_ID")
+    monkeypatch.setenv("APP_AI_API_KEY", "synthetic-key")
+    with pytest.raises(ConfigurationError, match="APP_AI_ENTRA_AUTHENTICATION"):
+        load_settings()
+{%- else %}
 
 
 def test_gateway_is_an_explicit_keyed_model_selection(
@@ -111,6 +164,7 @@ def test_gateway_rejects_api_versions(
     monkeypatch.setenv("APP_AI_API_VERSION", version)
     with pytest.raises(ConfigurationError, match="APP_AI_API_VERSION"):
         load_settings()
+{%- endif %}
 {%- endif %}
 {%- if data == 'postgresql' %}
 

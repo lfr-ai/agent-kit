@@ -48,7 +48,7 @@ invalid tokens.
   response usage, which is cheaper but lets one oversized request through
   before the limit applies. Metrics need the logger and `metrics: true`, which
   this composition sets. In Application Insights, enable **Custom metrics
-  (Preview) with dimensions** by hand; Azure Monitor custom metrics are still a
+  (Preview) with dimensions** by hand; Azure Monitor custom metrics are a
   preview feature.
 - **Application Insights.** The component must be in the instance's resource
   group. The logger sends data with the system identity, and the composition
@@ -112,8 +112,6 @@ workspace's retention period. Never switch Bicep/Terraform ownership by
 applying the other source; review import and state migration first.
 
 ## Sources
-
-Checked on 2026-11-11:
 
 - [v2 tiers overview](https://learn.microsoft.com/en-us/azure/api-management/v2-service-tiers-overview),
   [feature comparison by tier](https://learn.microsoft.com/en-us/azure/api-management/api-management-features)

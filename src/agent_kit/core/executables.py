@@ -67,27 +67,23 @@ _HOOK_TYPE = "command"
 # Claude Code 2.1.295+ blocks the action when a hook cannot run; "continue" is
 # the host default for a failing hook, so only the fail-closed value is useful.
 _HOOK_FAILURE_POLICY = "block"
-# Bare ``python``/``python3`` can resolve on Windows to a pyenv-win shim slower than
-# the hook timeout or to the Microsoft Store alias that exits 9009; a fail-closed
-# hook then blocks every tool call. Each launcher skips both, falls back to the
-# bare name, and ends with the ``./scripts`` path that APM relocates per runtime.
-# Under a POSIX ``sh`` without ``type -P`` the lookup yields an error line, which
-# the ``-x`` test discards in favour of the bare name.
-BASH_HOOK_LAUNCHER: Final[str] = (
-    "py=$(type -aP python3 python | grep -v -i -e pyenv-win -e /WindowsApps/"
-    ' | head -n 1); [ -x "$py" ] || py=python3; "$py" '
-)
+# APM deploys only commands that name one package script after a plain interpreter,
+# without shell expansion. Interpreter discovery therefore lives in the shipped
+# ``.sh`` and ``.ps1`` launchers, and each command ends with the ``./scripts`` path
+# that APM relocates per runtime.
+BASH_HOOK_LAUNCHER: Final[str] = "bash "
 POWERSHELL_HOOK_LAUNCHER: Final[str] = (
-    "$py = Get-Command python.exe, python3.exe -CommandType Application"
-    " -ErrorAction Ignore | Where-Object Source -NotMatch 'pyenv-win|WindowsApps'"
-    " | Select-Object -First 1 -ExpandProperty Source;"
-    " if (-not $py) { $py = 'python' }; & $py "
+    "powershell -NoProfile -ExecutionPolicy Bypass -File "
 )
-_SCRIPT_PATH = r"\./scripts/(?P<script>[a-z][a-z0-9_]*\.py)\Z"
-_BASH_COMMAND = re.compile(re.escape(BASH_HOOK_LAUNCHER) + _SCRIPT_PATH)
-_POWERSHELL_COMMAND = re.compile(re.escape(POWERSHELL_HOOK_LAUNCHER) + _SCRIPT_PATH)
+_SCRIPT_NAME = r"\./scripts/(?P<script>[a-z][a-z0-9_]*\.{suffix})\Z"
+_BASH_COMMAND = re.compile(
+    re.escape(BASH_HOOK_LAUNCHER) + _SCRIPT_NAME.format(suffix="sh")
+)
+_POWERSHELL_COMMAND = re.compile(
+    re.escape(POWERSHELL_HOOK_LAUNCHER) + _SCRIPT_NAME.format(suffix="ps1")
+)
 _MAX_HOOK_TIMEOUT_SECONDS = 30
-_SCRIPT_SUFFIXES = frozenset({".py", ".policy"})
+_SCRIPT_SUFFIXES = frozenset({".py", ".policy", ".sh", ".ps1"})
 
 
 def mcp_issues(entries: object, *, allowed: Iterable[str]) -> list[str]:
@@ -290,7 +286,7 @@ def hook_issues(text: str, scripts: Iterable[str]) -> list[str]:
         data = json.loads(text, object_pairs_hook=unique_json_object)
     except DuplicateJSONFieldError:
         return ["hook file repeats a field"]
-    except ValueError:
+    except (ValueError, RecursionError):
         return ["hook file is not valid JSON"]
     hooks = _registrations(data)
     if hooks is None:
@@ -367,10 +363,10 @@ def script_issue(name: str) -> str | None:
     """Return why a path beneath ``.apm/hooks/scripts`` is not allowed, if it is not.
 
     Copilot drops JSON assets nested in hook directories, so runtime configuration
-    uses another suffix; only flat ``.py`` and ``.policy`` files are accepted. The
-    ``name`` is the path relative to ``.apm/hooks/scripts``.
+    uses another suffix; only flat ``.py``, ``.policy``, ``.sh`` and ``.ps1`` files
+    are accepted. The ``name`` is the path relative to ``.apm/hooks/scripts``.
     """
     path = PurePosixPath(name)
     if path.name != name or path.suffix not in _SCRIPT_SUFFIXES:
-        return "hook scripts must be flat .py or .policy files"
+        return "hook scripts must be flat .py, .policy, .sh or .ps1 files"
     return None
