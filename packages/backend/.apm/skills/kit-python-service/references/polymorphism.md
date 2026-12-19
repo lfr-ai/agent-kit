@@ -1,8 +1,9 @@
 # Polymorphism versus conditionals
 
-Replace a conditional with polymorphism when the same type switch appears in
-more than one place, or when new variants are expected. Keep the conditional
-when there is one decision, the variants are closed, and the branches are short.
+Consider polymorphism when the same type switch appears in more than one place
+or callers need to supply different behavior. Keep a single short conditional
+for a closed set of variants. Do not build an extension point for a hypothetical
+second implementation.
 
 ## Decision table
 
@@ -14,6 +15,21 @@ when there is one decision, the variants are closed, and the branches are short.
 | Strategy chosen at wiring time | Inject a `Protocol` implementation |
 | Data lookup with no behavior | `Mapping[Kind, Value]` constant |
 | Variant data with exhaustive handling | `StrEnum` or union of frozen records plus `match` and `assert_never` |
+
+## Name the responsibility
+
+- A **manager** coordinates state or a lifecycle, such as leasing and returning
+  connections. Name the resource (`ConnectionPool`) or use case (`StockService`)
+  rather than adding a `Manager` that only forwards calls.
+- A **strategy** performs one interchangeable operation, such as applying a
+  discount. A **factory** chooses or constructs the rule; it does not calculate
+  the discount. Keep a single construction choice in the composition root.
+- A **protocol** describes what the caller needs without requiring inheritance.
+  The [stock example](package-layout.md#worked-feature-check-stock) has one
+  external client and a fake behind the same port, not two business strategies.
+- Use an **abstract base class** when related implementations need a shared
+  algorithm with required steps. Put the common sequence in a concrete method
+  and mark the steps `@abstractmethod`. A shared signature alone needs no base.
 
 ## Pattern: strategy behind a port
 
@@ -106,7 +122,7 @@ fall behind the enum.
 
 ## When not to introduce polymorphism
 
-- Only one implementation exists and no second one is planned: keep a function.
+- One local calculation with no variation: keep a function.
 - The "strategy" would hold no state and one line of logic: a plain callable
   (`Callable[[Decimal], Decimal]`) is enough.
 - Inheritance used only to share helper code: prefer composition or a function.
@@ -115,6 +131,7 @@ fall behind the enum.
 
 - [PEP 634 - Structural pattern matching](https://peps.python.org/pep-0634/)
 - [PEP 544 - Protocols: structural subtyping](https://peps.python.org/pep-0544/)
+- [Python: abstract base classes](https://docs.python.org/3/library/abc.html)
 - [functools.singledispatch](https://docs.python.org/3/library/functools.html#functools.singledispatch)
 - [typing.assert_never](https://docs.python.org/3/library/typing.html#typing.assert_never)
 - [PEP 695 - Type parameter syntax and type statements](https://peps.python.org/pep-0695/)

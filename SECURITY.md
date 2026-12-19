@@ -16,17 +16,18 @@ public details. There is no guaranteed response SLA or paid bounty.
 
 ## Supported versions
 
-No version has been released yet, so no line receives security fixes. After the
-first release, only the current released 0.1.x line is eligible.
+Only the latest released 0.1.x line receives security fixes; the
+[changelog](CHANGELOG.md) lists releases. Unreleased revisions and moving
+branches receive none.
 This is an early-adoption toolkit, not a declaration of live-runtime certification.
-Use pinned versions; a newer unsupported line or a moving branch is not implicitly covered.
+Use pinned versions; a newer unsupported line is not implicitly covered.
 
 ## Boundaries
 
 - The advisory session hook is not authorization or a sandbox.
 - APM package integrity is not a malware verdict.
 - The supported compose path rejects weakened/unknown policy and unsafe paths.
-- Native permissions, credentials, and managed policy remain host-specific.
+- Native permissions, credentials, and managed policy are host-specific.
 - Never expose CI secrets to fork-triggered workflows.
 - Keep releases pinned and auditable; review script and integration changes as code.
 - Dependencies change only through the reviewed, audited lockfile; see

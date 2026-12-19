@@ -14,8 +14,12 @@ Read [PROJECT.md](PROJECT.md) for commands and [llms.txt](llms.txt) for context.
 ## Working method
 
 - Inspect relevant code and prior patterns before editing.
-- Keep research downloads and temporary reports in explicit absolute
-  temporary/session paths, never repository-relative output files. Retain source
+- Workers escalate questions. If real input is unavailable, report the blocked
+  decision and pause dependent work. Auto-replies are not consent.
+- Parallelize independent subagents without asking; small work stays direct,
+  parallel writers own disjoint paths, and workers never delegate.
+- Keep research downloads and temporary reports in absolute temporary/session
+  paths, never in the repository. Retain source
   links and durable decisions in the relevant documentation; inspect root
   artifacts before handoff.
 - Plan proportionately; iterate with `task check` or one focused test.
@@ -31,14 +35,14 @@ Read [PROJECT.md](PROJECT.md) for commands and [llms.txt](llms.txt) for context.
 - Preserve correct existing comments; change them only when explicitly requested or
   when a related behavior change makes them inaccurate.
 - Change dependencies only through `pyproject.toml` and `uv.lock`: run
-  `uv add --no-sync` (Claude denies it, so have an operator run it), then
-  `task verify -- dependencies` before syncing. Never run
-  ad-hoc installers or package runners such as `pip install`, `npx`, or `uvx`.
-- Git is read-only for agents in every repository, this one included: use only
+  `uv add --no-sync` (Claude denies it; ask an operator), then
+  `task verify -- dependencies` before syncing. Never run ad-hoc installers
+  (`pip install`, `npx`, `uvx`).
+- Git is read-only for agents in every repository: use only
   `diff`, `status`, `log`, `show`, `blame`, `ls-files` and `rev-parse`. Staging,
   commits, stash, branches, fetch, pull, push, pull requests and merges belong to
-  the operator; hand back the diff and the exact commands. The shared git guard
-  hook enforces this for Copilot and Claude.
+  the operator; hand back the diff and the exact commands. A shared guard hook
+  enforces this.
 - Propose commit messages as Conventional Commits (`fix(catalog): reject unknown
   fields`); the `commit-msg` hook runs `cz check` and rejects other shapes.
 - Remote publication, user-global setup

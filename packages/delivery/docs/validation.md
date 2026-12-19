@@ -80,9 +80,9 @@ zero and negative/fractional numbers are preserved without coercion.
 Catalog GitHub loading uses a PyYAML safe loader with an isolated boolean
 resolver: `on` remains a string key, unquoted true/false are booleans, and quoted
 scalars without explicit tags remain strings. Thus `"false"` is not a boolean
-default and `"1"` is not a number default. Legacy
+default and `"1"` is not a number default.
 `parse_yaml(..., workflow=True)` source-policy reads
-still retain all scalars as strings; Azure reads retain safe PyYAML scalar types.
+retain all scalars as strings; Azure reads retain safe PyYAML scalar types.
 No global PyYAML resolver is modified.
 
 Azure template types include `string`, `boolean`, `number`, `object`, and

@@ -1,6 +1,6 @@
 ---
 name: kit-llm-client
-description: Use when calling Azure OpenAI or Foundry models via bounded, privacy-aware clients.
+description: Use when calling Azure OpenAI or Foundry for generation or typed decisions.
 license: MIT
 ---
 
@@ -8,11 +8,13 @@ license: MIT
 
 ## Procedure
 
-1. Keep the `openai` SDK and any gateway inside infrastructure and expose the
-   narrow request, result and error contract in
-   [core.py.template](assets/core.py.template); read
-   [provider-abstraction.md](references/provider-abstraction.md).
-2. Call the Azure OpenAI v1 endpoint (`https://<resource>.openai.azure.com/openai/v1/`)
+1. Choose the protocol by the result needed. For classification, binary
+   gates or ranking, consider the separate
+   [Decision 1.1 contract](references/provider-abstraction.md#typed-decisions).
+   For generated text, use the chat port in
+   [core.py.template](assets/core.py.template). Keep SDKs and gateways in
+   infrastructure; do not send chat parameters to a decision endpoint.
+2. For chat, call the Azure OpenAI v1 endpoint (`https://<resource>.openai.azure.com/openai/v1/`)
    with `AsyncOpenAI` only for deployments documented to support it. Claude
    uses a separate native API; an operator-owned LiteLLM gateway can translate
    compatible chat requests. Do not add an in-process LiteLLM dependency. Read the
@@ -27,8 +29,8 @@ license: MIT
    deployments from configuration. Authenticate with Microsoft Entra (managed
    identity and `get_bearer_token_provider`); use an API key only where the
    resource permits it, loaded from the environment or a secret store.
-4. Set an output cap and per-attempt timeout on every request and an overall
-   deadline per user operation.
+4. Bound input and output (generation tokens or fixed questions and options),
+   set a per-attempt timeout and enforce an overall operation deadline.
 5. Classify errors as transient or permanent; retry only transient ones with
    capped, jittered backoff that honors Retry-After up to a limit
    ([reliability.md](references/reliability.md),
@@ -40,12 +42,12 @@ license: MIT
    cap; use a coordinated reservation or provider limit when one is required.
    Price usage from an explicit, reviewed price table.
 8. Validate structured output with a typed model, treat truncation and
-   refusals as typed errors, and allow at most one repair round
+   refusals as typed errors, and allow at most one repair round for generated text
    ([structured-output.md](references/structured-output.md),
    [structured_output.py.template](assets/structured_output.py.template)).
-9. Version prompts, keep untrusted text in the user message, and record prompt
-   name, version and served model on every call. For optional Langfuse-managed
-   versions, rollout labels and cold-start failure policy, select
+9. Version prompts and questions. Keep untrusted text in the user message or
+   decision state. Record the name, version and served model on every call.
+   For optional Langfuse-managed versions, rollout labels and cold-start failure policy, select
    [prompt-management.md](references/prompt-management.md).
 10. Log and trace metadata only; keep prompts, completions and provider
     messages out of normal logs and attach redaction to remaining paths
@@ -56,8 +58,8 @@ license: MIT
 11. Send only data required for the task and apply the application's
     retention, residency and privacy policy to every model deployment.
 12. Test timeout, refusal, malformed output, rate limiting, outage, budget and
-    breaker behavior with the scripted fake
-    ([fake_chat.py.template](assets/fake_chat.py.template)) and the copied tests
+    breaker behavior with protocol-specific fakes. For chat, use the
+    [scripted fake](assets/fake_chat.py.template) and the copied tests
     listed in [references/guide.md](references/guide.md).
 13. Measure output quality with an evaluation set before changing a prompt,
     model or parameter ([evaluation.md](references/evaluation.md)).
@@ -76,7 +78,7 @@ license: MIT
 - Structured outputs are validated; malformed, truncated and filtered outputs
   return typed errors.
 - Logs contain no prompt or completion content; a test proves it.
-- A request manifest such as
+- For chat, a request manifest such as
   [llm_request_template.json.template](assets/llm_request_template.json.template)
   documents the operation, alias, prompt version, caps and schema.
 

@@ -16,6 +16,12 @@ import yaml
 from agent_kit.application.catalog import CatalogService
 from agent_kit.application.provenance import ProvenanceService
 from agent_kit.core.errors import UnreadableDocumentError
+from agent_kit.core.executables import (
+    BASH_HOOK_LAUNCHER as _BASH_LAUNCHER,
+)
+from agent_kit.core.executables import (
+    POWERSHELL_HOOK_LAUNCHER as _POWERSHELL_LAUNCHER,
+)
 from agent_kit.infrastructure.catalog import FileCatalogAdapter
 from agent_kit.infrastructure.output import OutputAdapter
 
@@ -153,8 +159,8 @@ def _with_hook(source_root: Path, **changes: object) -> None:
                     "preToolUse": [
                         {
                             "type": "command",
-                            "bash": "python3 ./scripts/guard.py",
-                            "powershell": "python ./scripts/guard.py",
+                            "bash": f"{_BASH_LAUNCHER}./scripts/guard.sh",
+                            "powershell": f"{_POWERSHELL_LAUNCHER}./scripts/guard.ps1",
                             "timeoutSec": 10,
                             **changes,
                         }
@@ -164,7 +170,8 @@ def _with_hook(source_root: Path, **changes: object) -> None:
         ),
         encoding="utf-8",
     )
-    (scripts / "guard.py").write_text("print('guard')\n", encoding="utf-8")
+    for name in ("guard.sh", "guard.ps1", "guard.py"):
+        (scripts / name).write_text("print('guard')\n", encoding="utf-8")
     manifest = json.loads((bundle / "apm.yml").read_text(encoding="utf-8"))
     manifest["includes"] = [*manifest["includes"], ".apm/hooks/"]
     (bundle / "apm.yml").write_text(json.dumps(manifest), encoding="utf-8")
@@ -199,8 +206,8 @@ _HOOK_DELIVERY = {
                 "preToolUse": [
                     {
                         "type": "command",
-                        "bash": "python3 .github/hooks/scripts/agent-kit-backend/scripts/guard.py",
-                        "powershell": "python .github/hooks/scripts/agent-kit-backend/scripts/guard.py",
+                        "bash": f"{_BASH_LAUNCHER}.github/hooks/scripts/agent-kit-backend/scripts/guard.sh",
+                        "powershell": f"{_POWERSHELL_LAUNCHER}.github/hooks/scripts/agent-kit-backend/scripts/guard.ps1",
                         "timeoutSec": 10,
                     }
                 ]
@@ -210,6 +217,14 @@ _HOOK_DELIVERY = {
     ".github/hooks/scripts/agent-kit-backend/scripts/guard.py": b"print('guard')\n",
     ".claude/hooks/agent-kit-backend/scripts/guard.py": b"print('guard')\n",
 }
+_HOOK_DELIVERY.update(
+    {
+        path.removesuffix(".py") + suffix: content
+        for path, content in _HOOK_DELIVERY.items()
+        if path.endswith(".py")
+        for suffix in (".ps1", ".sh")
+    }
+)
 _CLAUDE_HOOKS = {
     "PreToolUse": [
         {
@@ -217,8 +232,8 @@ _CLAUDE_HOOKS = {
             "hooks": [
                 {
                     "type": "command",
-                    "command": 'python3 "${CLAUDE_PROJECT_DIR}/.claude/hooks/agent-kit-backend/scripts/guard.py"',
-                    "powershell": "python $env:CLAUDE_PROJECT_DIR/.claude/hooks/agent-kit-backend/scripts/guard.py",
+                    "command": f'{_BASH_LAUNCHER}"${{CLAUDE_PROJECT_DIR}}/.claude/hooks/agent-kit-backend/scripts/guard.sh"',
+                    "powershell": f"{_POWERSHELL_LAUNCHER}$env:CLAUDE_PROJECT_DIR/.claude/hooks/agent-kit-backend/scripts/guard.ps1",
                     "timeout": 10,
                 }
             ],
@@ -250,10 +265,29 @@ def test_delivered_hooks_and_merged_configuration_are_accepted(
     assert any(item.code == "provenance.delivery-drift" for item in report.findings)
 
 
+@pytest.mark.parametrize("with_unowned_file", [False, True])
+def test_hook_launcher_must_be_present_and_ledger_owned(
+    source_root: Path, tmp_path: Path, with_unowned_file: bool
+) -> None:
+    _with_hook(source_root)
+    output = _compose(source_root, tmp_path / "backend")
+    missing = next(path for path in _HOOK_DELIVERY if path.endswith(".ps1"))
+    _install_hook(
+        output, {path: data for path, data in _HOOK_DELIVERY.items() if path != missing}
+    )
+    if with_unowned_file:
+        (output / missing).write_bytes(_HOOK_DELIVERY[missing])
+
+    assert any(
+        item.code == "provenance.hooks" and item.path == missing
+        for item in _verify(output).findings
+    )
+
+
 def test_hook_failure_policy_is_projected_to_both_runtimes(
     source_root: Path, tmp_path: Path
 ) -> None:
-    """APM 0.35 copies unknown handler fields, so ``onFailure`` reaches Claude."""
+    """APM copies unknown handler fields, so ``onFailure`` reaches Claude."""
     _with_hook(source_root, onFailure="block")
     output = _compose(source_root, tmp_path / "backend")
     registration = ".github/hooks/agent-kit-backend-guard.json"
@@ -412,14 +446,8 @@ def _mcp_workspace(
     plan = CatalogService().compose(snapshot, "backend", (), (runtime,))
     output = OutputAdapter().write(plan, tmp_path / "backend")
     _install_hook(output, {})
-    server: dict[str, object] = {
-        "type": "local" if runtime == "copilot" and transport == "stdio" else transport,
-        **connection,
-    }
-    if runtime == "copilot":
-        server.update({"tools": ["*"], "id": ""})
-    relative = ".mcp.json" if runtime == "claude" else ".github/mcp.json"
-    target = output / relative
+    server: dict[str, object] = {"type": transport, **connection}
+    target = output / ".mcp.json"
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(
         json.dumps({"mcpServers": {"context7": server}}), encoding="utf-8"
@@ -513,15 +541,6 @@ def test_unselected_mcp_host_cannot_gain_ownership_from_matching_configuration(
         source_root, tmp_path, runtime=runtime, transport="http"
     )
     other = "copilot" if runtime == "claude" else "claude"
-    native = {key: value for key, value in server.items() if key not in {"tools", "id"}}
-    if other == "copilot":
-        native.update({"tools": ["*"], "id": ""})
-    relative = ".mcp.json" if other == "claude" else ".github/mcp.json"
-    target = output / relative
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(
-        json.dumps({"mcpServers": {"context7": native}}), encoding="utf-8"
-    )
     lock = output / "apm.lock.yaml"
     value = yaml.safe_load(lock.read_text(encoding="utf-8"))
     value["deployments"].append(
@@ -533,11 +552,15 @@ def test_unselected_mcp_host_cannot_gain_ownership_from_matching_configuration(
             "scope": "project",
             "owners": ["."],
             "active_owner": ".",
-            "content_hash": mcp_native_hash(native),
+            "content_hash": mcp_native_hash(server),
         }
     )
     lock.write_text(yaml.safe_dump(value), encoding="utf-8")
 
+    assert {item.code for item in _verify(output).findings} == {"provenance.delivery"}
+    duplicate = output / ".github/mcp.json"
+    duplicate.parent.mkdir(parents=True, exist_ok=True)
+    duplicate.write_bytes((output / ".mcp.json").read_bytes())
     codes = {item.code for item in _verify(output).findings}
     assert {"provenance.delivery", "provenance.mcp"} <= codes
 

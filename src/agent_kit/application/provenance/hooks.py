@@ -20,6 +20,8 @@ HOOK_SCRIPT: Final[re.Pattern[str]] = re.compile(
     r"(?:\.github/hooks/scripts|\.claude/hooks)/[^/]+/scripts/([^/]+)"
 )
 HOOK_REGISTRATION: Final[re.Pattern[str]] = re.compile(r"\.github/hooks/[^/]+\.json")
+# APM relocates every ``./`` or ``.\`` path not preceded by ``.`` or ``$``.
+_RELATIVE_SCRIPT = re.compile(r"(?<![.$])\.[\\/]([^\s\"']+)")
 
 
 def check_hook_source(native_actual: dict[str, str], findings: list[Finding]) -> None:
@@ -67,33 +69,34 @@ def hook_authored(relative: str, authored: dict[str, str]) -> bool:
 
 
 def _hook_projections(
-    document: SourceDocument, package: str
+    data: JSONObject, package: str
 ) -> tuple[JSONObject, list[JSONObject]]:
     """Project the closed hook schema into the two pinned APM native formats.
 
     Args:
-        document (SourceDocument): Authored, already validated hook registration.
+        data (JSONObject): Authored, already validated hook registration.
         package (str): Package name embedded in native script paths.
 
     Returns:
         tuple[JSONObject, list[JSONObject]]: The Copilot registration document,
         then the Claude ``PreToolUse`` handler entries, both in source order.
     """
-    data = json_value(document)
-    hooks = data.get("hooks") if is_json_object(data) else None
+    hooks = data.get("hooks")
     entries = hooks.get("preToolUse") if is_json_object(hooks) else None
     copilot: list[JSONObject] = []
     claude: list[JSONObject] = []
+    copilot_root = f".github/hooks/scripts/{package}"
+    claude_root = f".claude/hooks/{package}"
     for entry in entries if isinstance(entries, list) else []:
         if not is_json_object(entry):
             continue
-        script = str(entry["bash"]).removeprefix("python3 ./")
-        base = f".claude/hooks/{package}/{script}"
+        bash = str(entry["bash"])
+        powershell = str(entry["powershell"])
         copilot.append(
             {
                 **entry,
-                "bash": f"python3 .github/hooks/scripts/{package}/{script}",
-                "powershell": f"python .github/hooks/scripts/{package}/{script}",
+                "bash": _relocate(bash, copilot_root),
+                "powershell": _relocate(powershell, copilot_root),
             }
         )
         claude.append(
@@ -102,8 +105,12 @@ def _hook_projections(
                 "hooks": [
                     {
                         "type": "command",
-                        "command": f'python3 "${{CLAUDE_PROJECT_DIR}}/{base}"',
-                        "powershell": f"python $env:CLAUDE_PROJECT_DIR/{base}",
+                        "command": _relocate(
+                            bash, f"${{CLAUDE_PROJECT_DIR}}/{claude_root}", quote='"'
+                        ),
+                        "powershell": _relocate(
+                            powershell, f"$env:CLAUDE_PROJECT_DIR/{claude_root}"
+                        ),
                         "timeout": entry["timeoutSec"],
                         **_failure_policy(entry),
                     }
@@ -111,6 +118,22 @@ def _hook_projections(
             }
         )
     return {"version": 1, "hooks": {"preToolUse": copilot}}, claude
+
+
+def _relocate(command: str, root: str, *, quote: str = "") -> str:
+    """Apply APM's relative-script rewrite to one authored launcher command.
+
+    Args:
+        command (str): Validated launcher whose ``./`` script path is relocated.
+        root (str): Native script directory that replaces the leading ``./``.
+        quote (str): Quote APM wraps around the relocated path, if any.
+
+    Returns:
+        str: The command with each relative script path moved beneath ``root``.
+    """
+    return _RELATIVE_SCRIPT.sub(
+        lambda match: f"{quote}{root}/{match.group(1)}{quote}", command
+    )
 
 
 def _failure_policy(entry: JSONObject) -> JSONObject:
@@ -157,14 +180,21 @@ def _expected_hooks(
                 findings, "provenance.hooks", "hook needs a named apm.yml package", path
             )
             continue
-        native, handlers = _hook_projections(document, package)
+        data = json_value(document)
+        if not is_json_object(data):
+            add_finding(findings, "provenance.hooks", "authored hook is invalid", path)
+            continue
+        native, handlers = _hook_projections(data, package)
         copilot[f".github/hooks/{package}-{PurePosixPath(path).name}"] = native
         claude.extend(handlers)
     return copilot, claude
 
 
 def check_hook_configuration(
-    snapshot: ComposedSnapshot, findings: list[Finding]
+    snapshot: ComposedSnapshot,
+    findings: list[Finding],
+    *,
+    delivery: dict[str, str],
 ) -> None:
     """Bind effective hook events, commands and disabling settings to source."""
     documents = {item.relative_path: item for item in snapshot.files}
@@ -187,6 +217,35 @@ def check_hook_configuration(
                 relative,
             )
     _check_claude_hooks(documents, claude, package, selected, findings)
+    if package is not None and copilot:
+        _check_installed_scripts(documents, delivery, package, selected, findings)
+
+
+def _check_installed_scripts(
+    documents: dict[str, SourceDocument],
+    delivery: dict[str, str],
+    package: str,
+    selected: list[object],
+    findings: list[Finding],
+) -> None:
+    """Require each selected runtime's hook scripts in both the tree and the ledger."""
+    for runtime, root in (
+        (NativeRuntime.COPILOT, f".github/hooks/scripts/{package}/scripts/"),
+        (NativeRuntime.CLAUDE, f".claude/hooks/{package}/scripts/"),
+    ):
+        if runtime not in selected:
+            continue
+        for path, document in documents.items():
+            if document.is_directory or not path.startswith(".apm/hooks/scripts/"):
+                continue
+            relative = root + PurePosixPath(path).name
+            if relative not in documents or relative not in delivery:
+                add_finding(
+                    findings,
+                    "provenance.hooks",
+                    "installed hook script is missing or not owned by the APM ledger",
+                    relative,
+                )
 
 
 def _check_claude_hooks(

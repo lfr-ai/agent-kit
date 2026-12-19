@@ -15,14 +15,15 @@
 
 ## Enforcement
 
-APM 0.35.1 defaults `enforcement` to `warn`, not `block`; the explicit
-`enforcement: block` is an intentional override. `fetch_failure: block` separately
+APM 0.39.4 defaults `enforcement` to `warn`, not `block`; the explicit
+`enforcement: block` is an intentional override. Policy applies to `install`,
+`compile`, `run` and `pack`. `fetch_failure: block` separately
 rejects policy-fetch failures and does not replace rule enforcement.
 APM defaults `mcp.trust_transitive` to `false`; source and consumer templates omit
 it to use that default. The toolkit treats omission as `false`, accepts explicit
 `false` for compatibility, and rejects `true` and false-like values.
 Unknown policy keys are also rejected. These defaults are checked against the pinned
-APM parser and its [versioned policy schema](https://github.com/microsoft/apm/blob/v0.35.1/docs/src/content/docs/reference/policy-schema.md);
+APM parser and its [versioned policy schema](https://github.com/microsoft/apm/blob/v0.39.4/docs/src/content/docs/reference/policy-schema.md);
 recheck them when upgrading APM.
 
 ```powershell
@@ -44,13 +45,15 @@ enforcement boundary where available.
 
 `version` is a policy revision, not a minimum CLI version. The exact CLI version
 is pinned in the Python manifest and lock, then checked at the executable boundary.
-APM 0.35.1 is pinned after its 14-day cooldown ended on 2026-11-25
-([upgrade evidence](sources.md#pins)); its policy schema, discovery and
-workflow-runner sources are unchanged from 0.35.0. Since 0.35.0 (pinned
-2026-11-05; compared with 0.33.0), frozen installation no longer rewrites an
-incomplete lock and instead fails with the unrecorded paths, verifies local
+The pinned APM 0.39.4 ([pin evidence](sources.md#pins)) writes
+`lockfile_version: '4'` and reads lock versions 1 to 4; the toolkit ledger
+verifier accepts the same range. In CI, `apm install` with a committed lock
+behaves like `apm install --frozen`. Frozen installation fails with
+the unrecorded paths instead of rewriting an incomplete lock, verifies local
 snapshots against locked hashes, and fails closed when an explicitly supplied
-policy cannot be loaded. Before changing the pin again, test the current lock against frozen
+policy cannot be loaded. Dependency allow lists match the source selected by a
+manifest `replace` rule, such as a local path `../catalog/profiles/shared`, not
+the original package identity. Before changing the pin, test the current lock against frozen
 install and rerun the APM smoke. Change the pin only through the reviewed
 dependency workflow.
 Every policy key this repository uses is valid in APM policy; APM also
@@ -60,11 +63,11 @@ baseline does not set.
 ## Scope
 
 - `APM_NO_SCRIPTS=1` disables APM lifecycle scripts in controlled processes.
-  APM describes it as a [test safety switch](https://github.com/microsoft/apm/blob/v0.35.1/docs/src/content/docs/reference/environment-variables.md),
+  APM describes it as a [test safety switch](https://github.com/microsoft/apm/blob/v0.39.4/docs/src/content/docs/reference/environment-variables.md),
   not a production trust policy or a general sandbox.
-- `APM_NON_INTERACTIVE=1` disables interactive authentication and executable
-  approval prompts, but not every APM prompt: the [APM workflow runner](https://github.com/microsoft/apm/blob/v0.35.1/src/apm_cli/workflow/runner.py)
-  can still request missing parameters. The APM adapter, verification gates,
+- `APM_NON_INTERACTIVE=1` forces non-interactive behavior; the same
+  [environment variable reference](https://github.com/microsoft/apm/blob/v0.39.4/docs/src/content/docs/reference/environment-variables.md)
+  lists it for automation and tests. The APM adapter, verification gates,
   and smoke commands also close stdin and enforce timeouts.
 - Root first-party content is trusted by APM; review it as executable context.
 - Native host authorization remains separate from this policy. Its MCP
@@ -99,7 +102,7 @@ allowlist for Agent Kit profile packages and their source dependencies. These
 sections do not mean "deny `git add`." The Git rules live in the delivered hook
 policy below.
 
-APM 0.35.1 policy `executables` rules are package-scoped, not a per-file
+APM 0.39.4 policy `executables` rules are package-scoped, not a per-file
 SHA-256 allowlist, and `executables.deny_all` would also block the hook and
 self-defined MCP servers this kit delivers, so the policy omits it. Executable content is constrained by the closed schemas
 that the repository's `task verify -- source` gate enforces (see below), not by
@@ -109,20 +112,34 @@ a consumer-facing Agent Kit command.
 
 Hooks and MCP are delivered by APM, not copied by hand:
 
-- **Hook.** `shared` ships one `preToolUse` hook, [git-guard.json](../packages/shared/.apm/hooks/git-guard.json),
-  whose [launcher](../packages/shared/.apm/hooks/scripts/git_guard.py) runs the
+- **Hook.** `shared` ships one `preToolUse` hook, [git-guard.json](../packages/shared/.apm/hooks/git-guard.json):
+  `bash ./scripts/git_guard.sh` and
+  `powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/git_guard.ps1`,
+  with `timeoutSec: 30` and `onFailure: "block"`. The launchers
+  [git_guard.sh](../packages/shared/.apm/hooks/scripts/git_guard.sh) and
+  [git_guard.ps1](../packages/shared/.apm/hooks/scripts/git_guard.ps1) start
+  [git_guard.py](../packages/shared/.apm/hooks/scripts/git_guard.py) beside them
+  with the hook payload on stdin; it runs the
   [guard](../packages/shared/.apm/hooks/scripts/tool_guard.py) with
   [git-guard.policy](../packages/shared/.apm/hooks/scripts/git-guard.policy).
   APM merges it into `.github/hooks/` and `.claude/settings.json`. Every profile includes `shared`.
+  APM deploys a hook command only when it names one package-contained script
+  after a plain interpreter without shell expansion (`$(...)`, backticks,
+  parentheses or the `&` call operator); it skips any other entry with a
+  "not deployed" warning. A Group Policy that enforces `AllSigned` blocks the
+  unsigned `git_guard.ps1` launcher.
   This maintainer repository declares no packages (`dependencies: {}`), so it
-  registers the same launcher at project scope in
+  registers `git_guard.py` directly at project scope in
   [.github/hooks/git-guard.json](../.github/hooks/git-guard.json) and
   [.claude/settings.json](../.claude/settings.json).
 - **MCP.** Each profile manifest declares the selected `dependencies.mcp`;
-  APM writes `.mcp.json` and `.github/mcp.json`.
+  Copilot CLI and Claude Code share the project `.mcp.json`. Provenance
+  rejects additional servers in `.github/mcp.json`, which Copilot CLI also reads.
 - **Closed schemas.** `task verify -- source` rejects any hook or server outside the
   schema in [executables.py](../src/agent_kit/core/executables.py): hooks run only a
-  bundled `python ./scripts/<name>.py`; servers are `https` or loopback `http`
+  bundled `./scripts/<name>.sh` through `bash` or `./scripts/<name>.ps1` through the
+  fixed `powershell` launcher, and hook scripts are flat `.py`, `.policy`, `.sh` or
+  `.ps1` files; servers are `https` or loopback `http`
   without credentials, `bunx --bun pkg@x.y.z`, or `docker run -i --rm image@sha256:...`;
   names must appear in the policy allow list.
 - **Git scope.** Git is read-only for agents in every checkout, including this
@@ -163,14 +180,33 @@ Hooks and MCP are delivered by APM, not copied by hand:
   GitHub, GitLab and Azure DevOps MCP write tools are denied. See the [rule reference](../packages/shared/.apm/skills/kit-agent-runtime/references/guards.md).
   Database inspection still needs a read-only identity; regex matching is not a
   SQL parser. Installation is operator-only: this hook cannot prove an audit ran.
-- **Requirements.** Python 3.13 as `python3` (macOS, Linux, Copilot cloud agent)
-  or `python` (Windows). The registration names both a `bash` and a `powershell`
-  command because Copilot hosts read the key for their shell; the cloud agent
-  runs Linux and honors only `bash`.
-- **Paths.** The commands use `./scripts/<name>.py`, relative to the hook file.
-  APM rewrites that to the deployed hook directory for each host
-  (`.github/hooks/scripts/<package>/` for Copilot) and to
-  `${CLAUDE_PROJECT_DIR}/.claude/hooks/<package>/` for Claude Code, so a
+- **Requirements.** Python 3.13 on `PATH`. The registration names both a `bash`
+  and a `powershell` command because Copilot hosts read the key for their shell;
+  the cloud agent runs Linux and honors only `bash`. The bash launcher tries
+  `python3` then `python`; the PowerShell launcher prefers `python.exe` and
+  `python3.exe`. Both skip pyenv-win shims and `WindowsApps` Store aliases.
+  Without a usable interpreter, the launcher reports a block and exits 2.
+  The PowerShell launcher supports Windows PowerShell 5.1, and the `bash`
+  registration works from a POSIX `sh` host with Bash on `PATH`. Both launchers
+  propagate the guard's verdict. Supported Claude Code versions enforce
+  `onFailure: "block"`; see the Copilot CLI timeout limitation below.
+- **Copilot reads Claude hooks.** Copilot hosts also load hooks from
+  `.claude/settings.json` (shown as "repo settings"), and a `command`-only entry
+  is copied to both shells. On Windows, PowerShell then fails to parse bash
+  syntax, so the hook errors and every tool call is denied. Every Claude guard
+  therefore carries its own `powershell` command: APM adds one for consumers,
+  and [native.py](../scripts/checks/native.py) requires one here. With both
+  Copilot and Claude targets the guard runs twice per Copilot tool call; each
+  run has its own timeout, and the duplicate is accepted over leaving either
+  host unguarded. The dependency runs one way only: the Copilot registrations
+  in `.github/hooks` never reference `.claude` or `CLAUDE_*`, so Copilot, and
+  the cloud agent that reads only `.github/hooks`, stay guarded without the
+  Claude file; a test runs the Copilot guard with no Claude variables set.
+- **Paths.** The commands use `./scripts/<name>.sh` and `./scripts/<name>.ps1`,
+  relative to the hook file. APM installs the scripts to
+  `.github/hooks/scripts/<package>/scripts/` for Copilot and
+  `.claude/hooks/<package>/scripts/` for Claude Code and rewrites each command
+  to that directory, so a
   command never depends on the session's working directory. The policy file
   sits beside the launcher, which passes it to the engine, and JSON assets are
   avoided in the script directory because Copilot's hook loader rejects JSON
@@ -178,12 +214,12 @@ Hooks and MCP are delivered by APM, not copied by hand:
 - **Failure semantics.** Copilot treats a command `preToolUse` hook that crashes
   or exits non-zero as a denial. A timeout fails open in the Copilot CLI but is
   reported as an errored hook, and so a denial, in VS Code. Interpreter start-up
-  under on-access antivirus scanning measured 3–13 s, so the registration sets
+  under on-access antivirus scanning takes 3–13 s, so the registration sets
   `timeoutSec` to the schema maximum of 30 rather than a tighter budget that
   would deny every tool call on a loaded workstation. A hook runs on every
   tool call, so this repository's own registration starts the guard on the
   `.venv` interpreter and falls back to `uv run` only without one: `uv run`
-  added 6–11 s per call on a OneDrive checkout. Claude Code blocks only on exit code 2; any other
+  adds 6–11 s per call on a OneDrive checkout. Claude Code blocks only on exit code 2; any other
   failing status is a non-blocking error unless the hook sets `onFailure`. The
   hook sets `"onFailure": "block"` (Claude Code 2.1.295 and later), so a
   missing interpreter or a traceback also blocks; the closed schema in
@@ -195,7 +231,8 @@ Hooks and MCP are delivered by APM, not copied by hand:
   (see the [guard reference](../packages/shared/.apm/skills/kit-agent-runtime/references/guards.md)).
 - **Approval.** To require review before executables land, add an
   `executables: {allow: {}}` block to the consumer `apm.yml`, then run
-  `apm approve <package>` (`--user` for user scope).
+  `apm approve <package>` (`--user` for user scope). Approve parked transitive
+  MCP servers the same way with `apm approve`, or with `--trust-transitive-mcp`.
 - **Pins.** Dependabot cannot bump `apm.yml` pins. Review MCP versions manually.
 
 A hook is not a sandbox: it sees only the literal tool input, and a capable agent

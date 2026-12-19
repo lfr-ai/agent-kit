@@ -57,7 +57,8 @@ class FakeResponse:
     def __init__(self, *, payload: object) -> None:
         self.payload = payload
 
-    def model_dump(self) -> object:
+    def model_dump(self, *, warnings: bool = True) -> object:
+        del warnings
         return self.payload
 
 
@@ -84,6 +85,7 @@ class FakeOpenAI:
         module = ModuleType("openai")
         errors: dict[str, type[Exception]] = {
             "APIStatusError": FakeAPIStatusError,
+            "APIResponseValidationError": FakeAPIError,
             "AuthenticationError": FakeAuthenticationError,
             "PermissionDeniedError": FakePermissionDeniedError,
             "BadRequestError": FakeBadRequestError,

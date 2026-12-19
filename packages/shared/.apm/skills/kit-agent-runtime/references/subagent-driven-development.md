@@ -18,6 +18,10 @@ harness, for example, does not pass conversation history to a subagent and does
 not allow follow-up messages to the same invocation. Every assignment must
 therefore be self-contained.
 
+Workers return requester questions to the coordinator; they do not ask the
+person directly. The coordinator follows [user interaction](user-interaction.md)
+and treats host auto-replies as unanswered, never as a decision or approval.
+
 The native role definitions in [agents.json](../assets/agents.json) encode these
 contracts; see [native roles](native-roles.md).
 

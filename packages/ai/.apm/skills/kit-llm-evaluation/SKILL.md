@@ -1,6 +1,6 @@
 ---
 name: kit-llm-evaluation
-description: Use when designing LLM evaluations, golden datasets, judges, statistics, CI gates or sweeps.
+description: Use when evaluating LLMs, routing, golden datasets, judges, CI gates or sweeps.
 license: MIT
 ---
 
@@ -15,6 +15,10 @@ license: MIT
    normal, adversarial, must-refuse and no-answer slices, and a held-out split
    ([datasets-and-metrics.md](references/datasets-and-metrics.md),
    [golden_dataset.jsonl.template](assets/golden_dataset.jsonl.template)).
+   For a router, use the [synthetic cases](assets/routing_dataset.jsonl.template)
+   and [routing metrics](references/datasets-and-metrics.md#routing-decisions)
+   to compare errors, review load and cost before adding workers. Replay
+   threshold candidates with `kit-decision-calibration` before the holdout.
 3. Choose the cheapest metric per requirement: exact or fuzzy match, schema
    validity, task-specific code checks first; RAG answer metrics for
    grounded generation; retrieval metrics stay with `kit-retrieval`.

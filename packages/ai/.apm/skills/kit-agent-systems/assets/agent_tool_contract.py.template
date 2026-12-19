@@ -9,6 +9,8 @@ failures to stable error codes without exception text.
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum, auto, unique
+import hashlib
+import json
 import logging
 import re
 from typing import Final, Protocol, final
@@ -37,6 +39,7 @@ class ToolErrorCode(StrEnum):
     APPROVAL_REQUIRED = auto()
     NOT_FOUND = auto()
     UNAVAILABLE = auto()
+    OUTPUT_TOO_LARGE = auto()
 
 
 type ParameterType = type[str | int | float | bool]
@@ -183,7 +186,7 @@ class ToolRegistry:
             raise ValueError(message)
         self._tools = {tool.spec.name: tool for tool in tools}
         self._approver = approver
-        self._completed: dict[str, ToolResult] = {}
+        self._writes: dict[str, tuple[bytes, ToolResult]] = {}
 
     def definitions(self) -> list[dict[str, object]]:
         """Return provider-neutral name, description and schema per allowed tool."""
@@ -212,28 +215,33 @@ class ToolRegistry:
         tool = self._tools.get(name)
         if tool is None:
             return ToolResult(ok=False, error=ToolErrorCode.UNKNOWN_TOOL)
-        rejection = self._rejection(
-            tool.spec, arguments=arguments, idempotency_key=idempotency_key
-        )
-        if rejection is not None:
-            return rejection
-        result = _execute(tool, arguments=arguments, idempotency_key=idempotency_key)
-        if result.ok and tool.spec.side_effect is not SideEffect.NONE:
-            self._completed[idempotency_key] = result
-        return result
-
-    def _rejection(
-        self, spec: ToolSpec, *, arguments: Mapping[str, object], idempotency_key: str
-    ) -> ToolResult | None:
-        if not _valid(spec, arguments):
+        arguments = dict(arguments)
+        if not _valid(tool.spec, arguments):
             return ToolResult(ok=False, error=ToolErrorCode.INVALID_ARGUMENTS)
-        if spec.side_effect is SideEffect.NONE:
-            return None
-        if idempotency_key in self._completed:
-            return self._completed[idempotency_key]
-        if not self._approver(spec, arguments):
+        if tool.spec.side_effect is SideEffect.NONE:
+            return _execute(tool, arguments=arguments, idempotency_key=idempotency_key)
+        return self._write(tool, arguments=arguments, key=idempotency_key)
+
+    def _write(
+        self, tool: Tool, *, arguments: dict[str, object], key: str
+    ) -> ToolResult:
+        if not key.strip():
+            return ToolResult(ok=False, error=ToolErrorCode.INVALID_ARGUMENTS)
+        request = json.dumps((tool.spec.name, arguments), sort_keys=True)
+        fingerprint = hashlib.sha256(request.encode()).digest()
+        if key in self._writes:
+            previous, result = self._writes[key]
+            if previous != fingerprint:
+                return ToolResult(ok=False, error=ToolErrorCode.INVALID_ARGUMENTS)
+            return result
+        if not self._approver(tool.spec, arguments):
             return ToolResult(ok=False, error=ToolErrorCode.APPROVAL_REQUIRED)
-        return None
+        # A lost response does not prove that the write failed.
+        pending = ToolResult(ok=False, error=ToolErrorCode.UNAVAILABLE)
+        self._writes[key] = fingerprint, pending
+        result = _execute(tool, arguments=arguments, idempotency_key=key)
+        self._writes[key] = fingerprint, result
+        return result
 
 
 def _execute(
@@ -246,7 +254,9 @@ def _execute(
     except ToolUnavailableError:
         logger.warning("tool unavailable: %s", tool.spec.name)
         return ToolResult(ok=False, error=ToolErrorCode.UNAVAILABLE)
-    return ToolResult(ok=True, content=content[:MAX_TEXT_LENGTH])
+    if len(content) > MAX_TEXT_LENGTH:
+        return ToolResult(ok=False, error=ToolErrorCode.OUTPUT_TOO_LARGE)
+    return ToolResult(ok=True, content=content)
 
 
 def deny_all(spec: ToolSpec, arguments: Mapping[str, object]) -> bool:

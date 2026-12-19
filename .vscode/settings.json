@@ -155,6 +155,10 @@
 
   "chat.useClaudeMdFile": false,
   "chat.mcp.autostart": "never",
+  "chat.defaultConfiguration": {
+    "mode": "interactive"
+  },
+  "chat.autoReply": false,
     "chat.tools.terminal.autoApprove": {
       "/^(pip|pip3|pipx|uvx|npx|bunx)(\\s|$)/": false,
       "/^python[0-9.]*(\\.exe)?\\s+-m\\s+pip\\s+install\\b/": false,

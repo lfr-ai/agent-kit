@@ -19,12 +19,20 @@ model calls to `kit-llm-client`; evaluation mechanics to `kit-llm-evaluation`.
 | Asset | Copy to | Depends on |
 | --- | --- | --- |
 | [agent_design.md.template](../assets/agent_design.md.template) | design review record | none |
+| [decision_request.json.template](../assets/decision_request.json.template) | synthetic [four-route request](patterns-and-frameworks.md#route-a-request) | none |
 | [agent_tool_contract.py.template](../assets/agent_tool_contract.py.template) | `agents/tools.py` | stdlib |
 | [supervisor_loop.py.template](../assets/supervisor_loop.py.template) | `agents/supervisor.py` | stdlib |
 
-Connect the two modules with a small gateway adapter: call
-`ToolRegistry.call` with the step key and return an `Observation` whose
-content is the bounded result or the error code. Replace `ScriptedModel` with
+Pass `RegistryGateway(registry=registry)` as the supervisor's `tools`.
+It forwards the step key to `ToolRegistry.call` and returns an `Observation`
+containing the bounded result or the error code. Use one registry per trusted
+caller and run. A repeated write key must match both tool and arguments.
+The registry remembers failures too: reconcile an uncertain write with
+the provider instead of retrying under a new key. An oversized result
+returns `output_too_large`, never partial evidence. The in-memory cache
+is not a durable or concurrent write guarantee. Enforce
+idempotency at the system of record before enabling external effects.
+Replace `ScriptedModel` with
 an adapter over the `kit-llm-client` port that parses the model's tool call
 into `CallTool`, `Delegate` or `Finish` and rejects anything else.
 
@@ -42,4 +50,6 @@ into `CallTool`, `Delegate` or `Finish` and rejects anything else.
 
 The templates run offline with fakes. They do not call a model, enforce
 end-user authorization (the consumer's tools must), persist state across
-process restarts, or provide a sandbox for tools.
+process restarts, or provide a sandbox for tools. The synchronous loop checks
+time before each decision and action. Pass remaining time to real adapters;
+a clock check cannot interrupt a blocking call.

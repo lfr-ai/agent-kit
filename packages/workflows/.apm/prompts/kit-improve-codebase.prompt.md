@@ -53,7 +53,9 @@ context, not the newest technology or the fewest lines.
    disjoint owned paths.
    Do not expand permissions, activate dormant integrations or copy private facts.
 9. Run focused checks while iterating. After the last edit, perform one bounded
-   consistency/readability review and the owning completion gates. Revisit only
+   consistency/readability review and the owning completion gates. For a broad
+   scope, run that review as the multi-lens review fleet in
+   `kit-subagent-delivery` when the host supports subagents. Revisit only
    a concrete failure or changed requirement; do not restart discovery endlessly.
 10. Update related documentation and durable decisions. Report production
     readiness against verified requirements; native, hosted and operational

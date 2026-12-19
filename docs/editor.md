@@ -22,6 +22,30 @@ not replace the repository verification gate (`task verify`).
    formatting before types and fast tests.
    Other tasks: [developer tooling](devtools.md#entry-points).
 
+## Taskfile targets and VS Code tasks
+
+The Taskfile and its scripts define commands, prerequisites, ordering,
+environment and failures. Terminal users, CI and agents run `task <target>`.
+The VS Code task adapter defines labels, terminal presentation and the
+default build and test selections. For example, **Tasks: Run Task > Check**
+launches `task check`. Change the workflow in the Taskfile or owning script,
+not in the editor adapter. Debugger launch settings remain separate.
+Keep the picker for onboarding, routine feedback and interactive workflows.
+APM smoke, release preparation and checkout registration remain terminal
+workflows; they do not need duplicate editor entries.
+Agents run the same Taskfile targets with narrower limits: of `task pr` they
+run only `task pr -- status`, and the full `task verify` belongs to CI and the
+operator.
+
+Copier generates its own launchers: **Verify** is always available, API
+launchers appear only with an API, web launchers only with React, and
+**PR: status** / **PR: deliver (operator)** only with GitHub CI.
+The API **Test** launcher runs pytest; **Check web** includes the web tests.
+Run standalone web installs and builds with Bun in `web/`.
+Servers are started manually. APM supplies portable examples, not automatic
+workspace configuration. A launcher never grants permission to run an
+operator-only workflow.
+
 ## Dev container
 
 The [Dockerfile](../.devcontainer/Dockerfile) pins the Python 3.13 (Debian
@@ -67,10 +91,9 @@ settings when the tool configuration owns them.
 
 `settings.json` keeps one block per group, in this order. The
 [kit-editor template](../packages/shared/.apm/skills/kit-editor/assets/settings.json.template)
-and the [starter workspace](../packages/starter/template/.vscode/settings.json)
-reuse the same order without the repository-specific entries; the workspace
-test checks the shared order and that every formatter has a recommended
-provider.
+and the [starter workspace template](../packages/starter/template/.vscode/settings.json.jinja)
+reuse the same order without the repository-specific entries. Tests check the
+portable template and the formatter providers in actual Copier renders.
 
 | Group | Keys | Why it is shared |
 | --- | --- | --- |
@@ -84,10 +107,15 @@ provider.
 | Agents | `chat.*`, `github.copilot.*` | Discovery deviations, MCP start-up, terminal deny-list, commit drafts |
 | Search | `search.exclude` | Text search also skips `.terraform` and the skill mirrors; it already skips everything in `files.exclude` |
 
-Values that equal the VS Code or extension default are not set. The native gate
+Values that equal the VS Code or extension default are not set unless they
+intentionally override inherited unattended behavior (see
+[questions](#questions-immediately-answer-themselves)). The native gate
 fails only when a workspace overrides one of the defaults it relies on: the
 `fromEnvironment` import strategy of Ruff and ty, disabled unittest discovery,
-the disabled Terraform extension MCP server, and disabled Claude hooks.
+the disabled Terraform extension MCP server, and disabled Claude hooks. It also
+requires `"chat.defaultConfiguration": {"mode": "interactive"}` (no `approvals`
+member and no dotted `chat.defaultConfiguration.*` keys) and
+`"chat.autoReply": false` in the workspace, portable template and starter.
 
 ### Import grouping
 
@@ -133,18 +161,16 @@ The extension's own MCP server stays off by default; this workspace's MCP
 servers are explicit and never auto-start, and the Terraform MCP server is an
 [opt-in package](mcp-adoption.md#opt-in-servers).
 
-The minimal Copier starter does not copy this repository's editor configuration.
-Its [workspace settings](../packages/starter/template/.vscode/settings.json)
-follow the [settings groups](#settings-groups) with portable values only: Ruff
-for Python, the same language formatters (plus `[terraform-vars]` for its
-variable files), LF line endings, and `**/.azuredevops/**/*.yml` associated with
-`azure-pipelines`. It sets no `python.languageServer` because the starter has no
-ty type checker, so Pylance, Pyright and Mypy are not marked unwanted there.
-It generates its own recommendations from the service, project kind, CI and IaC
-answers: Python/container tooling for the API, the GitHub Actions or Azure
-Pipelines extension for the selected CI, Playwright/Vitest for frontend kinds,
-and only the selected Bicep or Terraform extension. No-IaC omits both IaC
-extensions.
+Copier renders its own [workspace settings](../packages/starter/template/.vscode/settings.json.jinja)
+and [extension recommendations](../packages/starter/template/.vscode/extensions.json.jinja)
+from the selected service, web, CI and IaC options. API projects use the
+workspace `.venv`, pytest, Ruff and ty, with the second Python language server
+disabled. React projects use Biome and recommend the Vitest extension. Only
+Azure DevOps projects associate `**/.azuredevops/**/*.yml` with `azure-pipelines`.
+Bicep and Terraform formatter blocks are mutually exclusive; projects selecting
+neither get neither. The shared line-ending, watcher and interaction defaults
+remain in every render. On updates, review Copier's settings diff against any
+project-local editor overrides.
 
 ## Canonical versus generated files
 
@@ -180,10 +206,59 @@ subscription ids, or local paths into a shared file.
 | `chat.permissions.default`, `chat.defaultConfiguration` | **Allow all** skips ordinary confirmations; managed policies and sandbox restrictions remain in force |
 | `terminal.integrated.defaultProfile.windows` | `PowerShell` resolves PowerShell 7 when installed; no path to maintain |
 
-The VS Code Local agent harness is deprecated and scheduled for removal in
-February 2027; use the Copilot harness or Copilot CLI for new automation.
+VS Code marks the Local agent harness deprecated, with a published removal date
+of February 2027; use the Copilot harness or Copilot CLI for automation.
 
 ## Agent boundaries
+
+### Questions immediately answer themselves
+
+If a question immediately displays "The user is not available to answer your
+question", that text is a host-generated answer, not evidence that the person
+declined or missed a notification. In VS Code 1.147.0 the question
+implementation auto-responds when Autopilot or auto-reply is enabled, and
+Copilot SDK 1.0.111-0 session records show an explicit switch from interactive
+to Autopilot. Other hosts and versions may trigger the auto-reply differently.
+
+1. In the active Copilot session's mode picker choose **Agent** (interactive) or
+   **Plan**, not **Autopilot**. Mode and tool permissions are separate; switching
+   mode does not require granting more permissions.
+2. Check that the effective `chat.autoReply` setting is false. This experimental
+   key exists in the inspected build; verify support in other versions.
+3. Start a new session if necessary. The committed workspace, portable editor
+   template and Copier starter set `"chat.defaultConfiguration": {"mode":
+   "interactive"}` and `chat.autoReply` to false, deliberately overriding inherited
+   unattended defaults without changing `approvals`. Defaults do not switch an
+   existing/resumed Autopilot conversation. In multi-root windows use the
+   `.code-workspace` settings for these window-scoped keys.
+4. Ask a harmless choice in the main conversation and verify it remains pending
+   until answered. Repeat with the custom coordinator you actually use. If it
+   lacks the question tool or receives an automatic answer, it should report
+   the blocked decision and stop dependent work, not submit the form again.
+   Workers return questions to the coordinator; their read-only chat views are
+   not requester input surfaces.
+
+All catalog profiles inherit the shared
+[interaction policy](../packages/shared/.apm/skills/kit-agent-runtime/references/user-interaction.md).
+Consumers must update their pinned package revision through their normal
+reviewed APM workflow; installing a profile does not apply the editor template.
+See [consumer migration](setup-completeness.md#9-migrate-update-and-roll-back)
+and [Copier upgrades](../packages/starter/README.md#upgrade-an-existing-workspace)
+to retain consumer-owned approvals and check the new defaults.
+The native gate checks the workspace and both editor templates for interactive
+defaults without setting a workspace approval level. It does not inspect user
+profiles or active session state. The shared safety instruction prohibits treating
+unavailable or automatic answers as product requirements or consent. In
+intentionally unattended sessions, safe assumptions are explicit and
+consequential decisions remain blocked.
+These defaults live in source and templates, not in the installed host or user-global
+settings. Live UI acceptance remains a separate operator check.
+
+Sources: [approvals and modes](https://code.visualstudio.com/docs/agents/run/approvals),
+[settings reference](https://code.visualstudio.com/docs/agents/reference/ai-settings)
+and [subagent interaction](https://code.visualstudio.com/docs/agents/run/subagents).
+
+### Discovery and permissions
 
 AGENTS and skill discovery stay enabled. The workspace sets `chat.useClaudeMdFile`
 to `false`, so VS Code does not load `AGENTS.md` a second time through the
@@ -197,11 +272,11 @@ and [VS Code approvals](https://code.visualstudio.com/docs/agents/run/approvals)
 The workspace sets no `chat.*FilesLocations` or `chat.agentSkillsLocations`
 discovery setting, and the workspace test forbids them. VS Code's
 [AI settings reference](https://code.visualstudio.com/docs/agents/reference/ai-settings)
-(checked 2026-11-18) marks `chat.promptFilesLocations` (Local harness only,
-which is scheduled for removal) and `chat.agentSkillsLocations` deprecated, and
+(checked 2026-11-18) marks `chat.promptFilesLocations` (Local harness only;
+VS Code marks that harness deprecated) and `chat.agentSkillsLocations` deprecated, and
 lists `chat.instructionsFilesLocations` and `chat.agentFilesLocations` as
-supported but not recommended because other clients do not inherit them; it no
-longer lists `chat.modeFilesLocations`. Native `.github`, `.claude` and
+supported but not recommended because other clients do not inherit them; it
+does not list `chat.modeFilesLocations`. Native `.github`, `.claude` and
 `.agents/skills` locations are discovered by default. None of these settings is
 an isolation boundary.
 
@@ -229,10 +304,11 @@ Claude Code documentation):
 - Primaries: `user-invocable: true`, `disable-model-invocation: true`. Workers:
   `user-invocable: false` (hidden but callable), `disable-model-invocation: false`.
 
-The picker shows `kit-orchestrator` and `kit-debug`. Everything else
-(`kit-devops-implementer`, `kit-infra-reviewer`, `kit-ddd`, `kit-sdd`,
-`kit-deep-thinking`, `kit-test-author`, `kit-refactor`, ...) is a hidden worker.
-All roles have an offline shell, which is not a sandbox. Canonical contract:
+In the VS Code Copilot picker, the repository marks `kit-orchestrator` and
+`kit-debug` as user-invocable. Its other roles are hidden workers. Claude does
+not receive equivalent picker flags, and other installation sources may add
+entries. All roles have a shell for offline work, which is not a sandbox.
+Canonical contract:
 [native roles](../packages/shared/.apm/skills/kit-agent-runtime/references/native-roles.md).
 
 No setting hides built-in or extension agents while keeping custom ones;
@@ -263,17 +339,18 @@ Native contract checks pin interpreter, formatter/type-checker ownership, pytest
 discovery and agent safeguards, and reject overrides of the defaults listed in
 [settings groups](#settings-groups);
 task-wiring checks compare every editor task with the Taskfile. Setting
-identifiers and language IDs were checked on 2026-11-18 against the installed
-VS Code 1.144.1 build and the extension manifests of Ruff 2026.96.0,
-ty 2026.104.0, Python 2026.10.0, Even Better TOML 0.21.2, YAML 2.0.0,
-HashiCorp Terraform 2.40.1, Bicep 0.49.2 and Azure Pipelines 1.261.1.
+identifiers and language IDs are verified against the VS Code 1.144.1 build and
+the extension manifests of Ruff 2026.96.0, ty 2026.104.0 and 2026.108.0,
+Python 2026.10.0, Even Better TOML 0.21.2, YAML 2.0.0, HashiCorp Terraform
+2.40.1, Bicep 0.49.2 and Azure Pipelines 1.261.1 (checked 2026-11-18 and
+2026-11-19).
 Ruff 2026.96.0 marks `ruff.nativeServer` deprecated (the native server is
 always used), so the workspace omits it.
-On 2026-11-19 every `chat.*`, `github.copilot.*`, `python.*`, `ruff.*`, `ty.*`,
+Every `chat.*`, `github.copilot.*`, `python.*`, `ruff.*`, `ty.*`,
 `terraform.*` and `terminal.integrated.*` key in the workspace, the kit-editor
-template and the starter was found again in the VS Code 1.144.1 workbench
-bundle, its built-in extension manifests or the installed extension manifests
-(ty 2026.108.0), and the omitted values above were confirmed as defaults there.
+template and the starter exists in that workbench bundle, its built-in
+extension manifests or the installed extension manifests, and the omitted
+values above are defaults there.
 No built-in or installed-extension keybinding uses the kit-editor
 `ctrl+k ctrl+alt+{v,t,l,r,x,d,p}` chords.
 Settings stay grouped by namespace, and the `files.exclude`,

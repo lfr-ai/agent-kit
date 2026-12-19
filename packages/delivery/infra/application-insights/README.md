@@ -45,9 +45,9 @@ rejects it.
 
 The deployed app authenticates with Entra ID in every stage, so its code path
 does not change between stages; only the opt-in laptop shortcut is limited to `dev`.
-Ingestion and query stay on the public endpoint with Entra ID; private
-ingestion through an Azure Monitor Private Link Scope is a follow-up (see
-[REFERENCE.md](REFERENCE.md#operator-gates-and-ownership)).
+Ingestion and query use public endpoints. This module does not configure
+Azure Monitor Private Link Scope; see
+[operator gates and ownership](REFERENCE.md#operator-gates-and-ownership).
 
 ## Outputs
 

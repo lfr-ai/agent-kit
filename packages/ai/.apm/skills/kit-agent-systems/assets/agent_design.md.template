@@ -1,7 +1,7 @@
 # Agent system design: <feature>
 
-Fill in before writing agent code. Every "no" in the first section is a
-reason to prefer a workflow or a single call.
+Fill in before writing agent code. Prefer a single call or fixed workflow
+unless the evaluation shows a reason to give a manager more control.
 
 ## 1. Is an agent needed?
 
@@ -16,6 +16,10 @@ reason to prefer a workflow or a single call.
 Chosen shape: single call / workflow / single agent with tools / supervisor
 with workers / handoffs. Reason:
 
+For a router, record the question version, allowed routes, confidence
+threshold and evidence for it. What stops without an answer? What fails
+without dispatch? Which checks run before the first model call?
+
 ## 2. Roles
 
 | Role | Responsibility | Model alias | Tools | May delegate to |
@@ -23,11 +27,17 @@ with workers / handoffs. Reason:
 | supervisor | | | | |
 | worker | | | | none |
 
+Manager-selected specialists vs fixed parallel branches (why independent,
+who checks each result, what happens if one fails):
+
 ## 3. Tools
 
 | Tool | Side effect (none/write/external) | Idempotency key | Approval | Timeout | Error codes |
 | --- | --- | --- | --- | --- | --- |
 | | | | | | |
+
+For each tool: caller authorization, application-bound inputs, schema for
+model-supplied arguments, result limit, call id and repeat policy:
 
 ## 4. Context and memory
 

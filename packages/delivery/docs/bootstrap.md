@@ -47,9 +47,9 @@ Required arguments:
 Optional `--access {read,deploy}` (default `read`) selects the resource-group
 grant; `--resource-group` always remains the workload/grant scope. See
 [Access levels](#access-levels). With `read`, omitting `--identity-resource-group`
-or explicitly selecting the same group preserves the original plan and grant
-UUID. Separated groups use assignment UUIDs derived from identity, role and
-workload scope.
+or explicitly selecting the same group plans one group and derives the grant
+UUID from identity and role. Separated groups use assignment UUIDs derived from
+identity, role and workload scope.
 Optional `--emit {github,azure-devops}` additionally prints CI-host setup
 commands; see [Printed CI-host setup](#printed-ci-host-setup).
 
@@ -143,8 +143,8 @@ Existing legacy `https://vstoken.dev.azure.com/ORGANIZATION_UUID` issuers are
 accepted only with a `sc://...` subject. Microsoft's current documentation marks
 the legacy issuer deprecated, retiring July 1, 2027 for eligible public-cloud
 connections. Follow the service connection's conversion guidance; this script
-will **not overwrite** an old credential with new claims. A separately reviewed
-trust migration must precede reuse.
+does **not overwrite** an existing credential with different claims. A
+separately reviewed trust migration must precede reuse.
 
 Use the resulting client ID for the reviewed user-assigned managed identity.
 The project/service-connection owner must choose authorized pipelines, service
@@ -289,7 +289,7 @@ truth for that list, kept in step with the delivery infrastructure templates:
 | Role definition ID | Built-in role |
 | --- | --- |
 | `5e0bd9bd-7b93-4f28-af87-19fc36ad61bd` | Cognitive Services OpenAI User |
-| `53ca6127-db72-4b80-b1b0-d745d6d5456d` | Foundry User (formerly Azure AI User) |
+| `53ca6127-db72-4b80-b1b0-d745d6d5456d` | Foundry User |
 | `1407120a-92aa-4202-b7e9-c0e197c71c8f` | Search Index Data Reader |
 | `8ebe5a00-799e-43f5-93ac-243d3dce84a7` | Search Index Data Contributor |
 | `3913510d-42f4-4e42-8a64-420c390055eb` | Monitoring Metrics Publisher |
@@ -316,18 +316,18 @@ for the template identities. They then use the default `read` instead of
 Switching levels never deletes anything. A `read` → `deploy` rerun refuses the
 existing Reader assignment, and a `deploy` → `read` rerun refuses the existing
 Contributor/RBAC assignments. An authorized operator must review and remove the
-old assignments separately, and only then rerun.
+other level's assignments separately, and only then rerun.
 
 **Existing co-located deploy identities require migration review.** Adding
 `--identity-resource-group` is not a migration command. If the workload group
-still contains an identity with the requested name, apply stops, even if a
-replacement already exists in the identity group. Ownership tags and assignment
-UUIDs also change with the identity's resource ID; the script leaves tags and
-old resources alone, and never adopts, moves or deletes them. An authorized
+contains an identity with the requested name, apply stops, even if a
+replacement exists in the identity group. Ownership tags and assignment
+UUIDs derive from the identity's resource ID; the script leaves tags and
+existing resources alone, and never adopts, moves or deletes them. An authorized
 operator must review
-the old trust, CI client-ID/service-connection settings, grants and workload
-dependencies, arrange a separately approved replacement/cutover, and retire the
-old identity and grants before reentry. Do not remove the identity blindly or
+the co-located identity's trust, CI client-ID/service-connection settings,
+grants and workload dependencies, arrange a separately approved
+replacement/cutover, and retire that identity and its grants before reentry. Do not remove the identity blindly or
 rename the requested identity merely to bypass this review.
 
 Unexpected or inherited authority at either scope is refused. An authorized
@@ -414,9 +414,8 @@ az role assignment create `
   principal type, not the principal. The CI identity can grant itself, or a
   service principal it controls, any `DELEGABLE_ROLES` role in the group, such as
   Key Vault Secrets User or Storage Blob Data Contributor. The condition does not
-  exclude the identity's own principal ID, so earlier starters that granted the
-  deploy identity AcrPush keep deploying; the current starter grants AcrPush only
-  to the separate image identity (`imagePushPrincipalId`). Where self-delegation
+  exclude the identity's own principal ID. The starter grants AcrPush only to
+  the separate image identity (`imagePushPrincipalId`). Where self-delegation
   matters, pre-assign the template roles and use `read`. Alert on
   `roleAssignments/write`.
 - **Service-native grants and keys.** Contributor can create Cosmos DB SQL role
@@ -472,7 +471,7 @@ not a reconciliation controller or safe concurrent-adoption mechanism.
 Nonzero CLI exits, unavailable executables, timeouts, malformed JSON and unexpected
 responses fail explicitly. No automatic retries, deletes or rollback are hidden.
 Raw CLI stdout/stderr are withheld on failure to avoid echoing credentials.
-Successful output contains selected nonsecret IDs and next steps, never tokens,
+Successful output contains selected nonsecret IDs and operator instructions, never tokens,
 keys or secrets. Partial resources can remain after a timeout or denied role
 write; inspect with an authorized operator before retrying.
 
@@ -483,8 +482,8 @@ Each role vector contains the explicit
 `PRINCIPAL_ID_FROM_IDENTITY` placeholder. If a separate
 authorized actor must create the roles, replace **only that placeholder** with the
 verified identity `principalId`, review the scope, roles, condition and assignment
-UUIDs, and execute them separately. The client ID is not a principal ID. Rerunning
-apply will inspect and reuse those matching assignments.
+UUIDs, and execute them separately. The client ID is not a principal ID. A
+rerun of apply inspects and reuses those matching assignments.
 
 ## Optional state backend: use the canonical module
 
@@ -538,23 +537,23 @@ task verify
 These are offline behavior/schema and policy checks, not live Azure
 certification. The focused tests cover conflicting role grants, failed creation,
 malformed responses and sanitized CLI failures. Repository verification also
-enforces dependency policy; see the unresolved
-[development-tool license decision](https://github.com/lfr-ai/agent-kit/blob/main/docs/dependency-security.md#copier-development-tool).
+enforces dependency policy; see the
+[development-tool license exception](https://github.com/lfr-ai/agent-kit/blob/main/docs/dependency-security.md#copier-development-tool).
 
-From the toolkit checkout, `task bootstrap:azure -- <arguments>` invokes the
-same script using the already provisioned environment. It does not depend on
-local `bootstrap`, add `--apply`, infer targets, authenticate or install
-dependencies. Ordinary `task bootstrap` remains local-only. A relocated consumer
+From the toolkit checkout, run
+`uv run --locked --no-sync python packages/delivery/scripts/bootstrap_azure.py <arguments>`
+to use the already provisioned environment. It does not add `--apply`, infer
+targets, authenticate or install dependencies. Ordinary `task bootstrap` remains local-only. A relocated consumer
 can invoke the standalone Python script directly without the toolkit Taskfile.
 
 ## Rollback and risks
 
-Before apply, no cloud or state was touched. After an operator applies, a source revert does
+A plan without `--apply` touches no cloud resource or state. After an operator applies, a source revert does
 **not** undo resource groups, identities, federation, role assignments, audit
 events or state. Review the deterministic IDs and current ownership before any
 separate teardown. Remove the CI trust and role assignments first if revoking access,
 then decide whether the dedicated identity can be removed. Never blindly delete
-the resource group: it may now contain workloads or state.
+the resource group: it can contain workloads or state.
 
 State blobs, their versions, local-state migrations and production deletion locks
 need the canonical module's recovery/retention procedure. Deleted identity
@@ -564,8 +563,8 @@ silently overwrite that conflict.
 
 ## Official grounding
 
-Consulted during implementation; native service behavior still requires operator
-verification in the intended environment:
+Native service behavior requires operator verification in the intended
+environment. Sources:
 
 - [Azure account show](https://learn.microsoft.com/en-us/cli/azure/account#az-account-show)
 - [Azure cloud show](https://learn.microsoft.com/en-us/cli/azure/cloud#az-cloud-show)

@@ -24,8 +24,9 @@ license: MIT
    each its own worktree as described in [worktrees](references/worktrees.md).
    Plan with the [worktree planner](assets/new_worktree.py), which only prints
    Git commands until it is re-run with `--execute`.
-6. Run read-only research and disjoint writers in parallel; hold back any task
-   whose prerequisite is unfinished.
+6. Launch read-only research and all disjoint writers in parallel in one round;
+   hold back only a task whose prerequisite is unfinished. Decide the split
+   yourself; do not ask the requester whether to parallelize.
 7. Review each returned diff against its writable paths and re-run its focused
    checks before accepting it.
 8. Integrate in dependency order and avoid predictable conflicts following
@@ -34,8 +35,9 @@ license: MIT
 9. Resolve conflicts by the canonical contract and both tasks' tests, never by
    choosing the larger patch. Stop and re-plan if a new shared dependency
    invalidates the split.
-10. Run the completion gate after the last merge and report each task's outcome,
-    integration defects, remaining worktrees and their cleanup commands.
+10. Run the handoff gates covering the touched paths after the last merge and
+    report each task's outcome, integration defects, remaining worktrees and
+    their cleanup commands.
 
 The [coordination gates](references/guide.md) summarize the rules in one page.
 

@@ -47,6 +47,10 @@ jobs:
           uv audit --locked --preview-features audit-command
       - name: Install locked tools
         run: uv sync --locked
+{%- if 'copilot' in agent_provider %}
+      - name: Check Copilot workspace defaults
+        run: uv run --locked --no-sync python scripts/check_chat_settings.py
+{%- endif %}
       - name: Install and audit capabilities from apm.lock.yaml
         run: |
           uv run --locked --no-sync apm install --frozen --target {{ agent_provider | join(',') }} --no-trust-bin
@@ -55,3 +59,5 @@ jobs:
 {%- endfor %}
           uv run --locked --no-sync apm policy status --policy-source ./apm-policy.yml --check --json
           uv run --locked --no-sync apm audit --ci --policy ./apm-policy.yml
+      - name: Check copy-paste duplication against .jscpd.json
+        run: docker run --rm -v "$PWD:/src:ro" ghcr.io/kucherenko/jscpd:5.4.3@sha256:6f3d337cd70dce3561e5569b9c59d29adec815fc7d17ad7590012b6936e7eb7a -c .jscpd.json --silent .

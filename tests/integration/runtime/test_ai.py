@@ -481,7 +481,8 @@ def test_non_sdk_response_is_rejected(sdk: FakeOpenAI, result: object) -> None:
 
 def test_response_serialization_failure_is_sanitized(sdk: FakeOpenAI) -> None:
     class BrokenResponse(FakeResponse):
-        def model_dump(self) -> object:
+        def model_dump(self, *, warnings: bool = True) -> object:
+            del warnings
             raise ValueError(SENSITIVE_VALUE)
 
     async def complete(**kwargs: object) -> BrokenResponse:

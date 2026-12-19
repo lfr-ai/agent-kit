@@ -1,11 +1,18 @@
 # yaml-language-server: $schema=https://taskfile.dev/schema.json
-# Copy to `Taskfile.yml`. Thin entry points over the repository gate
+# Copy to `Taskfile.yml`. Few entry points over the repository gate
 # (`scripts/run_gate.py`, from the gate script template), so CI, pre-commit and
 # editor tasks agree on what "passing" means. Keep the target names: editor
-# tasks and agents call `verify`, `test`, `lint`, `format` and `typecheck`.
-# Replace the uv commands with the project's package manager; never add a
-# second definition of a check here. Pass extra arguments after `--`.
+# tasks call `check`, `verify`, `test` and `pr`; agents may run only
+# `task pr -- status`. Narrow the gate with
+# options after `--` (`task verify -- --only lint`) instead of adding alias
+# targets. Replace the uv commands with the project's package manager; never
+# add a second definition of a check here.
 version: "3"
+
+vars:
+  # The operator-only pull-request delivery helper from kit-repository-setup;
+  # use `.claude/skills/...` for a Claude-only installation.
+  PR_DELIVERY: .agents/skills/kit-repository-setup/assets/pr_delivery.py
 
 tasks:
   default:
@@ -23,8 +30,13 @@ tasks:
       - uv sync --locked
       - uv run --locked --no-sync pre-commit install --install-hooks
 
+  check:
+    desc: Inner loop (writes files) - safe lint fixes, then the formatter, then the gate, stopping at the first failure (--keep-going continues); gate options after --
+    cmds:
+      - uv run --locked --no-sync python scripts/run_gate.py --fix {{.CLI_ARGS}}
+
   verify:
-    desc: Read-only completion gate; pass gate options after --
+    desc: Read-only completion gate; gate options after -- (--only lint, --only types, ...)
     cmds:
       - uv run --locked --no-sync python scripts/run_gate.py {{.CLI_ARGS}}
 
@@ -33,22 +45,8 @@ tasks:
     cmds:
       - uv run --locked --no-sync pytest {{.CLI_ARGS}}
 
-  lint:
-    desc: Lint without changing files
+  pr:
+    desc: 'Resumable delivery - commit staged changes only, push, open, watch, repair, squash-merge, back to base (operator). Read-only: -- status'
+    interactive: true
     cmds:
-      - uv run --locked --no-sync python scripts/run_gate.py --only lint
-
-  typecheck:
-    desc: Type-check the source package
-    cmds:
-      - uv run --locked --no-sync python scripts/run_gate.py --only types
-
-  format:
-    desc: Apply formatters and safe lint fixes (writes files)
-    cmds:
-      - uv run --locked --no-sync python scripts/run_gate.py --fix --only format --only lint
-
-  precommit:
-    desc: Run every pre-commit-stage hook on all files
-    cmds:
-      - uv run --locked --no-sync pre-commit run --all-files
+      - uv run --locked --no-sync python {{.PR_DELIVERY}} {{.CLI_ARGS}}

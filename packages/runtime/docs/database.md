@@ -2,8 +2,10 @@
 
 An opt-in async PostgreSQL foundation: settings, a pooled SQLAlchemy engine on
 asyncpg, request-scoped sessions, a transaction helper, a declarative `Base`
-for Alembic, and a readiness probe. It contains no models, repositories,
-migrations or business rules; those belong to the consuming application.
+for Alembic, and a readiness probe. Application models, migrations and
+business rules belong to the consuming application. The optional
+[agent job store](ai.md#resumable-jobs) has its own `AGENT_JOB_METADATA`,
+separate from `Base.metadata`. Importing it does not create any tables.
 
 ## Install and import boundary
 
@@ -254,7 +256,7 @@ sessions, plus real SQLAlchemy and asyncpg code with the event loop's socket
 connect replaced. They do not certify a live PostgreSQL server, Azure
 credentials, Entra role mapping or network TLS.
 
-Inspected on 2026-11-11:
+Sources:
 
 - [Microsoft Entra authentication concepts](https://learn.microsoft.com/en-us/azure/postgresql/flexible-server/security-entra-concepts):
   the token is the password, user tokens last up to one hour.

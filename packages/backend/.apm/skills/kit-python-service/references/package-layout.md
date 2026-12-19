@@ -121,31 +121,37 @@ Keep it explicit Python. A dependency-injection container is optional and only
 pays off when the graph is large; explicit construction is easier to read, type
 check, and debug.
 
-```python
-@dataclass(frozen=True, kw_only=True, slots=True)
-class Container:
-    invoices: InvoiceService
+See the [composition template](../assets/composition_root.py.template) for
+resource cleanup and test overrides.
 
+## Worked feature: check stock
 
-def build_container(settings: Settings) -> Container:
-    """Return invoice services wired to production adapters from ``settings``."""
-    repository = SQLInvoiceRepository(dsn=settings.database_dsn)
-    return Container(
-        invoices=InvoiceService(repository=repository, clock=SystemClock())
-    )
-```
+Can the shop fill a request for three units? Trace one request through the
+existing modules. These are responsibilities, not a file per step.
 
-Tests build the same graph with fakes:
+1. **Presentation.** Parse `{"sku": "A1", "quantity": 3}` into a request DTO.
+   The handler converts its fields to `SKU(value="A1")` and
+   `RequestedUnits(count=3)`. Reject a blank SKU or nonpositive count before
+   any lookup. Call `service.can_fill(sku=sku, requested=requested)` without
+   passing the DTO inward.
+2. **Application.** Ask the core `StockReader` protocol for
+   `available(sku: SKU) -> AvailableUnits`. The service compares
+   `available.count >= requested.count`; it knows nothing about HTTP.
+3. **Infrastructure.** `HTTPStockClient` implements that port. Bound the
+   external call by the [request deadline](resilience.md). In the supplier's
+   `{"on_hand": 5}`, validate `on_hand` as an integer, then construct
+   `AvailableUnits(count=5)`.
+   The [value object](dataclasses-enums.md) allows zero but rejects negatives.
+   Translate malformed replies to the port's `InvalidStockResponseError`, not
+   zero stock. Keep supplier payloads and exceptions inside the adapter.
+4. **Presentation.** Return `{"can_fill": true}` for five available units.
+   Map a [port failure](error-handling.md) to an upstream error, not `false`.
 
-```python
-def build_test_container() -> Container:
-    """Return invoice services wired to fake storage and a fixed clock."""
-    return Container(
-        invoices=InvoiceService(
-            repository=InMemoryInvoiceRepository(), clock=FixedClock()
-        )
-    )
-```
+At startup, build the client with the validated endpoint and timeout, then
+give the handler `StockService(stock=client)`. In a service test, inject a fake
+`StockReader` instead: three available units satisfy the request; two do not.
+Separately, feed the client a stub response of `{"on_hand": -1}` and assert the
+typed error. Neither test needs a live supplier.
 
 ## Framework integration
 

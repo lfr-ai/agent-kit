@@ -1,5 +1,6 @@
 """Provider-neutral, immutable text inference contracts; stdlib only."""
 
+from collections.abc import Awaitable
 from dataclasses import dataclass, field
 from enum import StrEnum, auto, unique
 from typing import Protocol
@@ -224,7 +225,7 @@ class TextGenerationConfig:
 class AsyncTokenProvider(Protocol):
     """Caller-owned renewable authentication port; never closed by the runtime."""
 
-    async def __call__(self) -> str:
+    def __call__(self) -> Awaitable[str]:
         """Return a current bearer token; adapters turn failures into safe errors."""
         ...
 

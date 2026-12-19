@@ -1,0 +1,71 @@
+"""Replay four-route Decision observations offline; no prompts or provider SDK."""
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+_REVIEW = "review"
+_ROUTES = frozenset({"direct", "agent", "fleet", _REVIEW})
+
+
+def _probability(value: object) -> bool:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return False
+    return 0 <= value <= 1
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Trial:
+    """One expert label, proposed label and selected-label probability."""
+
+    expected: str
+    choice: str
+    probability: float
+
+    def __post_init__(self) -> None:
+        """Reject malformed observations rather than treating them as abstentions."""
+        if self.expected not in _ROUTES or self.choice not in _ROUTES:
+            message = "Unknown route label."
+            raise ValueError(message)
+        if not _probability(self.probability):
+            message = "Invalid selected probability."
+            raise ValueError(message)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Counts:
+    """Raw denominators and disjoint routing error counts for one threshold."""
+
+    total: int
+    required_review: int
+    automated: int
+    missed_review: int
+    unnecessary_review: int
+    wrong_automation: int
+
+
+def measure(*, trials: Sequence[Trial], threshold: float) -> Counts:
+    """Count routing outcomes at an inclusive threshold on a nonempty sample."""
+    if not trials:
+        message = "Cannot evaluate an empty sample."
+        raise ValueError(message)
+    if not _probability(threshold) or threshold == 0:
+        message = "Threshold must be in (0, 1]."
+        raise ValueError(message)
+    required = automated = missed = unnecessary = wrong = 0
+    for trial in trials:
+        human = trial.expected == _REVIEW
+        required += human
+        if trial.choice == _REVIEW or trial.probability < threshold:
+            unnecessary += not human
+        else:
+            automated += 1
+            missed += human
+            wrong += not human and trial.choice != trial.expected
+    return Counts(
+        total=len(trials),
+        required_review=required,
+        automated=automated,
+        missed_review=missed,
+        unnecessary_review=unnecessary,
+        wrong_automation=wrong,
+    )

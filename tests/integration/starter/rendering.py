@@ -19,6 +19,7 @@ from filelock import FileLock
 import pytest
 
 _ROOT = Path(__file__).resolve().parents[3]
+_CHAT_CHECKER = "packages/shared/.apm/skills/kit-editor/assets/check_chat_settings.py"
 
 # A short digest keeps rendered paths under the Windows MAX_PATH limit.
 _DIGEST_LENGTH = 12
@@ -29,7 +30,7 @@ type _Snapshot = dict[str, bytes | None]
 def copy_template(destination: Path) -> Path:
     """Copy only generator sources into ``destination``, without Git or local state.
 
-    The template reads its dev tool pins from the root ``pyproject.toml``.
+    Keep the root tool pins and the shared checker included by the template.
     """
     destination.mkdir(parents=True, exist_ok=True)
     for name in ("copier.yml", "pyproject.toml"):
@@ -37,6 +38,9 @@ def copy_template(destination: Path) -> Path:
     shutil.copytree(
         _ROOT / "packages/starter/template", destination / "packages/starter/template"
     )
+    asset = destination / _CHAT_CHECKER
+    asset.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(_ROOT / _CHAT_CHECKER, asset)
     return destination
 
 

@@ -13,8 +13,11 @@ license: MIT
 2. Classify the change with [Diataxis](references/diataxis.md): tutorial,
    how-to guide, reference or explanation. Put each piece in a page of the
    matching kind and link between kinds instead of mixing them.
-3. Describe observable behavior, prerequisites, defaults, errors and recovery.
-   For task pages use the [procedure template](assets/procedure.md.template).
+3. Describe the current state in present tense: observable behavior,
+   prerequisites, defaults, errors and recovery. History (what was removed,
+   renamed or changed) goes to the changelog or a decision record; plans and
+   pending work go to the issue tracker. For task pages use the
+   [procedure template](assets/procedure.md.template).
 4. Generate reference material from the source (docstrings, schemas, argument
    parsers, OpenAPI) as in [API reference generation](references/api-reference.md);
    update docstrings in the same change as the code, following the
@@ -34,8 +37,7 @@ license: MIT
    [changelog template](assets/CHANGELOG.md.template).
 9. Use exact product and configuration terms from the implementation, and
    synthetic examples only: no secrets, private endpoints or personal data.
-10. Remove or supersede guidance the change made false, including examples on
-    other pages.
+10. Remove guidance the change made false, including examples on other pages.
 11. Run the repository's documentation checks following
     [docs as code](references/docs-as-code.md): lint, spelling, links, build
     with warnings as errors, and doctest examples where configured.
@@ -47,7 +49,7 @@ The [reader checks](references/guide.md) apply to every page.
 ## Acceptance gates
 
 - Each changed page has one Diataxis kind and a title that states what the
-  reader gets.
+  reader gets, and states current behavior without history or plans.
 - Commands were run in the declared environment or are labeled illustrative;
   defaults and errors match the implementation and tests.
 - Generated reference builds without warnings; docstrings of changed public

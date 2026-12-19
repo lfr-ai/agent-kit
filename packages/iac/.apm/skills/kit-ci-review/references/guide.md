@@ -73,7 +73,7 @@ which reference applies and what evidence closes the review.
   and [Dependabot template](../assets/templates/dependabot.yml.template).
   Their `PIN_FULL_COMMIT_SHA` placeholders deliberately fail the checker until
   replaced with reviewed SHAs.
-- [Permission and approval record](../assets/templates/ci-permissions-template.md).
+- [Permission and approval record](../assets/templates/ci-permissions.md.template).
 
 ## Limits
 

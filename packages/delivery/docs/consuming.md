@@ -142,7 +142,7 @@ pipelines and infrastructure with the starter's.
    deploy branch to compare it with the current deployment before applying.
 7. Run the callers on a branch, then make the check callers required (GitHub
    branch protection, or the Azure Repos build policy above) before removing the
-   old pipelines.
+   existing pipelines.
 8. Upgrade by bumping the pinned commit with the tool versions in
    [catalog.json](../catalog.json), never by following a branch.
 
@@ -163,7 +163,7 @@ application contract and Azure resources:
    modules or commit the Terraform provider lock, and reconcile the application
    with the starter's container contract (Dockerfile, port and health paths).
 3. The starter's templates define their own resources and Terraform state keys
-   (`infra/<environment>.tfstate`), unrelated to what your old IaC owns. Treat
+   (`infra/<environment>.tfstate`), unrelated to what your existing IaC owns. Treat
    the first deploy as a new stack, not an in-place upgrade; never deploy both
    over the same resources without a reviewed ownership or state migration.
 4. Set up CI: the GitHub environments and variables
@@ -174,7 +174,7 @@ application contract and Azure resources:
    definitions at the new YAML files
    ([setup](https://github.com/lfr-ai/agent-kit/blob/main/packages/starter/DEPLOYMENT.md#azure-devops-setup-and-execution)).
    Staging and prod also need the [lock-writer role](bootstrap.md#deletion-locks).
-5. Keep the old image registry until the new per-environment ACR exists: run the
+5. Keep the existing image registry until the new per-environment ACR exists: run the
    registry bootstrap deployment first, then build and deploy.
 6. Commit `.copier-answers.yml` so later upgrades can use `copier update`.
 
@@ -182,7 +182,7 @@ application contract and Azure resources:
 
 Delivery changes are recorded in the [delivery changelog](../CHANGELOG.md).
 Releases are annotated tags named `delivery-vX.Y.Z` (Semantic Versioning) on a
-reviewed `main` commit. Consumers still pin the **full commit SHA** the tag
+reviewed `main` commit. Consumers pin the **full commit SHA** the tag
 points to: GitHub `uses:`, Azure Pipelines `ref:`, Terraform `?ref=` and the
 starter's `kit_commit`. Tags are a reviewing aid, not a pin, because they can move.
 
@@ -203,8 +203,8 @@ Then re-vendor Bicep modules from a checkout at that commit
 (`python scripts/vendor_bicep.py --kit-checkout ..\agent-kit` into a fresh
 `infra/vendor/`), or review Terraform module refs and the provider lock, and run
 the generated project's checks before merging. Read the changelog's
-**Upgrade notes** first. New answers take their defaults: a starter generated
-before `registry` existed becomes `registry=acr` unless you pass
+**Upgrade notes** first. Questions missing from the answers file take their
+defaults: an answers file without `registry` gets `registry=acr` unless you pass
 `--data registry=ghcr`.
 
 ## IaC checks are not deployment
@@ -222,15 +222,15 @@ Terraform provider/module installation and optional TFLint initialization may
 use network. Local proof uses only installed tools and synthetic files without
 resources, providers or remote modules.
 
-`run-tests` / `runTests` remains false by default. `terraform test` can apply
+`run-tests` / `runTests` is false by default. `terraform test` can apply
 resources; enable it only for reviewed plan/mock-only suites under this check-only
 contract. Extra steps and consumer Task/Bun scripts can also do arbitrary work;
 review them before running, especially in privileged environments.
 
 ## Renovate
 
-Vendor the reviewed JSON presets into consumer-managed configuration or publish
-them through an explicitly approved preset mechanism later. These files are not
-registered remotely. Merge the baseline with chosen technology presets; keep the
+Vendor the reviewed JSON presets in [`renovate/`](../renovate/) into
+consumer-managed configuration. These files are not registered as remote
+presets. Merge the baseline with chosen technology presets; keep the
 14-day age gate, strict checks and dashboard approval for majors. Consumers choose
-their timezone. No automerge or hosted Renovate runner is enabled by this import.
+their timezone. The presets enable no automerge and provide no hosted Renovate runner.

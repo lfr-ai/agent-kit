@@ -82,6 +82,20 @@
       "reason": "installing Git hooks changes Git metadata and remains operator-only"
     },
     {
+      "id": "pull-request-delivery",
+      "decision": "deny",
+      "match": "segment",
+      "pattern": "(?<![\\w.-])(?:pythonw?[\\d.]*|py|uv(?:\\.exe)?\\s+run)(?:\\.exe)?(?:\\s+-\\S+(?:\\s+[^\\s\"'-]\\S*)?)*?\\s+(?:\"[^\"\\n]*?|'[^'\\n]*?|[^\\s\"']*?)(?<![\\w-])pr_delivery\\.py\\b|(?<![\\w.-])(?:pythonw?[\\d.]*|py|uv(?:\\.exe)?\\s+run)(?:\\.exe)?(?:\\s+-\\S+(?:\\s+[^\\s\"'-]\\S*)?)*?\\s+(?:(?:-m|--module)\\s+[\"']?(?:[\\w.]*\\.)?|-c\\s+.*?(?<![\\w-]))pr_delivery\\b|^\\s*(?:&\\s*|\\.\\s+)?(?:\"[^\"\\n]*?|'[^'\\n]*?|[^\\s\"']*?)(?<![\\w-])pr_delivery\\.py\\b|(?<![\\w.-])(?:go-)?task(?:\\.exe)?[\"']?(?!\\s+[\"']?pr[\"']?\\s+--\\s+[\"']?status[\"']?\\s*$)(?:\\s+(?!--(?:\\s|$))\\S+)*?\\s+[\"']?:?pr(?::(?:publish|repair|merge|loop))?[\"']?(?=\\s|$)",
+      "reason": "the pull-request delivery loop commits, pushes, opens and merges pull requests; only the operator runs it (agents may run exactly the read-only `task pr -- status`)"
+    },
+    {
+      "id": "pull-request-delivery-import",
+      "decision": "deny",
+      "match": "command",
+      "pattern": "(?<![\\w.-])(?:pythonw?[\\d.]*|py|uv(?:\\.exe)?\\s+run)(?:\\.exe)?\\s.*?(?:\\bimport\\s+|\\bfrom\\s+|\\brun_(?:module|path)\\(\\s*[\"']?[^\"'\\n)]*?)(?<![\\w-])pr_delivery\\b",
+      "reason": "the pull-request delivery loop commits, pushes, opens and merges pull requests; only the operator runs it"
+    },
+    {
       "id": "apm-user-scope",
       "decision": "deny",
       "match": "literal-segment",

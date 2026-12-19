@@ -11,5 +11,6 @@ This repository owns one toolkit, not consumers' project context.
 
 Consumer repositories keep their own PROJECT.md, llms.txt, knowledge, and memories.
 No company workspace list or machine-specific path is published here.
-The [platform sequence](docs/platform-implementation.md) distinguishes foundations
-from application, cloud and publication work that remains unimplemented.
+The [platform implementation guide](docs/platform-implementation.md) separates
+implemented foundations from application, cloud and publication work that this
+repository does not implement.

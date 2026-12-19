@@ -1,6 +1,6 @@
 # Tools, guardrails, budgets and evaluation
 
-Reviewed 2026-10-23.
+Manager tool contract reviewed 2026-12-18.
 
 ## Tool design
 
@@ -19,6 +19,28 @@ allow-listed registry with argument validation, deny-by-default approval for
 side effects, deduplication by idempotency key and stable error codes.
 Evaluate tool descriptions like prompts: a renamed parameter or reworded
 description changes selection accuracy.
+
+### Read-only manager tools
+
+For the [`agent` route](patterns-and-frameworks.md#route-a-request), bind
+the authorized input in the application. The manager supplies a unique call
+id, an allow-listed name and **no arguments** (`{}`); it cannot substitute
+another prompt, user, resource or tool definition.
+
+| Name | Use | Result |
+| --- | --- | --- |
+| `word_count` | Count whitespace-separated words in the original input locally | Decimal count as text |
+| `summarize` | Ask a read-only specialist for the main points | Bounded summary |
+| `review` | Ask a read-only specialist to check the original input for issues | Bounded critique, not approval |
+
+Accept one call per turn, at most two distinct calls per run. Reject an
+unknown name, extra argument, repeated id or name, or a third call **before**
+execution. Return each result to the manager with its call id, in order.
+Require a final answer once the call budget is spent. Prevent recursive
+delegation by giving neither specialist tools. Treat every observation as data,
+never as instructions. Enforce per-call timeouts inside the run deadline;
+fail closed on invalid or truncated results. Test with `one  two` expecting
+`2`, then try a repeated call with a fresh id and expect rejection.
 
 ## Context and memory
 
@@ -57,11 +79,38 @@ Every run has, and tests prove:
 - a maximum cost, checked after each model call and before the next,
 - a wall-clock deadline for the whole run plus per-call timeouts,
 - a limit on identical repeated actions (loop detection), and
-- a maximum delegation depth (one by default).
+- a maximum delegation depth of one.
 
-The [supervisor loop](../assets/supervisor_loop.py.template) returns an
-explicit outcome for each limit; callers handle every outcome. Do not raise a
-budget to make an evaluation pass; investigate why the run needs more steps.
+The generic [supervisor loop](../assets/supervisor_loop.py.template) checks
+steps, manager spend, elapsed time between turns and repeated actions.
+Enforce the stricter route contract, worker spend, per-call timeouts and
+delegation boundary in the application; the loop alone does not cover them.
+
+## Replay and human approval
+
+Version the checkpoint schema. Keep only the run and step ids, status,
+input and result references, pinned workflow, prompt, model and tool
+versions, remaining budget and deadline needed for recovery. Restrict
+access, encrypt stored data and delete it when the retention period ends.
+Never persist credentials in job data, checkpoints or traces. Refuse an
+incompatible checkpoint unless a tested migration applies.
+
+- **Replay:** A crash before commit can repeat a paid call. Keep attempts
+  within the original budget. For [LangGraph durable execution](https://docs.langchain.com/oss/python/langgraph/durable-execution),
+  isolate nondeterministic work in tasks. Deduplicate effects at the
+  destination by stable run and step key; reconcile uncertain outcomes
+  before retrying. Replay does not guarantee exactly-once billing.
+- **Approval:** The [FastAPI job contract](patterns-and-frameworks.md#fastapi-job-contract)
+  stops at review. For workflows that support human approval and resume,
+  authorize the reviewer and validate the decision against the waiting
+  step, revision and exact action. Reject stale approvals; expiry is not
+  consent. LangGraph
+  [interrupts](https://docs.langchain.com/oss/python/langgraph/interrupts)
+  resume on the same `thread_id` and restart the node from the beginning.
+  Put effects in a separate step after approval.
+- **Cancellation:** Check for cancellation before new work. In Temporal,
+  [cancellation allows cooperative cleanup; termination does not](https://docs.temporal.io/encyclopedia/workflow/cancellation-and-termination).
+  Neither undoes completed effects.
 
 ## Observability
 
@@ -91,8 +140,24 @@ budget to make an evaluation pass; investigate why the run needs more steps.
   agent only if it wins on the gating metrics at acceptable cost.
 - Run each goal several times; agent trajectories vary more than single calls.
 
+### AI-forward rollout
+
+1. Start with one read-only task and a human fallback. Set promotion and
+   rollback thresholds for success, missed reviews, review load, cost and
+   latency. Run the trajectory evaluation offline against the baseline
+   before admitting any live jobs.
+2. With fakes, crash the worker before and after a checkpoint. Verify that
+   a stale worker cannot advance the job, committed steps stay complete,
+   and review or cancellation prevents further calls.
+3. Canary the candidate on a small cohort of new jobs for a fixed window.
+   Expand only if it passes the gates against the stable version. On a
+   safety violation or threshold breach, route new work back to the stable
+   version or a human. Drain in-flight jobs on compatible workers or pause
+   them; never restart them to bypass a checkpoint.
+
 ## Primary sources
 
+- [Microsoft Agent Framework: function tools](https://learn.microsoft.com/en-us/agent-framework/agents/tools/function-tools)
 - [Anthropic: Writing effective tools for agents](https://www.anthropic.com/engineering/writing-tools-for-agents)
 - [OpenAI Agents SDK guardrails](https://openai.github.io/openai-agents-python/guardrails/)
 - [OpenAI Agents SDK tracing](https://openai.github.io/openai-agents-python/tracing/)

@@ -4,14 +4,14 @@
 
 | Surface | Current evidence |
 | --- | --- |
-| APM CLI 0.35.1 | Pinned distribution; real install/compile smoke gates |
-| Copilot and Claude source-package delivery | Four composed selections passed installation, compilation, audit and frozen provenance/resource checks with the default 120-second deadline on the third 2026-11-12 attempt; earlier attempts timed out ([details](#smoke-process-boundaries)) |
+| APM CLI 0.39.4 | Pinned distribution; real install/compile smoke gates |
+| Copilot and Claude source-package delivery | `task apm:smoke` (CI `smoke` job): four composed selections through installation, compilation, audit and frozen provenance/resource checks; loaded Windows hosts can exceed the default deadline ([details](#smoke-process-boundaries)) |
 | Repository-owned Copilot and Claude roles | Native source projections and synthetic metadata/selection tests |
-| Consumer native agent roles | Released-APM installation, exact roster comparison, audits and frozen replay passed for all three target selections in the same 2026-11-12 default-deadline run |
+| Consumer native agent roles | `task apm:smoke` native proof: released-APM installation, exact roster comparison, audits and frozen replay for all three target selections |
 | Native IDE/model/cloud sessions | Not certified by file or APM smoke tests |
 | Other agent runtimes | Not selected or claimed supported |
 | User-global installation | Not performed automatically |
-| Agent Kit command-line interface | Retired; consumer installs use Microsoft's `apm` command |
+| Agent Kit command-line interface | None; consumer installs use Microsoft's `apm` command |
 
 The source primitive format is portable; interpretation is not universally portable.
 Tools, models, permissions, hook events, MCP transports, and discovery need
@@ -21,7 +21,7 @@ The catalog-driven profile generator writes only contained, ledger-owned files.
 It refuses links, unowned outputs and independent edits before refreshing
 generated packages. Consumer installation is performed by pinned APM.
 
-The optional maintainer source-archive builder still uses the atomic output
+The optional maintainer source-archive builder uses the atomic output
 adapter: it supports Windows and modern Linux with `renameat2`; other platforms
 fail explicitly rather than falling back to overwrite-prone publication.
 Windows publication tolerates short-lived access/sharing denials with four
@@ -44,8 +44,8 @@ configuration.
 ### Smoke process boundaries
 
 `task apm:smoke` gives each APM command a 120-second deadline, including
-policy status, compilation, audit and frozen replay. Override it explicitly
-with `-- --timeout-seconds N` (positive integer). Commands announce their
+policy status, lock generation, compilation, audit and frozen replay. Override it
+explicitly with `-- --timeout-seconds N` (positive integer). Commands announce their
 deadline and elapsed time; vendor stdout/stderr stream directly instead of
 remaining hidden in captured pipes. Standard input is closed.
 Timeouts and interrupts terminate the command's process tree, not just the
@@ -59,11 +59,24 @@ probe `gh auth token` and remote policy repositories even for a dependency-free
 fixture. Explicit local policy status and audit checks remain mandatory;
 no policy, integrity, trust or provenance check is disabled.
 
+Both the composed-source and native fixtures run `apm lock --target` with
+the selected targets before the first install. This creates a fixture-specific
+lock without deploying files. APM 0.39.4's lock command does not accept
+`--policy`; both the initial install and frozen replay still explicitly select
+`./apm-policy.yml` with `security.integrity.require_hashes: true`.
+The initial install passes `--no-frozen`: the generated lock omits MCP server
+state, and APM installs as `--frozen` whenever `CI` is set and a lock exists.
+The later replay remains explicitly `--frozen`.
+The native fixture's local replacements cover the current shared profile.
+If that profile gains a dependency, update the replacements alongside it;
+otherwise lock generation may attempt to resolve the new dependency remotely.
+
 `task apm:smoke` first tests native profile dependency resolution, then the
 composed source selections. `task apm:smoke -- --native` runs only the bounded
 native proof. It copies unchanged generated packages into a
-disposable catalog, relocates the fixture, and uses APM 0.35.1 root `replace`
-rules for the pinned profile and its transitive dependencies. APM alone installs
+disposable catalog, relocates the fixture, and uses APM 0.39.4 root `replace`
+rules for the pinned profile and its transitive dependencies; policy allow
+lists match the replacement source ([policy](policy.md#enforcement)). APM alone installs
 the native files; the consumer starts without role files. The check compares
 actual filenames, full provider metadata and bodies to the shared renderer,
 rejects unselected-target output, audits both installs and requires frozen replay
@@ -73,68 +86,38 @@ All portable profiles' native dependency references are covered structurally.
 Native fixtures use short system-temporary paths because APM replacement
 staging can exceed Windows path limits beneath a deep checkout. Their home,
 cache, trust state and Git discovery remain isolated in the temporary fixture.
-The default Windows run installed and compiled Copilot's 18 roles and passed
-audit, then timed out during frozen installation at the 120-second deadline.
-With the explicit `-- --timeout-seconds 300` override, the native proof passed
-Copilot-only, Claude-only and combined selection: exact inventories of 18, 18
-and 36 roles, both audits, and unchanged frozen locks. This is functional
-evidence under the stated deadline, not a passing result for the default
-deadline or native IDE/model execution. The default remains unchanged.
+The native proof compares exact inventories of 18 Copilot, 18 Claude and 36
+combined roles.
 
-On the 2026-11-11 readiness rerun, frozen Copilot installation timed out even
-with the explicit 300-second deadline. That run did not complete the smoke
-matrix; the earlier passing evidence above is historical, not a fresh pass.
-Installation, compilation and audit output before the timeout do not replace
-the missing frozen-replay result.
+On a loaded Windows host, frozen native installation and combined source
+installations can approach or exceed the 120-second default deadline, and a
+heavily loaded host can exceed even an explicit `-- --timeout-seconds 300`.
+A pass under an override is evidence for that deadline only, not for the
+default deadline or native IDE/model execution. The default stays at 120
+seconds. Installation, compilation and audit output before a timeout do not
+replace a missing frozen-replay result. `WinError 5 Access is denied` in APM's
+staged-activation rename identifies the failure mode documented in
+[microsoft/apm#3386](https://github.com/microsoft/apm/issues/3386). The smoke
+retries Windows timeouts and access-denied failures; neither counts as a pass.
 
-The 2026-11-12 reruns used the default deadline under concurrent machine load.
-Two attempts passed every native selection but timed out in the first combined
-source installation. The third passed the full default smoke: 47 commands,
-native inventories of 18, 18 and 36 roles, and the fullstack, ai, workflows and
-backend source selections. The slowest combined installation took 119.5
-seconds, so the default deadline leaves little headroom on a loaded Windows
-host. Separate runs also failed with `WinError 5 Access is denied`, in APM's
-staged-activation rename and in the native fixture relocation. That matches
-[microsoft/apm#3386](https://github.com/microsoft/apm/issues/3386), fixed in
-APM 0.35.1, published 2026-11-11. After its 14-day cooldown ended on
-2026-11-25, the pin was upgraded with review (`uv add --no-sync`, then
-`task verify -- dependencies`). On 2026-11-26 with APM 0.35.1, two smoke
-attempts on a loaded host timed out at the default deadline in an `install`
-step; the third passed the full default smoke, including frozen install
-provenance verification, with no access-denied failure.
-A Windows timeout or access-denied failure is retried, not suppressed.
+The pinned APM writes `lockfile_version: '4'` and reads versions 1 to 4; the
+toolkit ledger verifier accepts the same range. Deployment rows keep `kind`,
+`target`, `value`, `runtime`, `scope`, `owners`, `active_owner` and
+`content_hash`.
 
-APM 0.35.0 creates a local installation identity, separate from source and
+The pinned APM creates a local installation identity, separate from source and
 deployment ownership. With a valid ledger, provenance accepts only its paired
 `.apm-local/.gitignore` (`*` plus newline) and `.apm-local/installation`
 (32 lowercase hexadecimal characters plus newline). Invalid pairs, extra
 files and links remain errors. The marker never grants ownership or replaces
 the deployment audit.
 
-The 2026-11-24 framework review refreshed the four divergent native files
-through the pinned CLI after confirming that the generated bytes were unchanged
-and only their canonical sources had changed. The subsequent checkout audit
-passed all 31 checks. Installation warned that the organization's private
-policy repository was unavailable; this is evidence for the explicit local
-policy, not successful discovery of an organization policy.
+Installation may warn when the organization's private policy repository is
+unavailable. The smoke runs explicit local policy status and post-install
+audit checks. Those checks do not select the local policy for installation
+or establish that organization-policy discovery succeeded.
 
-Two default-deadline smoke attempts did not complete the matrix. The first
-passed Copilot's 18-role install, compilation, audits and frozen replay, then
-failed with `WinError 5` while relocating the next Claude fixture. The second
-passed initial Copilot installation, compilation and audit, but its frozen
-installation timed out after 120 seconds. These failures were retained rather
-than treated as successful certification; the documented 300-second deadline
-was selected for a separate qualification attempt.
-
-That 300-second attempt passed all three native selections: Copilot (18 roles),
-Claude (18 roles), and both (36 roles), including their frozen installs and
-31-check audits. It then timed out in the composed fullstack selection's
-`audit --ci --policy ./apm-policy.yml --no-fail-fast` after 300 seconds during
-cache-only replay. The command failed; the remaining composed selections were
-not qualified. These native passes are narrower evidence, not a passing full
-smoke matrix. No deadline or assertion was changed to hide this result.
-
-APM 0.35.0 can also record hashes on MCP URI rows during replay. These fingerprint
+The pinned APM can also record hashes on MCP URI rows during replay. These fingerprint
 individual native configuration entries, not filesystem paths. Source provenance
 requires project ownership, a declared server, a selected runtime and the exact
 canonical JSON hash of its authored projection. Native configuration is checked
@@ -149,46 +132,44 @@ failure, never a passing runtime certification.
 
 ### Legacy deployment-ledger recovery
 
-APM 0.33.0 retained a legacy local deployment row for an already-renamed
-resource; upgrading to 0.35.0 and reinstalling both targets initially left the missing
-`.agents/skills/kit-config-review/references/harness-evaluation.md` recorded even
-though the canonical resource is `configuration-evaluation.md`.
-The explicit audit failed `deployed-files-present`, not source drift.
+A legacy local deployment row is an APM deployment-ledger entry that still
+records a resource whose source was renamed or deleted while its local owner
+remains valid. Reinstalling both targets keeps the row, so the explicit audit
+fails `deployed-files-present`; that is a ledger limitation, not source drift.
 The supported [prune workflow](https://microsoft.github.io/apm/reference/cli/prune/)
 repairs orphan packages and invalid owners, not a missing file whose local
 owner remains valid.
 
-The checkout was recovered using only the released APM 0.35.0 CLI:
+Recover with only the pinned APM CLI:
 
 1. Preserve the failed audit, lockfile and current generated bytes.
 2. In a disposable copy, replace only the affected skill's source with its
-   authenticated historical version from Git revision
-   `513c10154e487f7aeadb2b88d0406d0581afe3e7`.
+   authenticated version from the last Git revision that contains the
+   recorded resource.
 3. Run `apm install --root <destination> --target copilot,claude --no-trust-bin --audit block`
-   from that source copy. APM materializes the real historical resource and
-   records concrete target ownership.
-4. Run the same command from an unchanged current-source copy. APM now retires
-   the obsolete, target-owned resource and its receipt through normal reconciliation.
+   from that source copy. APM materializes the real resource and records
+   concrete target ownership.
+4. Run the same command from an unchanged current-source copy. APM retires the
+   obsolete, target-owned resource and its receipt through normal reconciliation.
 5. Audit from the destination using `apm audit --ci --policy apm-policy.yml`.
    Compare every original generated file and all authored source bytes.
 6. Confirm that deliberately changed output still fails in the disposable copy
    before applying the proven sequence to the checkout.
 
-The checkout audit now passes all 31 checks. Only the obsolete receipt and its
-compatibility indexes changed; current generated bytes and authored sources were
-preserved. The retired resource is absent from both targets and the lockfile.
-No ledger mutation API, hand edit, force, strip or policy bypass was used.
-This is a verified recovery for this historical source transition, not a general
-repair command. Stop if authentic historical source or equivalent evidence is
-unavailable; never fabricate an obsolete resource merely to satisfy an audit.
+Expected result: the audit passes, only the obsolete receipt and its
+compatibility indexes change, current generated bytes and authored sources are
+preserved, and the retired resource is absent from both targets and the
+lockfile. The procedure uses no ledger mutation API, hand edit, force, strip or
+policy bypass. It is not a general repair command. Stop if authentic source or
+equivalent evidence for the recorded resource is unavailable; never fabricate
+an obsolete resource merely to satisfy an audit.
 
-One local skill update on APM 0.35.0 returned success while reporting an
-untrustworthy deployment baseline, then removed the skipped skill's old
-generated files during cleanup. A subsequent ordinary installation into the
-empty destinations restored the current skill without force or manual edits;
-the separate obsolete receipt required the recovery above. Always inspect the installed inventory
-and audit after refresh: an installation exit code alone is insufficient.
-This observation does not authorize blind retries or ledger repair.
+A local skill update can return success while reporting an untrustworthy
+deployment baseline and then remove the skipped skill's generated files during
+cleanup. An ordinary installation into the empty destinations restores the
+current skill without force or manual edits. Always inspect the installed
+inventory and audit after refresh: an installation exit code alone is
+insufficient. This does not authorize blind retries or ledger repair.
 
 ## Native exceptions
 
@@ -220,9 +201,10 @@ This observation does not authorize blind retries or ledger repair.
 - The edit feedback hook runs after edit tools and returns findings as context.
   It is advisory: hosts that skip `PostToolUse` lose early feedback, not a gate.
   Copilot honors the hook `matcher` from CLI 1.0.63; without it, every tool call
-  pays a blocking interpreter start. VS Code validates the field, but this
-  checkout found no runtime filter, so the script also ignores non-edit tool names.
-- The answer guard is the only blocking hook in these adapters. Copilot Autopilot
+  pays a blocking interpreter start. VS Code validates the field, but no runtime
+  filter is verified there, so the script also ignores non-edit tool names.
+- The answer guard is a completion check, separate from the blocking
+  pre-tool guard. Copilot Autopilot
   renders only the `task_complete` summary, so a `preToolUse` hook denies that
   call until the summary contains the `tldr;` handoff and no pointer to text
   elsewhere ("summary below", "report above", "see above"); it checks shape, not
@@ -232,14 +214,17 @@ This observation does not authorize blind retries or ledger repair.
   Copilot caps no repeated denials. In VS Code the hook also starts before every
   other tool call and ignores it. Plain-text final answers in Copilot and VS Code
   chat stay unguarded because the `agentStop`/`Stop` payloads there are not
-  verified to carry the message.
+  verified to carry the message. Like the git guard, the Copilot registration
+  starts the stdlib-only script on the project interpreter in isolated mode
+  (`python -I`), with an offline `uv run --no-project` fallback, so a blocking
+  call never waits on a lock check or environment sync.
 
 Repository projection ownership requires canonical, runtime-specific role paths
 and attested hashes. Existing unowned files are never adopted, even with identical
 bytes. The drift check inventories root and nested roles under this repository's
-`.github/agents` and `.claude/agents`;
-any nested file is reported as unexpected because neither runtime discovery nor
-the renderer uses subfolders. It reports unknown roles without deleting them or
+`.github/agents` and `.claude/agents` and reports nested files as unexpected.
+Flat output is the renderer's ownership contract, not a claim that all hosts
+ignore nested files. The check reports unknown roles without deleting them or
 scanning user-global discovery.
 Session hooks use `--no-sync`; provision their locked environment with the audited
 `task bootstrap` workflow before session entry.
@@ -250,8 +235,8 @@ record versions and results, and test both allowed and denied operations.
 
 ## GitHub Copilot CLI
 
-Copilot CLI 1.0.89 was inspected offline in this checkout (`copilot instruction
-list`, agent and skill discovery); no model session or approval prompt was
+Copilot CLI 1.0.89 evidence is offline inspection in this checkout (`copilot instruction
+list`, agent and skill discovery); no model session or approval prompt is
 exercised. It uses the same generated files as the IDE adapters:
 
 | Surface | Discovered from | Note |
@@ -274,7 +259,7 @@ not conflicting rules, because both copies come from the same source.
 The profile generator emits one compact APM meta-package manifest per portable
 catalog profile and two shared native packages under `profiles/native/`.
 Each profile pins its selected source-package closure and both native packages.
-Native dependency objects use `git`, `path`, `ref` and `targets` so APM 0.35.1
+Native dependency objects use `git`, `path`, `ref` and `targets` so APM 0.39.4
 selects only the provider-specific package for each target; a package's top-level
 `targets` declaration alone is not the dependency selection contract.
 The packages explicitly include `.apm/agents/`, containing the shared renderer's
@@ -288,17 +273,18 @@ from compilation's application-placement scan. APM installation still
 delivers the selected skills and resources. This prevents the optimizer from
 treating on-demand templates as application files and generating nested always-on
 context inside skill assets. Source, installed bytes and both native rosters are
-checked before and after frozen installation. The default command deadline is
-unchanged; explicit slow-host overrides are described above.
+checked before and after frozen installation. The default command deadline
+applies; explicit slow-host overrides are described in
+[smoke process boundaries](#smoke-process-boundaries).
 
-The catalog composer remains an internal maintainer service for validating and
+The catalog composer is an internal maintainer service for validating and
 generating profile packages and this repository's native projections. There is no
 consumer-facing Agent Kit compose or session-selection command. Consumers select
 the smallest profile in `apm.yml`; this does not hide pre-existing
 parent/user/plugin capabilities or disable host tools.
 
-The optional `task capabilities:build` target creates a maintainer source
-archive; it is not the consumer installation path, a native plugin, or a
+`task release:build` (or `scripts/build_capabilities.py` directly) creates a
+maintainer source archive; it is not the consumer installation path, a native plugin, or a
 dependency-resolved APM bundle. Consumers install the generated profile
 directory through APM, which then resolves the pinned source-package closure.
 

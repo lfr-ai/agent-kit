@@ -74,7 +74,7 @@
 - [Grafana dashboard provider](../assets/templates/grafana-dashboards.yaml.template)
 - [Prometheus configuration](../assets/templates/prometheus.yaml.template)
 - [Local observability stack](../assets/templates/observability-compose.yaml.template)
-- [Telemetry evidence record](../assets/templates/telemetry-evidence-template.md)
+- [Telemetry evidence record](../assets/templates/telemetry-evidence.md.template)
 
 ## Sources
 

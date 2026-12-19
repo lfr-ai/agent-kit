@@ -17,16 +17,11 @@ if TYPE_CHECKING:
     from agent_kit.core.models import ComposedSnapshot, Finding
 
 
-def _mcp_projection(entries: object, *, copilot: bool) -> JSONObject:
-    """Project validated server declarations into APM's native configuration shape.
+def _mcp_projection(entries: object) -> JSONObject:
+    """Return name-keyed native server entries for ``dependencies.mcp``.
 
-    Args:
-        entries (object): Decoded ``dependencies.mcp`` value.
-        copilot (bool): Whether to emit the Copilot shape, with local type and tools.
-
-    Returns:
-        JSONObject: Native server definition keyed by server name; empty when
-        ``entries`` is not a list. Entries without a string name are skipped.
+    Copilot and Claude Code share the project ``.mcp.json`` and one entry shape.
+    Non-list declarations yield no entries; skip entries without a string name.
     """
     result: JSONObject = {}
     if not isinstance(entries, list):
@@ -39,10 +34,7 @@ def _mcp_projection(entries: object, *, copilot: bool) -> JSONObject:
             for key, value in entry.items()
             if key not in {"name", "registry", "transport"}
         }
-        transport = entry.get("transport")
-        server["type"] = "local" if copilot and transport == "stdio" else transport
-        if copilot:
-            server.update({"tools": ["*"], "id": ""})
+        server["type"] = entry.get("transport")
         result[str(entry["name"])] = server
     return result
 
@@ -56,11 +48,8 @@ def mcp_configurations(snapshot: ComposedSnapshot) -> dict[str, JSONObject]:
     dependencies = value.get("dependencies") if is_json_object(value) else None
     entries = dependencies.get("mcp") if is_json_object(dependencies) else None
     selected = selected_targets(value)
-    return {
-        runtime: _mcp_projection(entries, copilot=runtime is NativeRuntime.COPILOT)
-        for runtime in NativeRuntime
-        if runtime in selected
-    }
+    projection = _mcp_projection(entries)
+    return {runtime: projection for runtime in NativeRuntime if runtime in selected}
 
 
 def mcp_fingerprints(
@@ -95,12 +84,9 @@ def check_mcp_configuration(
     documents = {item.relative_path: item for item in snapshot.files}
     if "apm.lock.yaml" not in documents:
         return
-    configurations = mcp_configurations(snapshot)
-    for relative, target in (
-        (".mcp.json", NativeRuntime.CLAUDE),
-        (".github/mcp.json", NativeRuntime.COPILOT),
-    ):
-        expected = configurations.get(target, {})
+    shared = next(iter(mcp_configurations(snapshot).values()), {})
+    # APM no longer writes .github/mcp.json, but Copilot CLI still reads it.
+    for relative, expected in ((".mcp.json", shared), (".github/mcp.json", {})):
         document = documents.get(relative)
         if document is None and not expected:
             continue

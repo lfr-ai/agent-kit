@@ -59,6 +59,7 @@ def local_database() -> Database:
 
 def test_public_surface_is_explicit() -> None:
     assert set(public.__all__) == {
+        "AGENT_JOB_METADATA",
         "NAMING_CONVENTION",
         "Base",
         "Database",
@@ -69,6 +70,7 @@ def test_public_surface_is_explicit() -> None:
         "DatabaseReadinessProbe",
         "DatabaseSettings",
         "DatabaseTokenCredential",
+        "PostgreSQLAgentJobStore",
         "TransactionalSession",
         "create_database",
         "transaction",

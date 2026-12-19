@@ -23,9 +23,9 @@ That command checks ownership and reporting metadata only.
 
 | Control | Operator action |
 | --- | --- |
-| Default branch | `main` (confirmed 2026-10-21); update scanning filters if it changes |
-| Branch rulesets | [rulesets/main.json](../.github/rulesets/main.json) (review, admin PR bypass) and [rulesets/main-checks.json](../.github/rulesets/main-checks.json) (checks and history, no bypass); rules are listed in [main branch rulesets](#main-branch-rulesets). Applied 2026-12-01: `main review` (id 27711697) and `main checks` (id 28481620), both active and matching the committed files |
-| Merge methods | Squash only, matching the ruleset; delete head branches on merge. Applied 2026-11-20 with the [settings commands](#repository-settings-and-metadata): squash only, PR title and commit list, auto-merge and branch deletion on |
+| Default branch | `main`; update scanning filters if it changes |
+| Branch rulesets | [rulesets/main.json](../.github/rulesets/main.json) (review, admin PR bypass) and [rulesets/main-checks.json](../.github/rulesets/main-checks.json) (checks and history, no bypass); rules are listed in [main branch rulesets](#main-branch-rulesets). Hosted as `main review` (id 27711697) and `main checks` (id 28481620); compare their active rules with the committed files |
+| Merge methods | Squash only, matching the ruleset, with PR title and commit list; auto-merge and head-branch deletion on. Apply with the [settings commands](#repository-settings-and-metadata) |
 | Required checks | [main-checks.json](../.github/rulesets/main-checks.json) requires `Required toolkit checks`, `Conventional pull request title` and `Dependency changes`; verify the active rules before relying on them |
 | Merge queue | Unavailable while this repository is user-owned: GitHub offers it only to organization-owned repositories. Only `toolkit-ci.yml` and `toolkit-pr-title.yml` listen to `merge_group`; verify queue checks before enabling |
 | Dependency review | Runs on PRs to `main`, not in a merge queue. Leave the queue off until every required check has a queue producer |
@@ -33,13 +33,13 @@ That command checks ownership and reporting metadata only.
 | Force/deletion protection | In the branch ruleset; the PR-only bypass never permits direct or force pushes |
 | Release tags | [rulesets/release-tags.json](../.github/rulesets/release-tags.json) blocks update and deletion with no bypass, but not creation; a write collaborator can create a `v*` or `delivery-v*` tag |
 | Immutable releases | Enable; the workflow creates drafts, editable until publication |
-| Actions policy | Require full-SHA pins; same-repository `$/` calls already comply. Consider an allow-list after review. As of 2026-11-17: all actions allowed, SHA pinning not required |
-| Release environment | Create `release`, restrict to approved tags, require independent approval. Absent as of 2026-11-17 (no environments, releases or tags) |
-| Discoverability | Description and topics set 2026-11-20 with the [settings commands](#repository-settings-and-metadata); the homepage stays empty |
+| Actions policy | Require full-SHA pins; same-repository `$/` calls already comply. Consider an allow-list after review. Check the hosted policy before release |
+| Release environment | Create `release`, restrict to approved tags, require independent approval; check that it exists before release |
+| Discoverability | Description and topics come from the [settings commands](#repository-settings-and-metadata); the homepage stays empty |
 | Repository token | Default read-only; write permissions are job-scoped |
 | Vulnerability reporting | Private reporting, secret scanning and push protection enabled; verify before release |
-| Dependabot | Security updates on; versions in [dependabot.yml](../.github/dependabot.yml), labels in [labels.yml](../.github/labels.yml) (twelve applied 2026-10-21); [Dependabot auto-merge workflow](../.github/workflows/dependabot-auto-merge.yml) opts in eligible PRs |
-| Code scanning | CodeQL and Scorecard succeeded 2026-10-20. Dismiss Scorecard's false positives for `$/` calls and the template's `pip install --no-deps .` |
+| Dependabot | Security updates on; versions in [dependabot.yml](../.github/dependabot.yml), labels in [labels.yml](../.github/labels.yml); [Dependabot auto-merge workflow](../.github/workflows/dependabot-auto-merge.yml) opts in eligible PRs |
+| Code scanning | CodeQL and Scorecard. Dismiss Scorecard's false positives for `$/` calls and the template's `pip install --no-deps .` |
 | Supply-chain posture | Dependency review and Scorecard run only on public repositories |
 | Coverage, review apps | Install Codecov and CodeRabbit for this repository only; both advisory (below) |
 | Review independence | Non-admin merges need one approval after the last push; the Dependabot workflow approves only a Dependabot commit that passed CI. The admin bypass skips only review and works on any PR, so approve others' PRs instead of using `--admin` |
@@ -196,6 +196,20 @@ pass. For a PR you author, run `gh pr merge <n> --squash --admin` once checks
 are green; the checks ruleset rejects it earlier. The
 Dependabot workflow does not opt in these agent PRs.
 
+For your own branch, run the read-only `task pr -- status` preflight, then
+`task pr -- --message "fix(scope): summary"` (or the
+*PR: deliver (operator)* editor task). It commits only the changes you staged, runs hooks, pushes,
+opens the PR, waits for every check including CodeQL, opens a supervised
+coding-agent repair session (Copilot or Claude CLI, `--agent`) on failures,
+waits for you to stage any fixes, republishes after confirmation and offers the squash merge
+pinned to the checked head (`--admin` passes through). After the merge it
+deletes the branch, so `gh` switches to and pulls the base branch;
+`--keep-branch` keeps it. Started on the base branch, it first moves
+staged work to a topic branch; after a merge whose local switch failed,
+rerunning finishes it. It asks before every commit and remote change; rerun
+it to resume from any stage. Agents are denied it. See the
+[delivery reference](../packages/shared/.apm/skills/kit-repository-setup/references/pull-request-delivery.md).
+
 ## Repository settings and metadata
 
 Operator-only; review before running. The description matches the
@@ -285,7 +299,7 @@ Dependabot itself triggered, a read-only job verifies the live PR author,
 that Dependabot authored every PR commit and recorded no major update, head
 repository and branch, target
 `main`, tested SHA and active dependency-review rule. The write job then reads
-the target again and stops if the base changed, the repository is no longer
+the target again and stops if the base changed, the repository is not
 public or the head moved past the tested SHA. It approves that commit by
 `commit_id`, so the review cannot cover a later push, and requests squash
 auto-merge only if none is pending. `--match-head-commit` enforces the tested
@@ -308,11 +322,11 @@ only the GitHub event and API after verifying the PR identity and tested SHA;
 it never checks out or executes PR content. Never run public PR code on a
 privileged self-hosted runner.
 
-## Before the next release
+## Before each release
 
 1. Reconfirm publication authority and upstream licenses.
-2. Run `task verify`, `task apm:smoke`, build products, and
-   `uv run --locked python -m scripts.checks.release`.
+2. Run `task verify`, `task apm:smoke` and `task release:build` (builds the
+   products and runs `scripts.checks.release`).
 3. Run the publication governance check above.
 4. Complete hosted controls and record enforcement evidence.
 5. Test a sample PR, a merge queue entry if used, and a nonproduction draft release.

@@ -3,8 +3,8 @@
   "hooks": {
     "preToolUse": [
       {
-        "bash": "python3 ./scripts/git_guard.py",
-        "powershell": "python ./scripts/git_guard.py",
+        "bash": "bash ./scripts/git_guard.sh",
+        "powershell": "powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/git_guard.ps1",
         "timeoutSec": 30,
         "onFailure": "block"
       }

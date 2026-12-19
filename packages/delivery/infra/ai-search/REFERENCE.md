@@ -81,8 +81,8 @@ allows **Azure/azapi 2.x from 2.13.0**. API versions: `Microsoft.Search` 2025-05
 `Microsoft.Network` 2025-01-01, role assignments 2022-04-01, locks 2020-05-01
 and `Microsoft.Insights/diagnosticSettings` 2021-05-01-preview (the version AVM
 and the sibling compositions use). These are the newest GA versions in the
-Bicep 0.39.26 type index. A newer GA Search management API exists but is not yet
-in that index. Adopt it as a separate reviewed change with a matching Bicep
+Bicep 0.39.26 type index. A newer GA Search management API exists outside
+that index; adopting it requires a matching Bicep
 upgrade. No external modules, restore or provider download.
 
 The integration test relocates the exact source closure, then runs Bicep

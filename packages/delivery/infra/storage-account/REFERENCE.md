@@ -64,8 +64,8 @@ lifecycle and backup policies separately; none are silently added here.
   public network access in every stage unless a dev or test caller without a
   private endpoint sets `allowPublicNetworkAccess`; that opt-in declares
   `networkAcls` with default action `Deny` plus the `allowedIpRanges` rules.
-  Existing dev/test accounts that relied on the old public default lose public
-  access on the next deployment. Only the
+  A deployment without the opt-in disables public access on an existing
+  dev/test account. Only the
   `blob` subresource and its DNS group are created; clients needing DFS, Files,
   Queue or Table need a separately reviewed composition.
 - The deployer needs rights to create storage resources, join the supplied subnet,
@@ -84,10 +84,9 @@ lifecycle and backup policies separately; none are silently added here.
   the managed blob service, containers, Blob Data Contributor assignments and
   diagnostics: creation puts the lock last, and reverse destroy removes it
   before those children and the account.
-  Approval/policy must still reject unreviewed destruction. For existing
-  deployments, review/apply this dependency-only update through the owning
-  workflow so state records the relationships before a later full destroy;
-  new source alone is not evidence that older state has been updated.
+  Approval/policy must reject unreviewed destruction. Existing state records
+  these dependencies only after an apply through the owning workflow; apply
+  before a full destroy.
 
 ### Removing children while retaining the account
 
@@ -159,7 +158,7 @@ API pins remain:
 These are offline source/schema/mocked-plan checks, not Azure service
 certification. Account-name availability, regional features, live API behavior,
 Azure Policy, RBAC propagation, DNS, restore procedures and diagnostic ingestion
-require an explicitly authorized operator session later.
+require an explicitly authorized operator session.
 
 ## Rollback
 
@@ -196,7 +195,7 @@ reviewed plan and resulting configuration.
 
 ## Official sources
 
-Reviewed on 2026-11-12 (public Azure documentation only):
+Public Azure documentation:
 
 - [Storage account API and defaults](https://learn.microsoft.com/en-us/azure/templates/microsoft.storage/2025-06-01/storageaccounts)
   and [blob containers](https://learn.microsoft.com/en-us/azure/templates/microsoft.storage/2025-06-01/storageaccounts/blobservices/containers).

@@ -108,16 +108,17 @@ STEPS: Final[tuple[Step, ...]] = (
         proves="the lockfile matches the declared dependencies",
     ),
     Step(
-        name="format",
-        check=(*_UV, "ruff", "format", "--check", "."),
-        fix=(*_UV, "ruff", "format", "."),
-        proves="all Python files are formatted",
-    ),
-    Step(
         name="lint",
         check=(*_UV, "ruff", "check", "."),
         fix=(*_UV, "ruff", "check", "--fix", "."),
         proves="no enabled lint rule is violated",
+    ),
+    # Lint fixes can leave unformatted code, so formatting follows them.
+    Step(
+        name="format",
+        check=(*_UV, "ruff", "format", "--check", "."),
+        fix=(*_UV, "ruff", "format", "."),
+        proves="all Python files are formatted",
     ),
     Step(
         name="types",

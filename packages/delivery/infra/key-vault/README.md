@@ -91,8 +91,8 @@ skips, not live validation.
 
 Before adoption, rollback is removal of these sources and their test. After
 adoption, purge protection, soft-deleted vaults, DNS records, locks and logs
-already sent to the workspace are not undone by a source revert. Existing dev
-and test vaults that relied on the old public default lose public access on the
-next deployment; set `allowPublicNetworkAccess` with an allow list, or add a
+already sent to the workspace are not undone by a source revert. A deployment
+without `allowPublicNetworkAccess` disables public access on an existing dev or
+test vault; set it with an allow list, or add a
 private endpoint, before redeploying.
 See [operator gates, rollback and sources](REFERENCE.md).

@@ -15,7 +15,8 @@ license: MIT
    policy ([test tiers](references/test-tiers.md)). For a new or reorganized suite,
    lay out tiers, conftest layers, markers, tier sessions and coverage per
    [test suite architecture](references/test-suite-architecture.md), starting from
-   the [nox template](assets/noxfile.py.template).
+   the [nox template](assets/noxfile.py.template). Keep integration and `slow` tests out
+   of the inner loop and every tier in the full gate and CI; commit hooks run no tests.
 3. Write one test. Name it after the behavior and outcome, not the function
    ([naming guidance](references/naming-speed-coverage.md)).
 4. Assert returned values, side effects, and error meaning rather than private call

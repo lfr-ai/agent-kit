@@ -1,6 +1,6 @@
 # Starter Azure deployment
 
-This slice generates cloud sources only for `service=api`. `iac=bicep` or
+The starter generates cloud sources only for `service=api`. `iac=bicep` or
 `iac=terraform` generates the selected infrastructure and deployment path.
 `iac=none` generates no infrastructure; by default it also emits no deploy
 workflow. The opt-in `deployment_target=existing-container-app` instead emits
@@ -60,8 +60,8 @@ connection, because the image pipeline is inline. Use an agent pool with
 private ACR/app network and DNS access when required; hosted runners cannot
 reach private endpoints.
 
-The deployment uses a new image digest, not a mutable tag. To roll back, run
-the deploy workflow again with the previously approved digest. This is an
+The deployment uses an immutable image digest, not a mutable tag. To roll back,
+run the deploy workflow again with an earlier approved digest. This is an
 image-only rollback, not an infrastructure, schema or application-data rollback.
 No live Azure deployment is performed by generation or repository tests. The
 single-revision requirement follows Microsoft's
@@ -70,6 +70,39 @@ configure the runtime identity and registry permissions per
 [managed identity image-pull guidance](https://learn.microsoft.com/en-us/azure/container-apps/managed-identity-image-pull)
 and the registry's
 [RBAC/ABAC model](https://learn.microsoft.com/en-us/azure/container-registry/container-registry-rbac-abac-repository-permissions).
+
+## Agent job workers
+
+For FastAPI with `ai_jobs=true`, `iac=none` is required. The existing-app
+workflow updates **only the API**. Operators provide the database, model
+deployments, [reviewed migration](../runtime/docs/ai.md#resumable-jobs)
+and a separate worker. No cloud resource is created by this option.
+
+1. Run the approved API image by digest in a separate
+   [Container Apps Job](https://learn.microsoft.com/en-us/azure/container-apps/jobs)
+   with command `python -m app.agent_worker` instead of the HTTP server.
+   Supply the generated settings and a dedicated managed identity with
+   runtime database and inference access, not migration rights. Restrict
+   start and execution overrides to trusted operators.
+2. Start manually for a synthetic job, then use a UTC schedule or an
+   external scheduler. Start with `parallelism=1`, `replicaCompletionCount=1`
+   and a `replicaTimeout` allowing startup, up to 300 seconds of inference,
+   checkpoint and shutdown. Each invocation attempts **one** step, not one
+   entire job. Budget for backlog, interruptions and the job's absolute expiry.
+   For a recurring schedule use `replicaRetryLimit=0`: the next scheduled
+   invocation recovers expired leases. Do not multiply retries across layers.
+3. Verify owner-only status, interruption and recovery, cancellation, review
+   and a failed step before promotion. An exit code of zero can mean idle or
+   more work queued. Monitor stored outcomes and queue age, not just exits.
+   Compare review misses, completion, latency and cost with a direct baseline.
+4. Canary new submissions on an isolated database or schema with matching
+   workers. The checkpoint format version does not pin prompts, models or
+   tools. Drain old work on compatible workers before removing them. Stop
+   new submissions on regression and restore the previous producer. Jobs
+   [do not support revisions](https://learn.microsoft.com/en-us/azure/container-apps/application-lifecycle-management):
+   restore the saved worker digest and configuration for compatible jobs.
+   Do not discard live leases, downgrade incompatible data or resubmit
+   uncertain paid calls as new work.
 
 The remaining infrastructure and deployment procedures below describe the
 `iac=bicep` or `iac=terraform` path unless they explicitly say otherwise.
@@ -92,7 +125,7 @@ differences:
   the migration identity that owns the schema (not the runtime identity, which
   has only table and sequence privileges), before traffic shifts. The app never
   migrates at startup, so replicas cannot race on schema changes.
-- PostgreSQL readiness is not qualified for the current 2-second platform
+- PostgreSQL readiness is not qualified for the 2-second platform
   probe timeout. Connection and default statement limits are each 5 seconds;
   identity, DNS and socket work can add time. Do not treat these as one request
   deadline or leave a migration's unlimited statement setting on a serving
@@ -118,9 +151,10 @@ characters, not all zero. The same commit pins the reusable checks, deployment
 workflow and Terraform module sources. Syntactic validation cannot establish
 review or publication; the operator must confirm that the commit contains the
 delivery modules, workflows and action closure before adopting it.
-The commit must include the environment-map, existing-workspace and action-group interfaces
-described here. An older immutable module revision will not acquire these inputs:
-review a new full SHA and regenerate/re-vendor from that exact checkout; never
+The commit must contain the environment-map, existing-workspace and action-group
+interfaces described here; a module revision without them does not work with
+the generated root. To adopt them, review a new full SHA and regenerate/re-vendor
+from that exact checkout; never
 copy dirty module files or replace the pin with a branch.
 
 The generated stack has **dev, test, staging and prod** parameter files with an
@@ -174,17 +208,17 @@ Terraform).
 
 The internal staging/prod app has its default-domain private DNS zone and wildcard
 and apex A records linked to its VNet. This is **not** the `containerApps`
-Private Link zone: no redundant app private endpoint is created. The foundation
-still supports the separate Private Link topology for existing callers.
+Private Link zone: no redundant app private endpoint is created. The Container
+Apps module's separate Private Link topology (`privateEndpoint`) remains
+available to other callers.
 Use reviewed VNet peering, DNS forwarding and runner placement for remote clients.
 ACA supplies TLS termination and load balancing; no nginx or certificate service
 is added.
 
-**Azure Redis is blocked:** the currently reviewed Entra integration has an
-unresolved token-renewal shutdown lifecycle. `cache=redis` with Azure IaC fails
+**Azure Redis is not supported with Azure IaC:** the Entra integration has no
+supported token-renewal/shutdown lifecycle. `cache=redis` with Azure IaC fails
 generation explicitly; it neither provisions a cache nor falls back to keys.
-Use `iac=none` for existing local Redis behavior until a supported runtime path
-is reviewed. No cloud-cache readiness is claimed.
+Use `iac=none` for local Redis. No cloud-cache readiness is claimed.
 
 The target resource group, PostgreSQL Entra administrator (when selected), and
 any referenced action group must already exist. Owning the runtime identity
@@ -209,7 +243,7 @@ startup does not load Azure telemetry or credentials. Console records carry
 `trace_id` when a trace is active. Provisioning does not prove arrival: verify
 actual spans and correlated logs in the deployed environment.
 
-New environments share the stack's `<prefix>-telemetry` workspace between
+Each environment's stack shares its `<prefix>-telemetry` workspace between
 console/system logs, optional Insights and selected service diagnostics. Its
 diagnostic retention is 30 days; retention, access and resource protection
 belong to the stack, not to the ACA module using it. Query console records in
@@ -217,23 +251,24 @@ belong to the stack, not to the ACA module using it. Query console records in
 console `trace_id`. Alert rules use platform metrics and do not depend on
 Insights or workspace ingestion.
 
-**Existing environments are not automatically migrated.** The standalone ACA
-module still defaults to its dedicated workspace; an explicitly supplied
-existing workspace is never recreated or locked by that module. Before updating
-an older generated two-workspace stack:
+**Workspace consolidation is an operator change.** The standalone ACA
+module defaults to its dedicated workspace; an explicitly supplied
+existing workspace is never recreated or locked by that module. Before moving a
+stack whose ACA environment has its own workspace onto the shared workspace:
 
 1. Inventory both workspace IDs, resource/state addresses, diagnostic settings,
    Insights association, locks, RBAC, retention and all other consumers.
-2. Keep the old composition until shared retention/access/residency is approved.
-   Generate the new revision separately and review the complete plan/what-if.
+2. Keep the deployed composition until shared retention/access/residency is
+   approved. Generate the consolidated revision separately and review the
+   complete plan/what-if.
 3. Preserve identities and use reviewed Terraform moved/import or ownership
    transitions. Do not simply remove an owned workspace from Terraform
    configuration: that can schedule deletion. Bicep incremental omission leaves
    it behind and does not transfer ownership.
-4. Redirect new ingestion only after the destination and permissions are ready.
+4. Redirect ingestion only after the destination and permissions are ready.
    Historical data is not copied by changing a diagnostic destination.
-5. Retain query access to old workspaces for their retention and rollback
-   obligations. Their eventual deletion is a separate operator decision.
+5. Retain query access to the separate workspace for its retention and rollback
+   obligations. Its eventual deletion is a separate operator decision.
 
 Diagnostic retention is not an audit-retention or immutable-storage guarantee.
 
@@ -275,7 +310,7 @@ Existing output is never overwritten; review a separately generated tree for an
 upgrade. Do not copy uncommitted toolkit files into `vendor/`.
 
 The workflow pins Bicep `0.49.2`. `using none` lets the parameter file omit the
-image; the existing deployment workflow injects the built digest after compiling
+image; the deployment workflow injects the built digest after compiling
 parameters. This also means standalone parameter compilation is not full
 parameter-to-template validation.
 
@@ -290,7 +325,7 @@ fabricated by Copier. An approved operator must initialize the generated root,
 review and commit its platform-appropriate `.terraform.lock.hcl`, and provision
 the state backend before dispatch. CI and deployment fail closed without the
 lock. Provider bootstrap and module retrieval can use network; they are not part
-of this offline authoring task.
+of offline generation.
 Follow the single [state-backend bootstrap procedure](../delivery/infra/terraform-state/README.md);
 the identity bootstrap does not create backend storage.
 
@@ -306,7 +341,7 @@ Do not claim provider validation from formatting or variable-only validation.
 Do not run `init` as an offline check unless using an explicitly provisioned
 mirror and module cache with network disabled.
 
-The existing deployment workflow owns initialization, preview, approval and
+The pinned deployment workflow owns initialization, preview, approval and
 application of the saved plan. It uses Entra/OIDC backend access with separate
 state keys `infra/dev.tfstate`, `infra/test.tfstate`, `infra/staging.tfstate` and
 `infra/prod.tfstate`. State account/container are environment variables, not source
@@ -354,7 +389,7 @@ start of this guide instead.
 5. Explicitly dispatch **Deploy environment** on reviewed `main`, choosing a cloud
    stage and a reviewed Linux runner label. Private data-plane checks and PostgreSQL
    bootstrap require VNet/DNS access; the exposed `runs-on` input passes through to
-   the existing reusable workflow. Checks run first; a
+   the pinned reusable workflow. Checks run first; a
    read-only intent check also rejects unfinished parameters and a nonliteral or
    mismatching parameter stage. With `registry=acr` it reads the environment's
    registry name from the parameters; with `registry=ghcr` it requires the public
@@ -363,12 +398,12 @@ start of this guide instead.
    then verifies anonymous access to that exact manifest digest, without a stored login.
 6. Only then does the pinned `delivery-azure-deploy.yml` receive the image output
    unchanged. It previews and applies the same compiled Bicep files or saved
-   Terraform plan, behind its existing environment controls. There is no second
+   Terraform plan, behind its environment controls. There is no second
    apply engine in the starter.
 
 PR CI has `contents: read` only, no environment and no OIDC or deployment
 identity. Deployment has **no PR, push or workflow-run trigger**. With GHCR, the Image
-workflow deliberately retains its independent push/manual/call behavior;
+workflow deliberately keeps its independent push/manual/call triggers;
 therefore a push build and a later explicit dispatch can produce separate images,
 but a deployment never substitutes that unrelated image for its own digest. With
 ACR, the Image workflow is call-only.
@@ -517,10 +552,10 @@ and `pool` parameters of the selected Delivery template.
    `https://<host>/health/ready`; the default `none` skips the check, and a
    `registryBootstrap` run skips it because it deploys no app.
 
-**Known gap: `image.yml` extends no toolkit template yet.** It is an inline
+**Limitation: `image.yml` extends no toolkit template.** It is an inline
 deployment job, so the environment's *Required template* check in step 4 blocks its
-runs, and its main-only test is pipeline YAML that a branch can edit. Until the
-toolkit ships an image extends template, choose per environment: keep *Required
+runs, and its main-only test is pipeline YAML that a branch can edit. Choose per
+environment: keep *Required
 template* and push images through another reviewed path, or leave it off and
 rely on *Branch control* (with branch protection on `main`), the per-pipeline
 connection authorization and environment approvals.
@@ -576,7 +611,7 @@ owns that resource and its workflow connections. An ID alone cannot prove a Team
 receiver exists or can deliver. Establish an incident owner and test the actual
 receiver using the action group's Test feature and a controlled non-production
 failure; see the [operator procedure](../delivery/infra/container-apps-alerts/REFERENCE.md).
-No new relay is built. No raw Teams webhook is accepted in Copier answers,
+No relay is built. No raw Teams webhook is accepted in Copier answers,
 per-env parameters, state or preview artifacts, nor is the receiver payload read
 back into the stack. Missing or conflicting destinations fail explicitly.
 Dev/test parameter files opt out through `alertsUnmonitored=true` /
@@ -600,18 +635,18 @@ alert_email_receivers          = []
 alert_action_group_resource_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/alerts/providers/Microsoft.Insights/actionGroups/operations"
 ```
 
-These are synthetic IDs: replace them with reviewed, existing resources. Changing
-from an already deployed inline-email group to an external group is a separate
-ownership transition. Terraform will plan deletion of the former owned group;
-Bicep incremental deployment leaves it behind. Do not reference the same former
+These are synthetic IDs: replace them with reviewed, existing resources. Switching
+a deployed stack from its stack-owned email group to an external group is a
+separate ownership transition: Terraform plans deletion of the owned group;
+Bicep incremental deployment leaves it behind. Do not reference a stack-owned
 group as "external" without an approved state/ownership migration.
 
 ## Application settings and existing resources
 
-With Azure IaC, `data=postgresql` and `ai_service=text` now select both application
-integrations and shared-module provisioning. `auth=entra-bearer` still requires a
-caller-owned app registration and trust settings. `cache=redis` is blocked for
-Azure IaC as described above. Local behavior is unchanged.
+With Azure IaC, `data=postgresql` and `ai_service=text` select both application
+integrations and shared-module provisioning. `auth=entra-bearer` requires a
+caller-owned app registration and trust settings. `cache=redis` is not
+supported with Azure IaC, as described above.
 
 Use `environmentVariables` / `environment_variables` for additional nonsecret
 **string** settings, and `secretReferences` / `secret_references` for credentials
@@ -636,7 +671,7 @@ local Compose is not a staging/production deployment path.
 | Selection | Nonsecret environment settings | Key Vault-backed environment destinations |
 | --- | --- | --- |
 | Provisioned PostgreSQL | Generated `APP_POSTGRES_HOST`, `APP_POSTGRES_DATABASE`, `APP_POSTGRES_USER`, `APP_POSTGRES_ENTRA_AUTHENTICATION=true`, `APP_POSTGRES_MANAGED_IDENTITY_CLIENT_ID` | None; password authentication is disabled |
-| Azure Redis | Unsupported pending runtime lifecycle review | No key fallback |
+| Azure Redis | Not supported with Azure IaC | No key fallback |
 | Entra bearer | `APP_AUTH_TENANT_ID`, `APP_AUTH_CLIENT_ID`, `APP_AUTH_AUDIENCE`, `APP_AUTH_ORIGIN`; `APP_AUTH_SCOPES` / `APP_AUTH_ROLES` JSON arrays with at least one permission. The pre-build check rejects deployment until these are set | None; do not substitute the runtime identity for the API's trust configuration |
 | Provisioned text AI | Generated `APP_AI_API_BASE` (OpenAI v1 endpoint), `APP_AI_MODEL=openai/<deployment>`, `APP_AI_ENTRA_AUTHENTICATION=true`, `APP_AI_MANAGED_IDENTITY_CLIENT_ID` | None; API key/version inputs are rejected |
 
@@ -669,8 +704,8 @@ CONNECT on the selected application database. In that database grant USAGE on
 the application schema and only the required table/sequence privileges; migration
 ownership and default privileges belong to the separately reviewed migration
 role. Do not grant the app superuser, database ownership or administrator status.
-Verify the mapping and grants before retrying readiness. This scaffold cannot
-claim an unattended first run, and no new bootstrap wrapper is provided.
+Verify the mapping and grants before retrying readiness. The starter does not
+support an unattended first run and provides no wrapper for this step.
 
 ### Text AI configuration
 
@@ -718,19 +753,17 @@ parameters or uploading previews.
 
 Before deployment, roll back paired canonical module and generated-root changes
 together so their interfaces stay compatible. The alerts child module's
-`moved` block preserves its old owned group address; there is no general
-root-level migration block. Other ownership changes require reviewed
-`moved`/import operations. A source downgrade can require a reverse address
-migration.
-The standalone Image workflow was not changed. No live state or resource was
-created by this task.
+`moved` block maps the email-owned group from `notify` to `notify[0]`; there
+is no general root-level migration block. Other ownership changes require
+reviewed `moved`/import operations. A source downgrade can require a reverse
+address migration.
 
 After operator deployment, reverting source does **not** undo resource creation,
 image publication, role assignments, accumulated telemetry, public image
 disclosure or Terraform state changes. Switching `registry` from `ghcr` to `acr`
 adds a registry, AcrPull/AcrPush assignments and, for staging/prod, locks;
 switching back does not remove them, and prod-like locks block deletion until
-an approved operator removes them. Restore a previously reviewed digest and
+an approved operator removes them. Redeploy an earlier reviewed digest and
 configuration through the same preview/approval path; do not destroy resources or
 delete state as a rollback shortcut. A publicly disclosed image cannot be made
 undisclosed again. Review removals, log retention and role-assignment ownership
@@ -760,7 +793,7 @@ for GHCR, the ACR bootstrap/deploy ordering, and Azure DevOps parameter names
 against the delivery extends templates.
 These are not hosted runs. Keep temporary test output outside the checkout.
 
-Tests simulate pinned Git blob responses from current delivery sources for
+Tests simulate pinned Git blob responses from working-tree delivery sources for
 relocation compilation; this is **not** certification of a published kit commit.
 Operator review/publication and a real-commit vendoring replay remain required.
 A separate read-only Git test proves committed MIT license blobs can be
@@ -778,8 +811,8 @@ Missing caches or `actionlint` are explicit skips, never automatic installations
 Only installed module/provider code is copied into the test sandbox; backend
 metadata and cached state are not copied.
 Provider-backed tests for both canonical modules also require the reviewed
-AzAPI `2.13.0` mirror; providerless validation is not a substitute. No provider
-installation, hosted workflow, cloud query, preview or apply was performed.
+AzAPI `2.13.0` mirror; providerless validation is not a substitute. The tests
+perform no provider installation, hosted workflow, cloud query, preview or apply.
 
 ## Official behavior references
 

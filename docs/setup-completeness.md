@@ -36,17 +36,8 @@ does not start or authenticate MCP servers.
 
 The steps below run in the **consumer repository**, not this Agent Kit source
 checkout. Choose a [profile](../README.md#choose-a-profile), then add its pinned
-package reference to the consumer's root `apm.yml`. For example:
-
-```yaml
-name: my-service
-version: "0.1.0"
-targets: [copilot, claude]
-dependencies:
-  apm:
-    - lfr-ai/agent-kit/profiles/backend#<reviewed-tag>
-  mcp: []
-```
+package reference to the consumer's root `apm.yml` using the
+[consumer manifest example](consumer-templates.md#one-profile-reference).
 
 `backend` groups `shared`, `backend` and target-selected native role packages;
 the consumer needs one package reference. APM does not read Agent Kit's `catalog.json`; the source repository
@@ -55,6 +46,10 @@ pinned source packages and the selected MCP configuration. APM resolves the
 closure; no capability files are copied into `profiles/`.
 
 ## 3. Install, compile and audit
+
+Save the reviewed [consumer policy](consumer-templates.md#consumer-policy)
+as `apm-policy.yml` in the consumer root. Narrow its allowed package identities
+and MCP server names to the selected profile and its dependencies.
 
 ```powershell
 apm install --target copilot,claude --no-trust-bin
@@ -67,7 +62,7 @@ Review the installed output and commit `apm.lock.yaml`. In CI, use
 `apm install --frozen --target copilot,claude --no-trust-bin`; it refuses a
 missing or stale lock. Use the consumer's reviewed APM policy and keep the audit
 in CI. A project-local policy file is not automatically enforced by every APM
-0.35.1 install path.
+0.39.4 install path.
 
 Choose the smallest profile that fits the repository. APM installation does not
 narrow a profile to one skill, and a subfolder cannot suppress parent, user or
@@ -185,9 +180,9 @@ not certify fetching those dependencies from a published release.
 Expect check-only verification and disposable APM delivery; formatting is explicit.
 The [verification contract](verification.md) owns smoke isolation, resource-byte
 checks, provider-specific compilation and failure behavior.
-[Additional regression coverage](capability-review.md#systematic-review-refresh-2026-10-24)
-supplements, not replaces, consumer integration tests. Resource inspection runs
-neither consumer code nor MCP servers.
+See [integration and application checks](compatibility.md#integrations-and-application-checks)
+for the limits of toolkit verification. Resource inspection runs neither
+consumer code nor MCP servers.
 
 ## 8. Finish hosted readiness through the operator
 
@@ -212,6 +207,10 @@ existing consumer's independently owned files.
 4. Compile with pinned APM, inspect the lock and installed files, then verify
    native discovery per host (section 5).
 5. Transfer ownership and remove old copies only in the same reviewed change.
+6. For VS Code Copilot, merge and verify the
+   [question defaults](../packages/shared/.apm/skills/kit-editor/references/workspace-settings.md#adopt-the-copilot-question-defaults)
+   without changing local approvals. APM install, update and frozen replay leave
+   the consumer's workspace settings alone.
 
 Updates: fix portable guidance once in the source repository
 ([improvement loop](feedback.md)); consumers adopt a reviewed release tag and
@@ -223,10 +222,10 @@ profile references rather than copying files
 Rollback: keep the previous source, manifests, locks and native settings, and
 follow [roll back](feedback.md#roll-back).
 
-## 10. Application readiness and remaining integration
+## 10. Application readiness and consumer integration
 
-For an application owner, the next action is to choose a deployment target and
-the smallest required service set, not to enable every capability. The
+An application owner starts by choosing a deployment target and
+the smallest required service set, not by enabling every capability. The
 [Copier starter](../packages/starter/README.md) is a scaffold and capability
 selector, not a fully provisioned platform. A five-minute target can apply to
 a warm local scaffold; it is not an established cloud-deployment guarantee.
@@ -258,17 +257,20 @@ remain operator-managed.
 
 ### Ordered completion checklist
 
-| Order | Remaining work | Acceptance evidence |
+| Order | Consumer step | Acceptance evidence |
 | --- | --- | --- |
-| 1 | Done 2026-11-16: Copier's `jinja2-ansible-filters` license finding, accepted as a dated development-only exception | The unchanged license gate passes; a lock test keeps the package out of shipped closures |
-| 2 | Publish an approved release containing the runtime, starter and generated profiles | A clean consumer resolves every immutable pin without local replacements |
-| 3 | Choose GitHub Actions or Azure Pipelines, cloud target, IaC ownership (or an existing platform-owned Container App) and initial services | A short consumer contract with no unresolved deployment inputs |
-| 4 | Supply the selected service configuration, compose additional infrastructure and add migrations | Local positive/negative integration tests, then a reviewed non-production preview |
-| 5 | Bootstrap cloud trust, network and state; configure environment gates | OIDC/WIF login with least privilege; unauthorized deployment is denied |
-| 6 | Connect image build, scan, immutable promotion and deployment | One successful hosted run, post-deploy health checks and a tested rollback |
-| 7 | Connect monitoring and notifications | A controlled failure reaches the intended Teams channel; telemetry is received without sensitive data |
-| 8 | Exercise production operational controls | Restore drill, backup/retention policy, secret rotation, load/rate-limit checks and named incident owners |
-| 9 | Certify the selected agent and AI behavior | Intended-host discovery/permissions checks and use-case evaluations, not just file validation |
+| 1 | Publish an approved release containing the runtime, starter and generated profiles | A clean consumer resolves every immutable pin without local replacements |
+| 2 | Choose GitHub Actions or Azure Pipelines, cloud target, IaC ownership (or an existing platform-owned Container App) and initial services | A short consumer contract with no unresolved deployment inputs |
+| 3 | Supply the selected service configuration, compose additional infrastructure and add migrations | Local positive/negative integration tests, then a reviewed non-production preview |
+| 4 | Bootstrap cloud trust, network and state; configure environment gates | OIDC/WIF login with least privilege; unauthorized deployment is denied |
+| 5 | Connect image build, scan, immutable promotion and deployment | One successful hosted run, post-deploy health checks and a tested rollback |
+| 6 | Connect monitoring and notifications | A controlled failure reaches the intended Teams channel; telemetry is received without sensitive data |
+| 7 | Exercise production operational controls | Restore drill, backup/retention policy, secret rotation, load/rate-limit checks and named incident owners |
+| 8 | Certify the selected agent and AI behavior | Intended-host discovery/permissions checks and use-case evaluations, not just file validation |
+
+Copier's `jinja2-ansible-filters` license finding is covered by a dated
+development-only [exception](dependency-security.md#copier-development-tool);
+the license gate and a lock test keep the package out of shipped closures.
 
 The [delivery inventory](../packages/delivery/catalog.json) lists the separate
 Azure compositions (`azureInfrastructure`) and the GitHub/Azure Pipelines entry
@@ -281,9 +283,9 @@ infrastructure and transfers resource, identity and network ownership to the
 platform team. Application Blob Storage and Terraform-state storage are separate
 modules. Cosmos DB is an opt-in composition; Service Bus,
 App Configuration and AKS are not shipped compositions. Kubernetes manifests,
-Helm charts and cluster-setup procedures are also deliberately absent from the
-current capabilities. Future cluster support requires a separate reviewed
-opt-in extension, not activation of hidden defaults. Azure is the only
+Helm charts and cluster-setup procedures are deliberately absent. Cluster
+support requires a separately reviewed opt-in extension, not activation of
+hidden defaults. Azure is the only
 supported cloud provider.
 
 ### Application feature boundaries
@@ -292,7 +294,7 @@ supported cloud provider.
 | --- | --- | --- |
 | HTTP | FastAPI runtime, health routes, safe error responses, request IDs and structured access logging; or a Django 5.2 service with health middleware, problem-JSON errors and `check --deploy` settings | Business routes and readiness probes for additional dependencies |
 | Authentication | Optional generated Entra bearer lifecycle and protected technical route; runtime browser-session/callback implementation | App registration, consent, business route authorization, browser-session wiring/storage and callback origins; other OIDC providers need an adapter |
-| Rate limiting | Optional generated in-memory or Redis counters and Redis lifecycle | Quotas, trusted proxies and failure policy; outages currently fail open |
+| Rate limiting | Optional generated in-memory or Redis counters and Redis lifecycle | Quotas, trusted proxies and failure policy; outages fail open |
 | Data | Optional generated PostgreSQL lifecycle/readiness and local Compose service profiles; runtime Redis identity/rate-limit adapters | Schema/migrations, credentials, TLS, backups and general cache behavior |
 | Telemetry | Runtime logging and optional OpenTelemetry tracing | Exporters, sampling, log/metric export, retention and receipt tests |
 | AI and retrieval | Optional generated internal text generator; runtime Azure Search retrieval and Document Intelligence OCR | Provider authentication, model/index setup, retrieval/OCR wiring, ingestion, authorization and answer generation; non-Azure retrieval/OCR adapters are not included |
@@ -305,11 +307,12 @@ Installing another runtime extra alone does not wire that feature into the app.
 Principal-keyed rate limits also need
 authentication middleware before the limiter; route guards alone are not that
 middleware.
-Generated IaC accepts nonsecret environment strings and existing Key Vault
-references in its per-environment parameters. It does not infer endpoints,
-create the selected database/Redis/model services, or grant their access.
-PostgreSQL can explicitly use a user-assigned managed identity instead of a
-password; database user mapping and grants remain operator-owned.
+Generated Bicep and Terraform provision PostgreSQL and text AI when selected
+and supply their application settings. Per-environment parameters also accept
+nonsecret environment strings and Key Vault references. The starter does not
+provision Azure Redis. PostgreSQL supports a user-assigned managed identity
+instead of a password; database user mapping and grants are operator-owned.
+See [application settings and existing resources](../packages/starter/DEPLOYMENT.md#application-settings-and-existing-resources).
 
 Azure Search hybrid ranking is not a Self-CRAG implementation. The corrective
 retrieval APM template is separate adopt-and-wire code, not an installed

@@ -1,13 +1,22 @@
 # Tests
 
 Every test lives in one tier; `tests/conftest.py` marks it from its directory.
+The marker descriptions in `pytest.ini` name where each tier runs.
+
+| Stage | Runs |
+| --- | --- |
+| Per edit | Run the nearest proving test with `task test -- <file-or-node>` |
+| `task check` | Fixes, types, imports, `unit` and `property` tests not marked `slow` |
+| Commit hooks | Hygiene, secrets, lint and configuration checks; no pytest run. See [hook stages](../docs/devtools.md#hooks-and-runtimes). |
+| `task verify` and CI | Every static gate and every tier, including `guards`, `integration` and `slow`, with coverage |
+| CI only | OS and Python matrix, APM smoke, CodeQL, dependency review, Scorecard |
 
 | Tier | Path | Marker | Scope |
 | --- | --- | --- | --- |
 | Unit | `tests/unit/<layer>/` | `unit` | One `src/agent_kit/` layer (`core`, `application`, `infrastructure`, `composition`), in process, synthetic inputs |
 | Unit, runtime | `tests/unit/runtime/` | `unit` | The `platform_kit_runtime` package under `packages/runtime/`, in process |
 | Unit, delivery | `tests/unit/delivery/` | `unit` | `packages/delivery` documents, catalog, template contracts and identity guide |
-| Repository guards | `tests/unit/repo_guards/` | `unit` | Contracts over this repository's real files and `scripts/` checks |
+| Repository guards | `tests/guards/` | `guards` | Contracts over this repository's real files and `scripts/` checks |
 | Property | `tests/property/` | `property` | Hypothesis invariants (paths, hashing, selection) |
 | Integration | `tests/integration/` | `integration` | Repository script process boundaries and composition/provenance behavior over synthetic or repository sources |
 | Integration, runtime | `tests/integration/runtime/` | `integration` | Runtime facades, offline SDK/HTTP flows and the installed wheel |
@@ -15,11 +24,13 @@ Every test lives in one tier; `tests/conftest.py` marks it from its directory.
 | Integration, delivery IaC | `tests/integration/delivery/infra/` | `integration` | One `test_<module>.py` per `packages/delivery/infra/<module>`, sharing the `iac.py` harness; tool-backed cases skip when Terraform or Bicep is not installed and fail when Bicep is older than 0.49.2 |
 | Integration, starter | `tests/integration/starter/` | `integration` | Copier generation, rendered IaC, environments, deploy pipelines and the generated service |
 
-Unit layer folders follow the current `src/agent_kit/` layers; a layer without
+Unit layer folders follow the `src/agent_kit/` layers; a layer without
 unit tests has no folder. A subfolder replaces a shared file-name prefix only
 when it mirrors one source area (`starter/`, `delivery/infra/`); feature tests
 over a layered package, such as `runtime/`, and the cross-cutting
-`repo_guards/` stay flat. Importlib mode loads test modules without adding their
+`guards/` stay flat. Guards read the real repository, so they change whenever a
+capability or document does; they run in `task verify` and CI, and you run the
+touched guard file directly while editing. Importlib mode loads test modules without adding their
 directories to the import path. `pytest.ini` explicitly adds the repository root
 for `scripts` and `tests` helpers, and `packages/delivery` for `delivery_tools`.
 The `source_root` fixture builds a complete synthetic source tree in `tmp_path`.
@@ -36,7 +47,7 @@ for the smoke runner, adapter, and verifier; they do not certify a native agent
 session.
 The cleanup timing assertion starts after the fixture child is ready, excluding
 cold interpreter startup. Real-tool feedback-content tests use a test-local
-deadline; separate deterministic tests enforce the unchanged production budget.
+deadline; separate deterministic tests enforce the production budget.
 The process-boundary tests also assert that `python -m agent_kit` has no public
 entry point.
 [Capability evaluation cases](evals/README.md) additionally describe observed
@@ -50,8 +61,10 @@ task test -- tests/unit           # one tier or file, using pytest selectors
 task test -- tests/unit/core -n 0 # small scope without worker startup
 task test -- --lf                 # rerun failures during the current iteration
 task test -- tests/integration    # process and end-to-end tier
-task test -- -m "not integration and not slow"  # fast tier
+task test -- tests/guards/test_context_budget.py  # the guard covering a touched file
+task test -- -m "not integration and not guards and not slow"  # fast tier
 task check                        # fixes, types, imports, fast unit and property
+task check -- tests/guards/test_context_budget.py  # inner loop plus one guard file
 task verify -- tests              # every tier with enforced branch coverage
 uv run --locked tox -e 3.14       # isolated environment for one interpreter
 ```
@@ -62,6 +75,12 @@ consumer roles, profile budgets, the CLI-template run). They stay in
 `slow` only when it costs seconds per case and an always-run gate still
 executes it.
 
+The runtime wheel tests build offline. If they report a missing `uv-build`
+cache entry, use the [CI-matched uv version](../docs/dependency-security.md)
+or run `uv build --package platform-kit-runtime --out-dir <temporary-directory>`
+once while online to cache the pinned backend. Rerun the failed tests offline;
+do not disable their offline checks.
+
 Start with the nearest proving test, not the full matrix. Parameterize only
 meaningfully different contracts; reuse a module-scoped rendered fixture for
 read-only assertions instead of copying the complete catalog for each case.
@@ -69,7 +88,7 @@ Keep filesystem isolation for mutation tests. Use `--durations=10` on a scoped
 run before changing scheduling or declaring a test slow. A speed improvement
 must preserve the same required final outcomes, not remove negative cases.
 
-Each unmarked `unit` or `property` test must finish setup, call and teardown
+Each unmarked `unit`, `property` or `guards` test must finish setup, call and teardown
 within 60 seconds. `tests/conftest.py` lists offenders after every run and fails
 an otherwise passing run when `CI=true`. Fix an offender by cutting process
 launches (one Terraform test file with a `run` block per case, one Bicep build
@@ -109,7 +128,8 @@ owner's slot and serialize with siblings; query-only runs (`--collect-only`,
 `--fixtures`, `--markers`) skip it. The operating system releases the lock
 when its owner exits, but a child can continue if the owner's 30-minute child
 wait times out or the owner is forcibly killed. Join children before the owner
-scope ends. Uncooperative commands, already-running old serial pytest processes,
+scope ends. Uncooperative commands, pytest processes that do not take the
+workload slot,
 and independent processes using different temporary directories are not
 controlled. pytest-cov erases the checkout's coverage files before the pytest
 lock is taken, so still start only one direct `--cov` run per checkout at a time.

@@ -27,6 +27,6 @@ universally discovered; use the explicit audit gate.
 
 Consumer context starting points:
 
-- [Project facts](assets/PROJECT.template.md)
-- [Agent index](assets/llms.template.txt)
+- [Project facts](assets/PROJECT.md.template)
+- [Agent index](assets/llms.txt.template)
 - [Policy](assets/apm-policy.yml.template)

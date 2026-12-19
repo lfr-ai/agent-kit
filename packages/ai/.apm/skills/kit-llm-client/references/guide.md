@@ -11,6 +11,7 @@ controls. This guide maps the references and copyable assets of the skill.
 | Topic | Reference |
 | --- | --- |
 | Port design, model aliases, gateways, credentials, fallbacks | [provider-abstraction.md](provider-abstraction.md) |
+| Decision 1.1 question types, request and validation | [Typed decisions](provider-abstraction.md#typed-decisions) |
 | Deadlines, retry classification, backoff, rate limits, circuit breaker | [reliability.md](reliability.md) |
 | Schemas, parsing, repair, business validation, tool calls | [structured-output.md](structured-output.md) |
 | Tokens, cost, budgets, logging, redaction, tracing, prompt versions | [accounting-and-observability.md](accounting-and-observability.md) |
@@ -54,27 +55,25 @@ Move `llm/port.py` to `chat/core.py`, `llm/policies.py` to
 the corresponding `chat/infrastructure/` paths. Update all imports and rename
 `LLMClient` to `ChatClient`, `ResilientLLMClient` to `ResilientChatClient`,
 `ScriptedLLMClient` to `ScriptedChatClient`, and `AzureOpenAIAdapter` to
-`AzureOpenAIChatClient`. Copy the updated tests as well. There are no forwarding
-shims; consumers must update their own copied code together. The policy logger
-name changes from `llm.policies` to `chat.application.policies`; its `llm.call`
-event remains unchanged. Error and request/result type names remain unchanged.
-For compatibility, the scripted fake's exhaustion error text still says
-`ScriptedLLMClient`.
-Previously copied `llm/adapters/litellm.py` has no drop-in replacement here:
+`AzureOpenAIChatClient`. Copy the updated tests as well. No forwarding shims
+exist; update all copied code together. Point logging configuration for
+`llm.policies` at `chat.application.policies`; its `llm.call` event and the
+error and request/result type names are the same in both layouts. The scripted
+fake's exhaustion error text says `ScriptedLLMClient`.
+A copied `llm/adapters/litellm.py` has no drop-in replacement here:
 the Azure OpenAI client has different configuration and supported services.
-Consumers migrating from it must review provider routing, error mapping and
-deployment settings separately rather than assume equivalent behavior.
+Review provider routing, error mapping and deployment settings separately
+rather than assume equivalent behavior.
 
-Move any already-copied `chat/application/structured_output.py` to
-`chat/infrastructure/structured_output.py` too, updating imports and its copied
-tests. The Pydantic parsing and bounded schema-repair behavior are unchanged;
-wire this framework-specific operation in composition, not by importing it
-into application modules. Business validation remains application-owned.
+Place `structured_output.py` in `chat/infrastructure/`, not
+`chat/application/`, updating imports and its copied tests. Wire this
+framework-specific operation in composition, not by importing it into
+application modules. Business validation remains application-owned.
 
-When updating an existing copy, `complete_structured(max_repairs=...)` now
-accepts only zero or one; callers requesting more must reduce that setting.
-Azure refusals and non-text choices now raise typed errors instead of returning
-empty text, and translated provider errors no longer retain the SDK exception.
+`complete_structured(max_repairs=...)` accepts zero or one and raises
+`ValueError` otherwise. Azure refusals and non-text choices raise typed errors
+rather than returning empty text, and translated provider errors carry no SDK
+exception as their cause.
 Direct `CircuitBreaker` integrations must pass the token returned by
 `before_call()` to `on_success()` or `on_failure()`, and call `on_abort()`
 when an admitted call is abandoned. The wrapper handles this automatically.
@@ -90,9 +89,9 @@ uses the injected clock; cancellation timers use the event loop's clock.
 
 For a gateway's `/v1` URL, construct `AsyncOpenAI` from gateway settings and
 inject its create callable; the Azure-only factory requires `/openai/v1/`.
-The adapter's historical `AzureOpenAIChatClient` name is preserved; its injected
-operation also serves the gateway without duplicating response/error parsing.
-Gateway settings now copy to `chat/infrastructure/gateway.py`; retain the
+The `AzureOpenAIChatClient` name does not restrict URLs: its injected operation
+also serves the gateway without duplicating response/error parsing.
+Gateway settings copy to `chat/infrastructure/gateway.py` and read the
 `LLM_GATEWAY_` environment prefix. The URL loader accepts a root or a single
 final `/v1` and rejects URL extras and malformed authorities.
 See [gateway wiring and runtime limits](provider-abstraction.md#gateway-options).

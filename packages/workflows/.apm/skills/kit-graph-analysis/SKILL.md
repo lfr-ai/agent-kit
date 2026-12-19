@@ -64,7 +64,7 @@ as a map to verify, not as the territory.
 8. **Record the evidence** in the [impact report](assets/impact-report.md.template):
    exact commands, counts per depth, verified edges, blind spots checked, tests
    to run, owners to notify. Use the
-   [stage worksheet](assets/templates/graph-stages-template.md) for longer
+   [stage worksheet](assets/templates/graph-stages.md.template) for longer
    investigations.
 9. **Lock in the result.** When the analysis motivates an architectural rule
    (layers, forbidden imports, independence), propose an

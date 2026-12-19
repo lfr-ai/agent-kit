@@ -21,28 +21,12 @@
       "presentation": {"panel": "dedicated", "clear": true}
     },
     {
-      "label": "Lint",
-      "detail": "Read-only lint (task lint).",
+      "label": "Check",
+      "detail": "Apply safe lint fixes, then the formatter, then run the gate; writes files (task check).",
       "type": "process",
       "command": "task",
-      "args": ["lint"],
-      "presentation": {"reveal": "silent"}
-    },
-    {
-      "label": "Type check",
-      "detail": "Type-check the source package (task typecheck).",
-      "type": "process",
-      "command": "task",
-      "args": ["typecheck"],
-      "presentation": {"reveal": "silent"}
-    },
-    {
-      "label": "Format",
-      "detail": "Apply the repository formatter (task format); writes files.",
-      "type": "process",
-      "command": "task",
-      "args": ["format"],
-      "presentation": {"reveal": "silent"}
+      "args": ["check"],
+      "presentation": {"panel": "dedicated", "clear": true}
     },
     {
       "label": "Bootstrap",
@@ -51,6 +35,21 @@
       "command": "task",
       "args": ["bootstrap"],
       "presentation": {"panel": "dedicated", "clear": true}
+    },
+    {
+      "label": "PR: status",
+      "detail": "Read-only delivery preflight: branch, local changes, pull request and checks (task pr -- status).",
+      "type": "process",
+      "command": "task",
+      "args": ["pr", "--", "status"]
+    },
+    {
+      "label": "PR: deliver (operator)",
+      "detail": "Resumable from any stage: commit, push, open, watch checks, coding-agent repair, squash merge, back to the base branch (task pr).",
+      "type": "process",
+      "command": "task",
+      "args": ["pr"],
+      "presentation": {"focus": true, "panel": "dedicated", "clear": true}
     }
   ]
 }

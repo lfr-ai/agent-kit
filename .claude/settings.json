@@ -438,6 +438,7 @@
           {
             "type": "command",
             "command": "py=\"$CLAUDE_PROJECT_DIR/.venv/Scripts/python.exe\"; [ -x \"$py\" ] || py=\"$CLAUDE_PROJECT_DIR/.venv/bin/python\"; if [ -x \"$py\" ]; then \"$py\" -I \"$CLAUDE_PROJECT_DIR/packages/shared/.apm/hooks/scripts/git_guard.py\"; else uv run --no-project --offline --no-config python -I \"$CLAUDE_PROJECT_DIR/packages/shared/.apm/hooks/scripts/git_guard.py\"; fi",
+            "powershell": "$py = \"$env:CLAUDE_PROJECT_DIR/.venv/Scripts/python.exe\"; if (Test-Path $py) { & $py -I \"$env:CLAUDE_PROJECT_DIR/packages/shared/.apm/hooks/scripts/git_guard.py\" } else { uv run --no-project --offline --no-config python -I \"$env:CLAUDE_PROJECT_DIR/packages/shared/.apm/hooks/scripts/git_guard.py\" }",
             "timeout": 30,
             "onFailure": "block"
           }

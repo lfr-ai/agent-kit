@@ -1,0 +1,39 @@
+"""Internal agent authorization and execution; no inference route is registered."""
+
+from fastapi import Request
+from platform_kit_runtime.agents import AgentResult, AgentRunner
+from platform_kit_runtime.identity import BearerGuard, Principal
+
+_AGENT_SCOPES = frozenset({"Agent.Run"})
+
+
+async def authorize_agent(request: Request) -> Principal:
+    """Return the verified principal for ``request`` with delegated ``Agent.Run``.
+
+    Bearer validation and API permission failures propagate as ``IdentityError``.
+    Missing delegated scope raises ``PermissionDeniedError`` even for a matching role.
+    """
+    guard: BearerGuard = request.app.state.bearer_guard
+    principal = await guard(request)
+    principal.require(scopes=_AGENT_SCOPES, roles=frozenset())
+    return principal
+
+
+async def handle_agent(request: Request, *, prompt: str) -> AgentResult:
+    """Authorize the caller before forwarding the original prompt.
+
+    The bearer guard propagates ``AuthenticationRequiredError`` for missing
+    or invalid credentials and other ``IdentityError`` failures. Missing API
+    permissions or the delegated ``Agent.Run`` scope raise ``PermissionDeniedError``.
+    The runner propagates ``AIError`` for invalid input or inference failures.
+
+    Args:
+        request (Request): Request carrying the caller's bearer token.
+        prompt (str): Input to the agent runner, passed unchanged.
+
+    Returns:
+        AgentResult: The runner's route, optional answer, tool names and usage.
+    """
+    await authorize_agent(request)
+    runner: AgentRunner = request.app.state.agent_runner
+    return await runner.run(prompt=prompt)

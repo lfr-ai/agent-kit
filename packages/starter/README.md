@@ -27,10 +27,17 @@ projects never depend on it.
   startup.
 - API-only `data`: `none` (default) or `postgresql`.
 - API-only `cache`: `none` (default) or `redis` shared rate limiting.
-  Azure Redis with Azure IaC is blocked pending a supported Entra renewal/shutdown
-  lifecycle; local Redis with `iac=none` is unchanged. No key fallback is supplied.
+  Copier rejects `redis` with Azure IaC because no supported Entra
+  renewal/shutdown lifecycle exists for Azure Redis; local Redis with
+  `iac=none` is supported. No key fallback is supplied.
 - API-only `auth`: `none` (default) or `entra-bearer`.
 - API-only `ai_service`: `none` (default) or internal `text` generation.
+- `ai_agents`: `false` (default) or the internal FastAPI agent handler. Requires
+  `service=api`, `framework=fastapi`, `ai_service=text`, `auth=entra-bearer`
+  and `iac=none`. This selection does not provision model deployments.
+- `ai_jobs`: `false` (default) or owner-scoped job handlers and a one-step
+  worker. Requires `ai_agents=true` and `data=postgresql`. See
+  [storage and scheduling](#opt-in-to-agents).
 - API-with-IaC `telemetry`: `none` (default) or `application-insights` for
   managed-identity-authenticated traces. Console diagnostics and platform
   alerts do not depend on this choice.
@@ -79,6 +86,28 @@ runtime's uv Git source uses `rev`, not an unpublished tag or mutable branch.
 APM profiles separately retain their reviewed release coordinates. Nothing in
 offline generation proves that those remote artifacts are available.
 
+## Upgrade an existing workspace
+
+With a clean consumer checkout and its committed `.copier-answers.yml`, run
+`copier update --vcs-ref <reviewed-tag>` using the reviewed Copier installation.
+When the update also changes runtime or delivery pins, follow the
+[delivery upgrade guide](../delivery/docs/consuming.md#versions-and-upgrades)
+for the matching `kit_commit`. Review the diff and resolve conflicts before
+committing; see [Copier's update behavior](https://copier.readthedocs.io/en/stable/updating/).
+
+For Copilot, the starter checks committed question defaults in `task verify`
+and CI. If the update conflicts with a customized editor file or preserves an
+intentional deletion, review the
+[two-key merge](../shared/.apm/skills/kit-editor/references/workspace-settings.md#adopt-the-copilot-question-defaults)
+instead of replacing the settings file. Preserve local approvals and keep the
+file checked by the starter as strict JSON (no comments or trailing commas).
+APM installs guidance, not editor settings. For multi-root projects, put the
+values in the `.code-workspace` file's `settings` block and pass that strict-JSON
+file to `scripts/check_chat_settings.py` in the verification task.
+React-only projects pin the Task binary that the reusable CI workflow invokes
+in their `dev` dependency group; refresh and review `uv.lock` when an update
+changes that pin.
+
 ## Fast local path
 
 The default API needs Python 3.13+, uv 0.12/0.13, Git and Task, but no Azure
@@ -97,22 +126,23 @@ settings and local dependencies before startup.
 The first task resolves/audits/installs the application environment. Review and
 commit `uv.lock`; startup uses the existing lock without syncing.
 Agent capability installation remains the separate `task setup` workflow.
-`task verify` checks APM ownership plus application checks; use
+`task check` is the inner loop: it writes Ruff fixes and formatting, checks
+types and runs the fast application tests. `task verify` is the read-only gate
+that also checks APM ownership; use
 `task test -- tests/test_health.py -k live` for focused application feedback.
 Selected React adds `web:check` to verification and `web:ci` to CI, including
 frontend-only projects. Review and commit `web/bun.lock` before frozen CI runs.
-Web checks do not build a release artifact; run `task web:build` separately.
+Web checks do not build a release artifact; run `bun run build` in `web/`.
 With no selector, pytest discovers only the application tests, not installed
 capabilities. Ruff and pytest configuration remain in dedicated files. The API's
 `ruff.toml` selects the toolkit's rule families, banned APIs and import policy
 with Ruff's default complexity limits, and excludes installed capabilities.
 Python APIs also pin the toolkit's reviewed `ty` release, taken from the
-toolkit's own dev group at render time: `task typecheck` checks the default project
-scope, including sources, tests and scripts, without installing dependencies.
+toolkit's own dev group at render time. For a standalone type check, run
+`uv run --locked --no-sync ty check` from the project root.
 `task check`, `task verify` and both CI adapters reach that gate, including
 API-plus-React projects. No-service projects receive neither `ty` nor the
-Python type gate. Existing API consumers must review the generated dependency
-change and update their own lock before running locked checks.
+Python type gate.
 Every render includes `.editorconfig` and `.gitattributes` that keep files UTF-8
 with LF line endings. Python and the React scaffold use an 88-column formatter
 width; Markdown and YAML use 120 columns. The image creates its non-root user from one
@@ -123,9 +153,9 @@ read-only OneDrive preflight before setup, verification and API development
 tasks. Keep checkouts outside sync roots; editor exclusions do not configure
 sync clients or antivirus. The API remains serial (no xdist dependency), keeps
 temporary test trees only for failures, and restricts Uvicorn reload to `src`.
-Run heavy workflows sequentially, including across agent worktrees. Existing
-consumers must review and apply the Copier update; changing this source does
-not modify previously generated projects or user-global settings.
+Run heavy workflows sequentially, including across agent worktrees. Changes to
+this source reach generated projects only through a reviewed Copier update;
+rendering never modifies existing projects or user-global settings.
 
 The generated API has health routes, safe error responses and explicit
 stdlib structured logging with correlation filtering. Raw access URLs, headers,
@@ -153,13 +183,13 @@ Disabled features install/import no optional service libraries.
 
 The runtime integrations below are FastAPI-specific. Django's selected
 PostgreSQL integration uses its native ORM/backend and connection lifecycle,
-not SQLAlchemy or FastAPI dependency injection. Django does not currently
+not SQLAlchemy or FastAPI dependency injection. Django does not
 generate the Redis, bearer-auth or text-generation integrations.
 Its test settings discard inherited application/Azure/telemetry configuration
 and disable `.env` before loading synthetic settings. Installed signing apps
 require a stable secret at Django startup, not just when a system check is run.
 Each new Entra database connection owns and closes its credential acquisition
-context. PostgreSQL readiness is not yet qualified against the Container Apps
+context. PostgreSQL readiness is not qualified against the Container Apps
 2-second probe deadline; see [deployment limitations](DEPLOYMENT.md#django-services).
 
 - PostgreSQL composes the runtime database factory, readiness probe and disposal
@@ -179,8 +209,36 @@ context. PostgreSQL readiness is not yet qualified against the Container Apps
   no browser login or business route. Health remains public.
 - Text generation puts the runtime `TextGenerator` on app state during serving,
   with no paid anonymous endpoint or automatic inference call. Consumers inject
-  it into their authorized application service. The public port has no close
-  method; the generated lifespan removes the reference on shutdown.
+  it into their authorized application service. The lifespan closes the SDK
+  pool before releasing the credential, including on failed startup.
+
+### Opt in to agents
+
+Add `--data framework=fastapi --data auth=entra-bearer --data ai_service=text
+--data ai_agents=true --data iac=none` to the API copy command. Pin a published
+revision containing the [agent runner](../runtime/docs/ai.md#bounded-agents)
+and any selected job APIs, then refresh and review the consumer lockfile.
+Configure the generated bearer settings and `APP_AI_MODEL`, `APP_AI_API_BASE`,
+`APP_AI_ENTRA_AUTHENTICATION=true`, `APP_AI_MANAGED_IDENTITY_CLIENT_ID`,
+`APP_DECISION_ENDPOINT`, `APP_DECISION_DEPLOYMENT` and `APP_DECISION_THRESHOLD`
+as described in the generated README. Use a tool-capable Azure chat deployment and a
+user-assigned managed identity, not a key or a gateway.
+
+Run `task test -- tests/test_agents.py` in the rendered API with its reviewed
+dependencies installed. The internal `app.agents.handle_agent` checks the
+normal API permissions and delegated `Agent.Run` scope before inference.
+No public inference endpoint or automatic paid startup probe is added. Handle
+`review` without a generated answer. The lifespan closes the agent clients and
+text pool before closing the shared credential.
+
+For resumable work add `--data data=postgresql --data ai_jobs=true` (default
+`false`). The [job contract](../runtime/docs/ai.md#resumable-jobs) covers
+schema migration, storage approval, deadlines, cancellation and repeated
+inference after worker loss. `python -m app.agent_worker` is a finite,
+separately scheduled process. Neither copying nor starting the API schedules
+jobs or changes a database. Keep `ai_jobs` off for interactive-only services.
+
+### Local service dependencies
 
 Only opted-in PostgreSQL/Redis containers appear in Compose, behind explicit
 profiles. Configure `.env`, start selected profiles and run the local API.
@@ -195,8 +253,8 @@ prerequisites. Cloud provisioning assigns the runtime identity to ACA, but a
 separate PostgreSQL Entra administrator must create its database principal and
 grant least-privilege access. The app is never silently made an administrator.
 Private data-plane checks need a VNet/DNS-capable runner; production uses an
-internal ACA environment, not app-only ingress isolation. Exact stages, separate
-Terraform state keys, protected preview/apply and immutable pins are retained.
+internal ACA environment, not app-only ingress isolation. Deployment keeps exact
+stages, separate Terraform state keys, protected preview/apply and immutable pins.
 
 Generated tests use synthetic configuration and dependency substitutes; they are
 not live database, Redis, Entra, model, image or cloud certification. Selected
@@ -205,11 +263,10 @@ Real AI inference needs separately approved provider credentials and may cost
 money. Production migrations, secrets, federation, permissions and approvals
 remain consumer/operator work.
 
-This is not a verified idea-to-full-app-in-five-minutes installer. A local
-health app can start quickly after published artifacts and dependencies are
-available; download and setup times are not measured guarantees. Cloud
-provisioning and release readiness are separate, unmeasured workflows.
-Tag-to-tag Copier update qualification also remains outside this slice.
+Local API startup requires the pinned toolkit source to be reachable and
+dependencies to be installed. `task start` serves the API on loopback port
+8080. The [deployment guide](DEPLOYMENT.md) covers cloud provisioning and
+release prerequisites.
 
 For the systematic architecture, DRF, browser-security, Ansible and migration
 decisions, see the [framework review](../../docs/framework-modernization.md).

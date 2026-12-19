@@ -7,6 +7,10 @@ Link files instead of pasting them. Workers never start other workers. -->
 
 <One observable result and why it matters, in two sentences.>
 
+Mode: <read-only specialist | fixed fleet reviewer | bounded implementation>
+Owner: <worker role and id>
+Question or review lens: <one question and the evidence needed to answer it>
+
 ## Read first (do not edit)
 
 - `<path>`: <why it matters>
@@ -14,8 +18,13 @@ Link files instead of pasting them. Workers never start other workers. -->
 
 ## Owned paths
 
+For read-only work replace the list with `none`. Do not edit, generate files
+or run checks that write to the workspace.
+
 - `<path or folder>`
 - Test file: `<path>`
+
+Starting state for edits: <revision and pre-existing changes, including new files>
 
 Everything else is read-only. Request changes to shared files from the
 coordinator in the handoff instead of editing them.
@@ -32,24 +41,28 @@ coordinator in the handoff instead of editing them.
 
 1. <Behavior>, proved by `<exact command>`.
 2. <Failure path>, proved by `<exact command>`.
-3. Lint and format of owned files: `<exact command>`.
+3. For edits only, lint and format of owned files: `<exact command>`.
 
 ## Context budget
 
 - Read at most the files above plus the ones they link that the task needs.
+- Stop after <time or call limit> and report any missing evidence.
+- For long-running work, return a partial handoff at <milestone>. Include
+  remaining budget and the next smallest action under `## Limitations`.
 - Return a handoff under <N> lines; no transcripts or full logs.
 
 ## Stop condition
 
 Stop when every acceptance check passes after your last edit and the handoff
-is written, or when blocked: then stop and report the blocker with evidence.
+is written. If blocked, cancelled or timed out, stop work and return available
+evidence and any unresolved question to the coordinator.
 
 ## Handoff format
 
 Return Markdown with these headings, in this order (validated by
 `check_handoff.py`):
 
-1. `## Changed paths`: every created, modified or deleted path, from the diff.
+1. `## Changed paths`: every created, modified or deleted path from the diff, or `none` for read-only work.
 2. `## Evidence`: each command in backticks with its result on the same line.
 3. `## Limitations`: what was not verified, assumptions, follow-ups.
 

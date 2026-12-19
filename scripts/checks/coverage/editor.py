@@ -122,8 +122,10 @@ def _editor_task_entry_failures(
         return ["editor task is not a thin canonical Task wrapper"]
     failures: list[str] = []
     args = task.get("args")
-    if not is_str_list(args) or len(args) != 1 or args[0] not in definitions:
+    if not is_str_list(args) or not args or args[0] not in definitions:
         failures.append("editor task references an unavailable Taskfile target")
+    elif len(args) > 1 and args[1] != "--":
+        failures.append("editor task must forward extra arguments after --")
     options = task.get("options", {})
     if options not in ({}, {"cwd": "${workspaceFolder}"}):
         failures.append("editor task must run in the default workspace folder")

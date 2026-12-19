@@ -52,7 +52,7 @@ change can. Start with the [review guide](references/guide.md).
     the [dependency audit template](assets/templates/dependency-audit.yml.template),
     and the [Dependabot template](assets/templates/dependabot.yml.template).
 11. Record publishing permissions and approvals in the
-    [permission record](assets/templates/ci-permissions-template.md) and
+    [permission record](assets/templates/ci-permissions.md.template) and
     produce a findings list ordered by severity with file and line.
 12. Never validate by triggering privileged workflows, re-running deploys, or
     using production credentials. Hand any rotation or settings change to the

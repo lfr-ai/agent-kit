@@ -119,8 +119,12 @@ def prepare_fixture(root: Path, *, workspace: Path, targets: tuple[str, ...]) ->
     # A source-free consumer consents with includes: []; the dedicated explicit
     # includes rule enforces that, not required_fields' nonempty-value check.
     policy = yaml.safe_load((root / "apm-policy.yml").read_text(encoding="utf-8"))
+    # APM gates the source a replace rule selects, so allow the declared
+    # identities and their local replacements.
     policy["dependencies"]["allow"] = [
-        f"{PACKAGE_SOURCE}/{relative}" for relative in _PACKAGE_PATHS
+        source
+        for relative in _PACKAGE_PATHS
+        for source in (f"{PACKAGE_SOURCE}/{relative}", f"../catalog/{relative}")
     ]
     policy["manifest"]["required_fields"] = [
         field for field in policy["manifest"]["required_fields"] if field != "includes"
@@ -163,14 +167,18 @@ def _exercise(
         "policy", "status", "--policy-source", "./apm-policy.yml", "--check", "--json"
     )
     selected = ",".join(targets)
-    command("install", "--target", selected, "--no-trust-bin")
+    options = ("--target", selected, "--no-trust-bin", "--policy", "./apm-policy.yml")
+    # Use APM's non-deploying bootstrap for the relocated dependency closure.
+    # The lock omits MCP state, and CI=true would otherwise make install frozen.
+    command("lock", "--target", selected)
+    command("install", "--no-frozen", *options)
     for target in targets:
         command("compile", "--target", target)
     if not _check_delivery(consumer, expected):
         return False
     command("audit", "--ci", "--policy", "./apm-policy.yml")
     lock = (consumer / "apm.lock.yaml").read_bytes()
-    command("install", "--frozen", "--target", selected, "--no-trust-bin")
+    command("install", "--frozen", *options)
     command("audit", "--ci", "--policy", "./apm-policy.yml")
     if (consumer / "apm.lock.yaml").read_bytes() != lock:
         sys.stderr.write("Frozen profile replay changed the APM lock.\n")

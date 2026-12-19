@@ -9,7 +9,6 @@ ignores:
   - ".github/agents/**"
   - ".github/instructions/**"
   - "profiles/native/**"
-  - "**/*.template.md"
 
 config:
   MD013:

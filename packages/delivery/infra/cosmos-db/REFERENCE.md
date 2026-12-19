@@ -69,8 +69,8 @@ Policy for Cosmos DB local authentication or a post-deployment check on
 - In dev/test without a private endpoint the account is private by default:
   set `allowPublicNetworkAccess` with an IP allow list to reach it from a
   workstation or hosted runner. Even then it accepts only Entra tokens.
-  Existing dev/test accounts that relied on the old public default lose public
-  access on the next deployment.
+  A deployment without the opt-in disables public access on an existing
+  dev/test account.
 - The production lock covers the account and is inherited by its children:
   changing or removing databases, containers or role assignments in production
   needs a reviewed lock removal. The lock does **not** stop data-plane deletes

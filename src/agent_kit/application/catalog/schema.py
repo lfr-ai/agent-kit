@@ -7,7 +7,7 @@ infrastructure adapter.
 from __future__ import annotations
 
 from pathlib import PurePosixPath, PureWindowsPath
-from posixpath import pardir
+from posixpath import curdir
 import re
 from typing import TYPE_CHECKING, TypeGuard
 
@@ -15,6 +15,7 @@ from agent_kit.application.catalog.errors import UnknownProfileError
 from agent_kit.application.findings import add_finding
 from agent_kit.core.guards import is_int, is_json_object, is_semantic_version
 from agent_kit.core.models import Bundle, BundleKind, Catalog, Profile
+from agent_kit.core.paths import is_relative_file_path
 from agent_kit.core.primitives import NativeRuntime
 
 if TYPE_CHECKING:
@@ -101,17 +102,12 @@ def contained_catalog_path(value: object) -> str | None:
     """Return a relative source bundle path already in canonical form, else ``None``.
 
     ``.`` names the source root. A path that normalization would change, such as
-    ``./a``, ``a/`` or ``a//b``, is rejected rather than silently rewritten.
+    ``./a``, ``a/`` or ``a//b``, is rejected rather than silently rewritten. The
+    rule matches the provenance verifier, so a composed bundle path verifies.
     """
-    if not is_text(value) or "\\" in value:
+    if not is_text(value):
         return None
-    posix = PurePosixPath(value)
-    if is_absolute(value) or pardir in posix.parts:
-        return None
-    normalized = posix.as_posix()
-    if normalized != value:
-        return None
-    return normalized
+    return value if value == curdir or is_relative_file_path(value) else None
 
 
 def _catalog_schema_version(raw: JSONObject, findings: list[Finding]) -> int | None:

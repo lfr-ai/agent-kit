@@ -1,7 +1,8 @@
 # Changelog: Keep a Changelog
 
 A changelog tells users what changed between releases in terms they care about.
-It is written for people, not generated verbatim from commit messages.
+It is written for people, not generated verbatim from commit messages. It owns
+the project's history; other pages describe only the current state.
 
 ## Format
 

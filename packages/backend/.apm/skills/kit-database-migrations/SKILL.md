@@ -54,7 +54,7 @@ license: MIT
 12. Complete the [review checklist](assets/migration-checklist.md.template) and
     document the rollout order and the point after which rollback is unsafe.
 13. For teams applying raw SQL files, use the existing runner and
-    [SQL header](assets/migration_header.template.sql), not Django or Alembic
+    [SQL header](assets/migration_header.sql.template), not Django or Alembic
     machinery introduced just for this change.
 14. Never run a migration against a live or shared environment from an authoring
     session; deployment belongs to the operator pipeline.

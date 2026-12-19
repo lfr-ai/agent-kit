@@ -17,7 +17,7 @@ packages remain independent; a separate workstation project owns machine setup.
 
 APM remains usable without the runtime library. The runtime remains usable
 without APM. Application code does not import the starter or delivery tooling.
-Infrastructure uses Azure initially; application hosting and LLM provider
+Infrastructure targets Azure; application hosting and LLM provider
 configuration are separate choices. Local Docker and on-premises execution
 must not require Azure.
 
@@ -50,7 +50,7 @@ Activity Log events to the selected workspace; it is not part of each app.
 | No Ansible or other configuration management | There are no VMs or long-lived hosts to configure. Bicep/Terraform declare Azure resources, immutable container images carry the OS and app, and the az CLI bootstrap covers one-time identity and state setup. Reconsider only if self-hosted runners or VMs become stack-owned. |
 
 An edge WAF, multi-region routing/failover or global caching can justify
-Front Door later; explicit API policies can justify APIM. Neither is added
+Front Door; explicit API policies can justify APIM. Neither is added
 just for a custom domain. **ACA ingress is not WAF coverage.** This starter
 does not supply a migration for an existing public WAF-protected deployment.
 Retain that boundary and review origin bypass prevention, traffic/DNS cutover
@@ -92,8 +92,8 @@ toolkit release-ready or production-certified.
 | Agents | 43 portable profiles, including 31 combined starters; generated native packages with 18 roles per selected host |
 | Delivery | Reusable Python/Bun/IaC checks and Azure deployment for GitHub and Azure Pipelines, Renovate presets, and the [delivery infrastructure inventory](../packages/delivery/README.md) in Bicep and Terraform |
 | Runtime | Independent Python package with health/readiness, optional Entra BFF/bearer identity, Redis sessions, Graph profile access, Azure OpenAI v1 text inference, and installed-distribution tests |
-| Starter | APM onboarding; optional FastAPI or native Django with PostgreSQL/telemetry selections, optional React, Docker, Compose and CI. Redis, Entra bearer and text-generation runtime wiring is FastAPI-only. Optional Bicep/Terraform targets `dev`, `test`, `staging` and `prod`; cloud Redis is rejected until its keyless lifecycle is supported. No installation hooks |
-| Workstation | Separate source with native Windows manifests, read-only plans, explicit Windows apply with isolated tests and a read-only Windows CI workflow that passed on GitHub-hosted `windows-2025` (2026-11-20, `main`); no machine configuration performed |
+| Starter | APM onboarding; optional FastAPI or native Django with PostgreSQL/telemetry selections, optional React, Docker, Compose and CI. Redis, Entra bearer and text-generation runtime wiring is FastAPI-only. Optional Bicep/Terraform targets `dev`, `test`, `staging` and `prod`; cloud Redis is rejected because no keyless Redis lifecycle is implemented. No installation hooks |
+| Workstation | Separate source with native Windows manifests, read-only plans, explicit Windows apply with isolated tests and a read-only Windows CI workflow on GitHub-hosted `windows-2025`; the kit performs no machine configuration |
 
 The [compatibility contract](compatibility.md) records actual APM smoke evidence.
 The starter's development-tool license exception is documented below; it is not
@@ -111,10 +111,8 @@ settings justify a declarative document; it executes DSC resources and is not
 a sandbox. Review the file and resource sources before operator-approved
 application, request elevation only where required, and inspect every failure.
 Do not add installation or machine-setting changes to repository hooks.
-The workstation repository's read-only offline Windows tests passed on a
-GitHub-hosted `windows-2025` runner on 2026-11-20
-(private repository, Actions run 44748338325);
-that run applied nothing to a machine.
+The workstation repository's read-only offline Windows tests run on a
+GitHub-hosted `windows-2025` runner and apply nothing to a machine.
 
 Ansible can configure Azure VMs and Windows/Linux hosts, but that capability
 does not justify it for Compose, Container Apps or a single Windows workstation.
@@ -124,16 +122,15 @@ Windows targets also introduces a configured WinRM/PSRP or SSH transport.
 Do not enable listeners, firewall rules or remote administration merely to
 bootstrap local development.
 
-The existing dev container supplies a project environment, not Docker, WSL or
+The dev container supplies a project environment, not Docker, WSL or
 VS Code installation on the host. Those prerequisites, corporate device policy,
 Docker Desktop licensing and any required reboot remain operator concerns.
-Do not recommend the retired Dev Home application as a bootstrap dependency.
+Do not recommend the unsupported Dev Home application as a bootstrap dependency.
 
 See [WinGet Configuration](https://learn.microsoft.com/windows/package-manager/configuration/),
 its [trust guidance](https://learn.microsoft.com/windows/package-manager/configuration/check),
 [Ansible Windows support](https://docs.ansible.com/projects/ansible/latest/os_guide/intro_windows.html)
 and [Dev Container requirements](https://code.visualstudio.com/docs/devcontainers/containers#_system-requirements).
-No workstation changes were applied during this review.
 
 ### Operational defaults
 
@@ -206,81 +203,75 @@ must be checked separately from local configuration tests.
 | Starter | [Optional API scaffold](../packages/starter/README.md) plus explicitly selected APM guidance; not a complete business application |
 
 The Windows operator apply workflow has offline fake-native execution coverage.
-Real installers, UAC, reboots and restoration of machine state remain untested;
-uninstall is not a transactional rollback. No machine installation was executed.
+Real installers, UAC, reboots and restoration of machine state are not covered
+by tests; uninstall is not a transactional rollback.
 
 Authorization role combinations must be explicit during adoption: the runtime
-requires all supplied roles, while the identity access-policy template currently
+requires all supplied roles, while the identity access-policy template
 accepts any supplied role. Do not substitute one for the other silently.
 
 ## Feature qualification targets
 
 These are distinct capabilities, not refactor acceptance criteria:
 
-- Retrieval should use the maintained LlamaIndex Azure OpenAI integration behind a
-  typed retrieval boundary. Ingestion, deletion, access filtering, citation
-  provenance and evaluation must be tested before offering a RAG starter.
-  FAISS, fusion and corrective retrieval are options to evaluate against a
-  measured baseline, not mandatory dependencies in every AI application.
-- New Azure OCR adapters should target the generally available Document
-  Intelligence `2024-11-30` API and `prebuilt-read` first. Resource provisioning,
-  document limits, cancellation and sanitized SDK failure handling are separate
-  acceptance obligations.
-- Langfuse's current line is v4 (v4.76.0 when checked on 2026-11-06), not v3.
-  Its official Azure Terraform deployment requires Kubernetes and is deliberately
-  excluded from the current toolkit. Prefer an approved hosted telemetry
+- The runtime provides opt-in [Azure AI Search retrieval](../packages/runtime/docs/retrieval.md)
+  and [Document Intelligence OCR](../packages/runtime/docs/ocr.md).
+  Applications own provisioning, ingestion, authorization, citation
+  provenance, evaluation, and answer generation.
+- Langfuse's release line is v4 (v4.76.0, checked 2026-11-06), not v3.
+  Its official Azure Terraform deployment requires Kubernetes, so the toolkit
+  excludes it. Prefer an approved hosted telemetry
   endpoint; a custom Container Apps stack is not an upstream-supported
-  substitute. Future self-hosting needs a separate persistence, backup and
-  recovery design rather than adding cluster tools to the current defaults.
+  substitute. Self-hosting needs a separate persistence, backup and
+  recovery design rather than cluster tools in the defaults.
 
 Sources: [LlamaIndex Azure OpenAI integration](https://github.com/run-llama/llama_index/tree/main/llama-index-integrations/llms/llama-index-llms-azure-openai),
 [Document Intelligence versions](https://learn.microsoft.com/en-us/azure/ai-services/document-intelligence/overview?view=doc-intel-4.0.0),
 [Langfuse release](https://github.com/langfuse/langfuse/releases/tag/v4.76.0),
 and [Langfuse self-hosting](https://langfuse.com/self-hosting).
 
-### No current Kubernetes target
+### No Kubernetes target
 
-The current setup does not ship Kubernetes manifests, Helm charts, cluster
+The kit does not ship Kubernetes manifests, Helm charts, cluster
 bootstrap procedures or an AKS deployment selection. Docker/Compose and Azure
-Container Apps remain the existing application targets. Security warnings and
+Container Apps are the application targets. Security warnings and
 command-approval safeguards may still mention unsupported tools; that is not
 permission to provision or operate a cluster.
 
-A future Kubernetes capability must be a separately reviewed, explicitly
+A Kubernetes capability must be a separately reviewed, explicitly
 selected package with its own pinned tools, identity/networking model,
 deployment contracts and runtime tests. Keep OCI images, health contracts,
 configuration and application code independent of deployment orchestration so
 that extension remains possible without shipping dormant cluster scaffolding.
 
-## Implementation sequence
+## Change sequencing rules
 
-Each row is a separately verified change, not a claim that the entire platform
-is implemented.
+Each rule describes a separately verified change; none claims that the entire
+platform is implemented.
 
-1. Establish the baseline, pin the tested APM version, and deliver both primary
-   agents and all workers through target-specific APM packages.
-2. Add finite combined profiles within the existing context budgets. Preserve
-   standalone profiles and reject untested combinations.
-3. Integrate reusable delivery sources without changing the source checkout;
-   preserve root GitHub workflow entry points and Azure Pipelines contracts.
-4. Establish the installable runtime foundation, then qualify identity/Graph and
-   Azure OpenAI and Foundry inference as separately installable capabilities. Retrieval
-   remains a later, independently scoped adapter.
-5. Add a Copier starter whose answers select a combined profile and runtime
-   extras. Generate manifests; let APM install, compile, audit and lock
-   capabilities. Do not execute installation as a Copier generation hook.
-6. Add Azure Container Apps compositions in Bicep and Terraform, then integrate
-   their catalog and caller CI checks. `azd` orchestration remains deferred until
-   a caller can deploy the digest-owned revision without overwriting it.
-7. Prepare the separate workstation source with dry-run, backup and isolated
-   tests. Never install tools or change personal settings as part of kit tests.
-8. Perform installed-artifact, generated-consumer and update/rollback testing,
-   followed by explicitly approved publication and hosted qualification.
+- Deliver both primary agents and all workers through target-specific APM
+  packages pinned to the tested APM version.
+- Keep combined profiles finite and within the context budgets. Preserve
+  standalone profiles and reject untested combinations.
+- Integrate delivery sources without changing the source checkout; preserve
+  root GitHub workflow entry points and Azure Pipelines contracts.
+- Qualify identity/Graph, Azure OpenAI and Foundry inference, and retrieval as
+  separately installable runtime capabilities.
+- Copier answers select a combined profile and runtime extras and generate
+  manifests; APM installs, compiles, audits and locks capabilities. Never run
+  installation as a Copier generation hook.
+- Azure Container Apps compositions exist in Bicep and Terraform with catalog
+  and caller CI checks. `azd` orchestration is not offered while it cannot
+  deploy the digest-owned revision without overwriting it.
+- The workstation source uses dry-run, backup and isolated tests. Never install
+  tools or change personal settings as part of kit tests.
+- Installed-artifact, generated-consumer and update/rollback testing precede
+  explicitly approved publication and hosted qualification.
 
 Physical relocation follows verified contracts. Do not combine a failing
 baseline, wholesale directory movement and new runtime behavior into one change.
-No remote rename, repository creation, commit, push or cloud deployment is
-performed by these local verification steps.
+Local verification steps perform no remote rename, repository creation, commit,
+push or cloud deployment.
 
 ## Acceptance evidence
 
@@ -306,23 +297,15 @@ performed by these local verification steps.
 - Application, native IDE, hosted CI and cloud evidence are distinct. File
   tests must not be presented as certification of any of those runtimes.
 
-## Current baseline limitation
+## Known limitations
 
-The obsolete local APM receipt has been recovered through a verified,
-public-CLI historical-source rollback followed by current-source installation.
-`task verify -- drift` now passes all 31 checks without changing current
-generated bytes, authored source, or policy. The
-[compatibility contract](compatibility.md#legacy-deployment-ledger-recovery)
-documents the recovery and its limits.
+The [compatibility contract](compatibility.md#legacy-deployment-ledger-recovery)
+owns the APM deployment-ledger limitation and its recovery procedure.
 
 The Copier 9.19.1 development dependency brings
-`jinja2-ansible-filters==1.3.2`. Its source is genuinely GPL-3.0-or-later;
-the installed `GPL3` metadata is not merely a packaging error.
-No released Copier version supports the required modern template features
-without this unconditional dependency, and upstream replacement work in
-[copier-org/copier#2039](https://github.com/copier-org/copier/pull/2039)
-remained an unmerged draft when rechecked on 2026-11-16. The owner accepted it
-on 2026-11-16 as development-only tooling through a dated, scope-tested
-exception; see the [development-tool license
-decision](dependency-security.md#copier-development-tool). GPL licenses stay
-denied for every other dependency.
+`jinja2-ansible-filters==1.3.2`, whose source is GPL-3.0-or-later. It is
+accepted only as development-only tooling through a dated, scope-tested
+exception; the [development-tool license
+decision](dependency-security.md#copier-development-tool) owns its scope,
+expiry and removal condition. GPL licenses stay denied for every other
+dependency.

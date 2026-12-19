@@ -71,7 +71,7 @@ and compare commits that touch both files.
 ## Recording the decision
 
 For each clone pair, write one line in the
-[evidence worksheet](../assets/templates/duplication-evidence-template.md):
+[evidence worksheet](../assets/templates/duplication-evidence.md.template):
 the knowledge encoded, the deciding question, the decision and the owner. A
 `keep` decision is as valuable as an `extract` decision; it stops the next
 reviewer from re-litigating the same pair.

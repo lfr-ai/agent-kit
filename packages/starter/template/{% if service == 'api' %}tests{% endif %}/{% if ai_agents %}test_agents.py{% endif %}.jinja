@@ -1,0 +1,109 @@
+"""Offline checks for agent authorization and managed identity wiring."""
+
+import asyncio
+from contextlib import AsyncExitStack
+from importlib import import_module
+from unittest.mock import AsyncMock, call, patch
+
+import pytest
+from fastapi import FastAPI, Request
+from platform_kit_runtime.agents import DecisionConfig
+from platform_kit_runtime.identity import (
+    AuthenticationRequiredError,
+    BearerGuard,
+    PermissionDeniedError,
+    Principal,
+)
+
+from app.agents import handle_agent
+from app.settings import load_settings
+
+
+def test_agent_requires_api_permissions_and_delegated_scope() -> None:
+    app = FastAPI()
+    validator = AsyncMock()
+    app.state.bearer_guard = BearerGuard(
+        config=load_settings().identity_config(),
+        validator=validator,
+        scopes=frozenset({"access"}),
+        roles=frozenset(),
+    )
+    runner = AsyncMock()
+    app.state.agent_runner = runner
+    prompt = "Keep  this prompt intact."
+    anonymous = Request({"type": "http", "app": app, "headers": []})
+    with pytest.raises(AuthenticationRequiredError):
+        asyncio.run(handle_agent(anonymous, prompt=prompt))
+
+    headers = [(b"authorization", b"Bearer synthetic")]
+    request = Request({"type": "http", "app": app, "headers": headers})
+    for scopes in ({"access"}, {"Agent.Run"}):
+        validator.validate.return_value = Principal(
+            tenant_id="tenant",
+            subject_id="subject",
+            scopes=frozenset(scopes),
+            roles=frozenset({"Agent.Run"}),
+        )
+        with pytest.raises(PermissionDeniedError):
+            asyncio.run(handle_agent(request, prompt=prompt))
+    runner.run.assert_not_awaited()
+
+    validator.validate.return_value = Principal(
+        tenant_id="tenant",
+        subject_id="subject",
+        scopes=frozenset({"access", "Agent.Run"}),
+    )
+    result = asyncio.run(handle_agent(request, prompt=prompt))
+    assert result is runner.run.return_value
+    runner.run.assert_awaited_once_with(prompt=prompt)
+
+
+def test_agent_lifespan_shares_the_chat_credential_and_generator() -> None:
+    asyncio.run(_check_lifespan())
+
+
+async def _check_lifespan() -> None:
+    main = import_module("app.main")
+    app = main.build_app()
+    chat, decision = AsyncMock(), AsyncMock()
+    with (
+        patch("azure.identity.aio.ManagedIdentityCredential") as credential,
+        patch(
+            "azure.identity.aio.get_bearer_token_provider", side_effect=[chat, decision]
+        ) as providers,
+        patch.object(main, "create_text_generator") as generator,
+        patch.object(main, "open_agent_runner") as runner,
+    ):
+        identity = credential.return_value
+        identity.close = AsyncMock()
+        async with app.router.lifespan_context(app):
+            credential.assert_called_once_with(
+                client_id="33333333-3333-4333-8333-333333333333"
+            )
+            assert providers.call_args_list == [
+                call(identity, "https://ai.azure.com/.default"),
+                call(identity, "https://cognitiveservices.azure.com/.default"),
+            ]
+            generator.assert_called_once()
+            assert isinstance(generator.call_args.kwargs["stack"], AsyncExitStack)
+            assert generator.call_args.kwargs["token_provider"] is chat
+            assert app.state.text_generator is generator.return_value
+            runner.assert_called_once_with(
+                decision=DecisionConfig(
+                    endpoint="https://decision.invalid",
+                    deployment="synthetic-router",
+                    threshold=0.85,
+                ),
+                config=generator.call_args.kwargs["config"],
+                token_provider=chat,
+                decision_token_provider=decision,
+                generator=app.state.text_generator,
+            )
+            assert app.state.agent_runner is runner.return_value.__aenter__.return_value
+            identity.close.assert_not_awaited()
+        runner.return_value.__aexit__.assert_awaited_once()
+        identity.close.assert_awaited_once()
+        assert not hasattr(app.state, "agent_runner")
+        assert not hasattr(app.state, "text_generator")
+        chat.assert_not_awaited()
+        decision.assert_not_awaited()

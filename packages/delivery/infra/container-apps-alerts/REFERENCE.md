@@ -12,7 +12,7 @@ email addresses instead and this module owns the group.
 
 Exactly one choice is required. `unmonitored=true` is explicit dev/test-only
 operation with no notifications; staging/prod reject it. The module, and the
-starter that passes the flag through, still create rules with empty actions.
+starter that passes the flag through, create rules with empty actions.
 An ID passing validation proves neither existence nor working delivery.
 
 ## Signals and defaults
@@ -35,8 +35,8 @@ tuning one keeps the description accurate.
 Resolution follows Azure Monitor's stateful
 metric-alert evaluation after the condition clears; it is not immediate.
 All stages use the same signals. There is no tested availability guarantee.
-The former Resource Health rule was removed because no reliable Container Apps
-coverage was demonstrated. No zero-replicas rule is included: scale-to-zero is
+No Resource Health rule is included because no reliable Container Apps
+coverage is demonstrated. No zero-replicas rule is included: scale-to-zero is
 valid, and a metric alert does not prove availability when data is missing.
 The percentage metrics make universal CPU/memory defaults meaningful; absolute
 `UsageNanoCores`/`WorkingSetBytes` thresholds would need per-app sizing.
@@ -119,27 +119,22 @@ Activity Log categories once per subscription. It can reuse the selected
 workspace and action group, but is not deployed once per app. Audit retention and
 access policy are independent decisions from ordinary application diagnostics.
 
-## Migration and rollback
+## Ownership changes and rollback
 
-Existing pinned consumers are unchanged until they intentionally upgrade.
-The legacy inline Teams input and the speculative health rule no longer exist.
-Move receiver ownership and test delivery before adopting the new interface.
-Never reference a formerly owned group as external without a reviewed ownership
-transition: Terraform may otherwise destroy it, while incremental Bicep leaves
-it behind. The retained Terraform `moved` block preserves the address transition
-from `notify` to `notify[0]` for email-owned groups. Use reviewed moved/import
-workflows for other changes; a source revert does not move state back.
+Move receiver ownership and test delivery before changing the destination
+inputs. Never reference a group this module owns as external without a reviewed
+ownership transition: Terraform otherwise destroys it, while incremental Bicep
+leaves it behind. The Terraform `moved` block maps `notify` to `notify[0]` for
+email-owned groups. Use reviewed moved/import workflows for other changes; a
+source revert does not move state back.
 
-Terraform previews deletion of the old health rule. Bicep incremental deployment
-leaves it for explicit cleanup. Do not delete workspaces or retained history as
-part of this change. Sent notifications, Teams posts and history cannot be undone
-by rolling back sources. Removing repository files is never authorization to
-destroy cloud resources.
+Removing a rule from source makes Terraform preview its deletion; Bicep
+incremental deployment leaves it for explicit cleanup. Do not delete workspaces
+or retained history as part of a rollback. Sent notifications, Teams posts and
+history cannot be undone by rolling back sources. Removing repository files is
+never authorization to destroy cloud resources.
 
 ## Sources
-
-Reviewed against Microsoft documentation on 2026-11-16; the Container Apps
-metric names, units, aggregations and preview status re-checked on 2026-11-19:
 
 - [Container Apps logs and queries](https://learn.microsoft.com/en-us/azure/container-apps/log-monitoring)
 - [Action groups, Logic Apps/Teams and testing](https://learn.microsoft.com/en-us/azure/azure-monitor/alerts/action-groups)

@@ -26,6 +26,7 @@ in `kit-config`; agent trajectories in `kit-agent-systems`.
 | [eval_harness.py.template](../assets/eval_harness.py.template) | `evals/harness.py` | stdlib |
 | [langfuse_experiment.py.template](../assets/langfuse_experiment.py.template) | `evals/adapters/langfuse_experiment.py` | harness, consumer Langfuse SDK facade |
 | [golden_dataset.jsonl.template](../assets/golden_dataset.jsonl.template) | `evals/datasets/<name>-v1.jsonl` | none |
+| [routing_dataset.jsonl.template](../assets/routing_dataset.jsonl.template) | offline [route comparison](datasets-and-metrics.md#routing-decisions) | harness for label scoring |
 | [judge_rubric.md.template](../assets/judge_rubric.md.template) | `evals/rubrics/<metric>-v1.md` | none |
 | [eval_report.md.template](../assets/eval_report.md.template) | pull request or release record | harness report |
 | [agents.json](../assets/agents.json) | native role source | toolkit renderer |

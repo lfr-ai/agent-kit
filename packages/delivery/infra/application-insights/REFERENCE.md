@@ -24,8 +24,8 @@ a token, so disabling local authentication does not affect the app. A developer
 who needs local traces without the role can opt a dev resource in with
 `allowLocalAuth = true`; the deployed app is unaffected. The guard rejects
 `true` outside dev, so the shortcut cannot reach test, staging or prod through
-an input. Changing the default turns local authentication off on the next
-redeployment of an existing dev resource that relied on the old default.
+an input. Redeploying a dev resource without `allowLocalAuth = true` turns
+local authentication off.
 
 ## Operator gates and ownership
 
@@ -41,9 +41,9 @@ redeployment of an existing dev resource that relied on the old default.
 - A new role assignment can take several minutes to apply; early telemetry
   from a fresh test, staging or prod deployment may be rejected until it does.
 - Moving `logAnalyticsWorkspaceId` to another workspace sends new telemetry
-  there; existing telemetry stays in the old workspace.
-- Private ingestion and query (Azure Monitor Private Link Scope, AMPLS) is a
-  **follow-up**, not included. It is not a per-resource setting: one AMPLS per
+  there; existing telemetry stays in the workspace that ingested it.
+- Private ingestion and query (Azure Monitor Private Link Scope, AMPLS) is not
+  included. It is not a per-resource setting: one AMPLS per
   network serves every Azure Monitor resource the VNet resolves, and it needs
   the scope, scoped-resource links for this component **and** the workspace, a
   private endpoint, five private DNS zones (`monitor`, `oms`, `ods`,

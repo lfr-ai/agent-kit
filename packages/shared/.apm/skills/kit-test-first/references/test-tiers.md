@@ -6,9 +6,9 @@ the gate.
 
 | Tier | Proves | May use | Must not use | Budget per test | Runs |
 | --- | --- | --- | --- | --- | --- |
-| Unit | one rule or one use case's decisions | fakes, `tmp_path`, injected clock | network, real services, sleeps, shared state | under ~50 ms | every save / pre-commit |
-| Property | an invariant over a generated input space | Hypothesis strategies, pure code, fakes | I/O that makes examples slow | under ~1 s per test with the dev profile | every change |
-| Integration | a real boundary works: SQL, HTTP wire format, subprocess, file layout | disposable databases, local servers, containers, recorded transports | production systems, shared mutable environments, real credentials | seconds | before merge / CI |
+| Unit | one rule or one use case's decisions | fakes, `tmp_path`, injected clock | network, real services, sleeps, shared state | under ~50 ms | inner loop, full gate |
+| Property | an invariant over a generated input space | Hypothesis strategies, pure code, fakes | I/O that makes examples slow | under ~1 s per test with the dev profile | inner loop, full gate |
+| Integration | a real boundary works: SQL, HTTP wire format, subprocess, file layout | disposable databases, local servers, containers, recorded transports | production systems, shared mutable environments, real credentials | seconds | full gate, CI |
 | End-to-end / smoke | the deployed system answers | the real deployment | destructive operations | as needed | after deploy |
 
 ## Mapping tiers to markers and directories
@@ -31,11 +31,14 @@ tests/
 Select tiers with marker expressions:
 
 ```text
-pytest -m "unit or property"        # inner loop
-pytest -m integration               # boundary tier
-pytest -m "not slow"                # everything fast
-pytest --run-slow                   # opt in to tests marked slow
+pytest -m "(unit or property) and not slow"   # inner loop
+pytest -m integration                         # boundary tier alone
+pytest                                        # full gate: every tier, including slow
 ```
+
+Commit hooks run no tests; they check staged files in seconds. `slow` removes
+a test from the inner loop only, never from the full gate or CI (see the stage
+table in [test suite architecture](test-suite-architecture.md#stages)).
 
 `--strict-markers` turns a misspelled marker into an error instead of a test
 that silently never runs in its intended tier. With an exactly pinned pytest 9 or

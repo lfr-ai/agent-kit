@@ -4,8 +4,8 @@
     "preToolUse": [
       {
         "type": "command",
-        "bash": "python3 .agents/hooks/tool_guard.py hook --runtime auto --policy .agents/hooks/tool_guard_policy.json",
-        "powershell": "python .agents/hooks/tool_guard.py hook --runtime auto --policy .agents/hooks/tool_guard_policy.json",
+        "bash": "py=$(type -aP python3 python | grep -v -i -e pyenv-win -e /WindowsApps/ | head -n 1); [ -x \"$py\" ] || py=python3; \"$py\" .agents/hooks/tool_guard.py hook --runtime auto --policy .agents/hooks/tool_guard_policy.json",
+        "powershell": "$py = Get-Command python.exe, python3.exe -CommandType Application -ErrorAction Ignore | Where-Object Source -NotMatch 'pyenv-win|WindowsApps' | Select-Object -First 1 -ExpandProperty Source; if (-not $py) { $py = 'python' }; & $py .agents/hooks/tool_guard.py hook --runtime auto --policy .agents/hooks/tool_guard_policy.json",
         "cwd": ".",
         "timeoutSec": 30,
         "onFailure": "block"

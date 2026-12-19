@@ -12,7 +12,7 @@ network bypass (needed by
 `az acr import` into a private registry), the `LegacyRegistryPermissions` role
 mode (so `AcrPull` and `AcrPush` apply), and the retention period of 7 days.
 Zone redundancy is automatic for every SKU in regions with availability zones.
-The legacy `zoneRedundancy` property no longer controls it and may still read
+The legacy `zoneRedundancy` property does not control it and can read
 `Disabled`, so it is not set. `publicNetworkAccess` is declared to disable
 public access unless a dev or test caller sets `allowPublicNetworkAccess`.
 Basic and Standard cannot disable public access or hold IP rules, so they need
@@ -115,8 +115,6 @@ workspace for its retention period. Never switch Bicep/Terraform ownership by
 applying the other source; review import and state migration first.
 
 ## Sources
-
-Checked on 2026-11-11:
 
 - [Authentication options](https://learn.microsoft.com/en-us/azure/container-registry/container-registry-authentication)
   and [Entra permissions and roles](https://learn.microsoft.com/en-us/azure/container-registry/container-registry-rbac-built-in-roles-overview).

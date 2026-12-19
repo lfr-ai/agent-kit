@@ -47,7 +47,7 @@ should usually be unified. If no, it is coincidence and should stay apart.
    pinned by tests; after extracting, the same tests must pass unchanged.
 8. **Re-scan** with identical configuration and confirm the clone is gone and
    no new clone or import cycle appeared.
-9. **Record evidence** in the [evidence worksheet](assets/templates/duplication-evidence-template.md):
+9. **Record evidence** in the [evidence worksheet](assets/templates/duplication-evidence.md.template):
    command, configuration, before and after counts, per-clone decision with
    reason, tests and owners.
 

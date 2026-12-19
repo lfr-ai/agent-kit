@@ -9,14 +9,100 @@ documentation is upgrade evidence, not proof of behavior in a pinned version.
 
 | Item | Pin | Note |
 | --- | --- | --- |
-| APM CLI | 0.35.1 | Published 2026-11-11; upgraded from 0.35.0 after the 14-day cooldown ended on 2026-11-25. Its [release notes](https://github.com/microsoft/apm/releases/tag/v0.35.1) include the Windows staged-activation retry ([microsoft/apm#3386](https://github.com/microsoft/apm/issues/3386)) and install/lockfile fixes; policy schema and discovery sources are unchanged from [0.35.0](https://github.com/microsoft/apm/releases/tag/v0.35.0) (frozen-install integrity and deployment ownership fixes). The dependency audit passed before synchronization. The legacy local-owner ledger limitation remains documented in [compatibility](compatibility.md). |
+| APM CLI | 0.39.4 | Published 2026-12-02 ([PyPI](https://pypi.org/project/apm-cli/0.39.4/)); pinned after the 14-day cooldown (2026-12-16). Later releases (0.40.x, 0.41.0, 0.42.0) are inside the cooldown. Its [release notes](https://github.com/microsoft/apm/releases/tag/v0.39.4) cover sibling-skill link rendering, `apm pack` MCP passthrough keys and MCP environment references. It writes lock version 4 and reads versions 1 to 4. The lock is audited before synchronization. The local-owner ledger limitation is documented in [compatibility](compatibility.md#legacy-deployment-ledger-recovery). |
 | Actions, hooks, images | Commit SHA or digest | Resolved from release/tag metadata, not version names; pre-commit runs `actionlint` and `zizmor` |
-| `filelock`, `setuptools` | 4.3.0, 84.1.0 | Advisory fixes resolved 2026-12-07 (filelock) and 2026-10-24 (setuptools), audited before sync; security fixes skip the cooldown |
+| `filelock`, `setuptools` | 4.3.1, 84.1.0 | At or above the advisory-fix releases filelock 4.3.0 (resolved 2026-12-07) and setuptools 84.1.0 (resolved 2026-10-24); locks are audited before sync, and security fixes skip the cooldown |
 | Pydantic, Polars | Consumer lock | Backend capability guidance only; the toolkit resolves Pydantic 2.13.5 transitively and does not install Polars |
 
 The [pinned artifact uploader](https://github.com/actions/upload-artifact/blob/v7.0.2/README.md)
 preserves hierarchy for multiple paths, so release staging flattens the verified
 inventory before upload.
+
+## Agent routing and parallel execution, 2026-12-18
+
+- [Microsoft-Decision-1.1](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/how-to/use-foundry-models-microsoft-decision)
+  and the linked [Choice specification](https://docs.typesafe.ai/primitives/choice.md):
+  send application-owned questions and approved state to System One. Use
+  `probabilities[choice]` to abstain, not the separate confidence value.
+  [Azure OpenAI Decisions](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/decisions)
+  is not the same interface. A probability does not establish permission.
+- [Azure function calls](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/function-calling)
+  and [v1 endpoints](https://learn.microsoft.com/en-us/azure/foundry/openai/api-version-lifecycle):
+  the app executes tools and correlates responses by ID. Validate the
+  returned calls even with strict schemas and parallel calls disabled.
+- [Azure orchestration patterns](https://learn.microsoft.com/en-us/azure/architecture/ai-ml/guide/ai-agent-design-patterns),
+  Microsoft Agent Framework [tools](https://learn.microsoft.com/en-us/agent-framework/agents/tools/function-tools),
+  [loops](https://learn.microsoft.com/en-us/agent-framework/agents/looping)
+  and [evaluation](https://learn.microsoft.com/en-us/agent-framework/agents/evaluation):
+  distinguish manager-selected tools from code-owned fan-out. Enforce a
+  hard tool limit before execution, not after an entire batch. The
+  [runtime](../packages/runtime/docs/ai.md#bounded-agents) needs no new framework.
+- The preprints [Towards a Science of Scaling Agent Systems](https://arxiv.org/abs/2512.08296)
+  and [Why Do Multi-Agent LLM Systems Fail?](https://arxiv.org/abs/2503.13657)
+  motivate testing decomposition, coordination and final verification
+  separately. [When Are Parallel Subagents Effective for Coding?](https://arxiv.org/abs/2611.33893)
+  reports roughly 1-5 percentage points higher hidden-test pass rates at up
+  to 3.8 times the cost on randomly sampled repository-construction tasks.
+  Compare at equal time **and** equal spend. These are benchmark findings,
+  not predicted gains for this checkout.
+- [Anthropic's research system](https://www.anthropic.com/engineering/multi-agent-research-system)
+  is a vendor case study for independent searches, not a reason to parallelize
+  a single trace. [Copier configuration](https://copier.readthedocs.io/en/stable/configuring/),
+  [Ruff discovery](https://docs.astral.sh/ruff/configuration/) and
+  [pre-commit](https://pre-commit.com/) inform separate concerns: gate hidden
+  answers too, let Ruff resolve per-file configuration, and keep fast edit
+  feedback distinct from staged checks and CI.
+
+## Long-running agents and deployment, 2026-12-18
+
+- Anthropic's [long-running harnesses](https://www.anthropic.com/research/effective-harnesses-for-long-running-agents)
+  and [agent evaluations](https://www.anthropic.com/research/demystifying-evals-for-ai-agents)
+  are vendor guidance: checkpoint one verifiable milestone, resume against
+  the actual workspace, and grade the resulting state over repeated trials.
+  Report success at least once (`pass@k`) separately from success every
+  time (`pass^k`). The [study of task length](https://arxiv.org/abs/2503.14499) and
+  [time horizons](https://metr.org/time-horizons/) use human task duration
+  as a difficulty measure, not a promised autonomous runtime or a worker timeout.
+- [LangGraph checkpoints](https://docs.langchain.com/oss/python/langgraph/checkpointers.md)
+  and [replay](https://docs.langchain.com/oss/python/langgraph/use-time-travel.md)
+  can re-execute later nodes, including paid inference. [Temporal workflows](https://docs.temporal.io/workflow-definition)
+  replay deterministic code from [event history](https://docs.temporal.io/workflow-execution/event);
+  isolate I/O in activities. Both need an explicit recovery policy for effects
+  that may have succeeded before a crash. For a fixed list of read-only
+  prompts, the [runtime job contract](../packages/runtime/docs/ai.md#resumable-jobs)
+  checkpoints completed steps without either framework.
+- For durable waits and branching, evaluate [Durable Functions](https://learn.microsoft.com/en-us/azure/azure-functions/durable/durable-functions-orchestrations),
+  [orchestration versioning](https://learn.microsoft.com/en-us/azure/azure-functions/durable/durable-functions-orchestration-versioning)
+  and [Microsoft Agent Framework durable agents](https://learn.microsoft.com/en-us/azure/durable-task/sdks/durable-agents-microsoft-agent-framework).
+  Match guidance to the released SDK, test replay of old histories and
+  keep compatible workers until they drain. A checkpoint does not guarantee
+  exactly-once execution of an external tool.
+- [Azure Container Apps Jobs](https://learn.microsoft.com/en-us/azure/container-apps/jobs),
+  [managed identities](https://learn.microsoft.com/en-us/azure/container-apps/managed-identity)
+  and [application lifecycle](https://learn.microsoft.com/en-us/azure/container-apps/application-lifecycle-management):
+  run a finite worker separately from the API. Jobs do not have app revisions.
+  Restore the previous image and configuration, not an API traffic weight.
+  See the [worker rollout procedure](../packages/starter/DEPLOYMENT.md#agent-job-workers).
+
+## User interaction review, 2026-12-14
+
+- [VS Code approvals and Autopilot](https://code.visualstudio.com/docs/agents/run/approvals)
+  and [AI settings](https://code.visualstudio.com/docs/agents/reference/ai-settings):
+  mode and approval level are separate. New Copilot sessions use
+  `chat.defaultConfiguration`; `chat.permissions.default` is Local-only.
+- [VS Code subagents](https://code.visualstudio.com/docs/agents/run/subagents):
+  subagent chats are read-only views. Workers return unresolved requester
+  decisions to the coordinator rather than assuming an interactive surface.
+- The installed VS Code 1.147.0 build
+  (`8a14f0cc1b08d531eb83255ea3764ae22aa932b5`) contains the exact
+  unavailable-user sentence as a host auto-answer. Its question implementation
+  branches on Autopilot or `chat.autoReply`, and its schema declares
+  `chat.autoReply` as an experimental window-scoped boolean. These local build
+  observations supplement the public docs; they are not universal host claims.
+- The inspected Copilot SDK 1.0.111-0 session records an explicit switch from
+  interactive to Autopilot. The
+  [repair and live acceptance steps](editor.md#questions-immediately-answer-themselves)
+  distinguish persistent workspace defaults from existing session state.
 
 ## Type narrowing refresh, 2026-12-08
 
@@ -38,7 +124,7 @@ servers. These sources are not evidence of a live deployed application.
 
 | Source | Applied constraint |
 | --- | --- |
-| [Django supported releases](https://www.djangoproject.com/download/), [Python compatibility](https://docs.djangoproject.com/en/stable/faq/install/), [5.2.19 release notes](https://docs.djangoproject.com/en/5.2/releases/5.2.19/), [PyPI release metadata](https://pypi.org/pypi/Django/5.2.19/json) | Keep the existing supported LTS series and require its reviewed security patch; do not silently replace it with a new major. |
+| [Django supported releases](https://www.djangoproject.com/download/), [Python compatibility](https://docs.djangoproject.com/en/stable/faq/install/), [5.2.19 release notes](https://docs.djangoproject.com/en/5.2/releases/5.2.19/), [PyPI release metadata](https://pypi.org/pypi/Django/5.2.19/json), [6.1 release notes](https://docs.djangoproject.com/en/6.1/releases/6.1/) | Generated applications keep the supported LTS series and require its reviewed security patch; the maintainer test environment pins Django 5.2.20 in the same series. |
 | [pytest-django changelog](https://pytest-django.readthedocs.io/en/latest/changelog.html), [release metadata](https://pypi.org/pypi/pytest-django/4.14.0/json) | Provision the framework test dependency explicitly instead of treating a skipped generated-Django test as qualification. |
 | [Django deployment checklist](https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/), [settings](https://docs.djangoproject.com/en/5.2/ref/settings/), [CSRF](https://docs.djangoproject.com/en/5.2/howto/csrf/), [static deployment](https://docs.djangoproject.com/en/5.2/howto/static-files/deployment/) | Preserve native settings/checks/CSRF; distinguish memory thresholds from raw-body limits and static collection from serving. |
 | [DRF permissions](https://www.django-rest-framework.org/api-guide/permissions/), [authentication](https://www.django-rest-framework.org/api-guide/authentication/), [pagination](https://www.django-rest-framework.org/api-guide/pagination/), [schemas](https://www.django-rest-framework.org/api-guide/schemas/), [throttling](https://www.django-rest-framework.org/api-guide/throttling/) | DRF is optional; choose explicit permissions, bounded pagination and schema tooling. Cache-backed throttles are approximate, not an abuse-prevention boundary. |
@@ -59,8 +145,8 @@ servers. These sources are not evidence of a live deployed application.
 
 Django 5.2.19 was published on 2026-11-03, clearing the repository's dependency
 cooldown; pytest-django 4.14.0 was published on 2026-08-10. Registry resolution
-alone was not used as installation approval: the changed repository lock was
-audited before synchronization. No unrelated major-version upgrade is implied.
+alone is not installation approval: a changed repository lock is audited
+before synchronization.
 
 The second research pass also checked the current
 [FastAPI release notes](https://fastapi.tiangolo.com/release-notes/),
@@ -75,7 +161,7 @@ identical internal layouts.
 
 ## Chat and Azure provider review, 2026-11-24
 
-The [chat follow-up](framework-modernization.md#follow-up-chat-interfaces-and-azure-model-providers)
+The [chat interfaces and Azure model providers review](framework-modernization.md#chat-interfaces-and-azure-model-providers)
 distinguishes model terminology, message-based interfaces and application
 conversation state. Primary documentation and LiteLLM source were reviewed
 without sending prompts, credentials or repository source to a model service:
@@ -117,7 +203,7 @@ without sending prompts, credentials or repository source to a model service:
   Python does not mandate `Port` or `Adapter` suffixes. Use intent-bearing
   symbols, actual package ownership and structural/type checks.
 
-The review did not execute a real LiteLLM proxy or Azure model request.
+No LiteLLM proxy or Azure model request backs these entries.
 In particular, model availability, Mistral endpoint compatibility, Claude
 key headers/Entra renewal in the selected gateway release and output quality
 remain deployment qualification, not deductions from static configuration.
@@ -141,7 +227,7 @@ changing any workstation:
   load resources; it is not a no-side-effect sandbox.
 - [DSC overview](https://learn.microsoft.com/powershell/dsc/overview?view=dsc-3.0):
   declarative desired state does not require an always-running local service.
-  No new DSC dependency was added here.
+  The kit declares no DSC dependency.
 - [Dev Containers](https://code.visualstudio.com/docs/devcontainers/containers#_system-requirements),
   [WSL installation](https://learn.microsoft.com/windows/wsl/install) and
   [Docker Desktop licensing](https://docs.docker.com/subscription-billing/desktop-license/):
@@ -167,8 +253,8 @@ features are not evidence that an existing environment is correctly configured.
 | [Activity Log](https://learn.microsoft.com/en-us/azure/azure-monitor/essentials/activity-log) | Subscription control-plane export is distinct from Entra, resource-internal and business auditing; source retention and exported-data retention differ. |
 | [VS Code customization](https://code.visualstudio.com/docs/agent-customization/overview), [scoped instructions](https://code.visualstudio.com/docs/agent-customization/custom-instructions), [pytest cache](https://docs.pytest.org/en/stable/how-to/cache.html), [pre-commit](https://pre-commit.com/), [Task up-to-date checks](https://taskfile.dev/docs/guide/up-to-date) | Prefer task-relevant context and focused tests; reuse installed tool environments. Do not add caching to correctness gates without proving complete input coverage. |
 
-No preview metric, new orchestration layer or automatic platform detection was
-adopted. Native IDE discovery, cloud reachability, notification delivery and
+The kit uses no preview metric, orchestration layer or automatic platform
+detection from these sources. Native IDE discovery, cloud reachability, notification delivery and
 measured developer latency need separate observed evidence.
 
 ## Feedback and hygiene review, 2026-11-04
@@ -176,7 +262,6 @@ measured developer latency need separate observed evidence.
 Primary sources were fetched and checked on this date. Official documentation
 describes tool contracts; vendor engineering studies supply evidence in their
 reported environments, not independent certification of this repository.
-No dependency or host version was upgraded by this review.
 
 | Source | Applied constraint |
 | --- | --- |
@@ -193,9 +278,9 @@ define synthetic tasks and a results format; the cases are not observations.
 For behavior claims, record real runs in the named host and version, compare
 baseline and candidate under the same conditions, and report all attempts.
 The checker verifies record completeness only: it neither runs a model nor
-authenticates observations. No model run, benchmark, paid provider run, native
-IDE certification or hosted permission check was performed by consulting these
-sources.
+authenticates observations. Consulting these sources is not a model run,
+benchmark, paid provider run, native IDE certification or hosted permission
+check.
 
 ## Cleanup refresh, 2026-11-03
 
@@ -257,7 +342,8 @@ Conclusions are in the [development review](agentic-development-review.md).
 - Link-check replacements: [starlette.dev](https://starlette.dev/),
   [uvicorn.dev](https://uvicorn.dev/), [Postman schemas](https://schema.postman.com/).
 - [detect-secrets inline allowlisting](https://github.com/Yelp/detect-secrets/tree/v1.5.0#inline-allowlisting):
-  nine synthetic findings annotated; baseline and filters unchanged.
+  synthetic findings carry inline allowlist annotations instead of baseline or
+  filter changes.
 
 ## Prompt and structure grounding, 2026-10-26
 
@@ -299,13 +385,9 @@ Fetched independently of a private local comparison; nothing was copied.
 | [VS Code MCP](https://code.visualstudio.com/docs/agent-customization/mcp-servers) | Local servers can execute code; review trust, auth and tools |
 | [Claude settings](https://code.claude.com/docs/en/settings), [hooks](https://code.claude.com/docs/en/hooks) | Multiple permission scopes; hooks run with user permissions |
 
-The then-pinned APM 0.33.0 [compiler](https://github.com/microsoft/apm/blob/v0.33.0/src/apm_cli/compilation/agents_compiler.py)
-and [lock](https://github.com/microsoft/apm/blob/v0.33.0/src/apm_cli/install/locking.py)
-were inspected: with skill-tree exclusions, a disposable fullstack fixture kept
-all 53 skills and compiled in about 11 seconds (diagnostic only). Endpoints for
-all 11 integrations are linked from the
+Endpoints for all 11 integrations are linked from the
 [integration procedure](../packages/shared/.apm/skills/kit-editor/references/mcp.md);
-`REVIEWED_*` placeholders remain until consumer approval.
+`REVIEWED_*` placeholders stand in for consumer approval.
 
 For the current per-skill resource census, run
 `uv run --locked python -m scripts.checks.resources --json`.
@@ -320,7 +402,7 @@ APM and agent hosts:
 [manifest](https://microsoft.github.io/apm/reference/manifest-schema/) (virtual
 packages use `owner/repo/path#ref`),
 [audit](https://microsoft.github.io/apm/reference/cli/audit/),
-[0.35.1 policy discovery](https://github.com/microsoft/apm/blob/v0.35.1/src/apm_cli/policy/discovery.py),
+[0.39.4 policy discovery](https://github.com/microsoft/apm/blob/v0.39.4/src/apm_cli/policy/discovery.py),
 [VS Code instructions](https://code.visualstudio.com/docs/agent-customization/custom-instructions),
 [Claude memory](https://code.claude.com/docs/en/memory),
 [Agent Plugins](https://agent-plugins.org/),

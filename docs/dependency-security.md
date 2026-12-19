@@ -38,21 +38,20 @@ install a changed lock before auditing it. The default deterministic gate
 separately checks lock consistency with `uv lock --check`.
 
 The gate requires uv `>=0.12.0,<0.14` (`required-version` in `pyproject.toml`) for
-JSON reports and the selected preview-feature spelling. The command already
-existed, hidden, in uv 0.10.8 and became visible in CLI help in 0.10.12.
-uv 0.11.9 added adverse statuses, but status-only findings still exited zero and
-JSON output was unavailable until 0.11.15. A 0.11.9 floor is therefore insufficient
-for this JSON-based gate.
+JSON reports and the selected preview-feature spelling. In uv 0.10.8 the command
+is hidden; 0.10.12 lists it in CLI help. uv 0.11.9 reports adverse statuses but
+exits zero on status-only findings, and JSON output requires 0.11.15, so a
+0.11.9 floor is insufficient for this JSON-based gate.
 
 ## Synthetic secret-scan fixtures
 
 Deliberate negative-test inputs, environment-variable references, and
 documented local-development placeholders use the pinned scanner's explicit
-line annotations. This follows the existing fixture convention and keeps the
+line annotations. This follows the fixture convention and keeps the
 explanation with portable assets instead of requiring a checkout-specific
 baseline entry. Never replace an annotated fixture with live credentials.
 
-No detector or directory scan was disabled.
+No detector or directory scan is disabled.
 Unannotated values remain scanned. Review every new finding; do not bulk-update
 the baseline to make a hook pass. The hook deliberately rejects an unstaged
 baseline, and protected-branch checks remain enabled for commits.
@@ -118,9 +117,9 @@ filters, or if another package directly depends on the filters. It checks the
 locked Python dependency graph, not the contents of a built image. The exception
 expires on 2027-04-30 so the decision is rechecked. Copier is still scanned, the
 GPL metadata is not relabelled, and GPL licenses stay denied for everything
-else. Remove the exception when upstream replacement work in
+else. Remove the exception once the upstream replacement work in
 [copier-org/copier#2039](https://github.com/copier-org/copier/pull/2039)
-ships; it was still an open, unmerged draft when checked on 2026-11-16.
+is released in a Copier version; check its state before renewing the exception.
 
 ## License findings from dependency review
 
@@ -131,11 +130,11 @@ and redistribution with or without modification. Keep the notices and disclaimer
 in source and binary redistributions; the authors' views do not represent the
 copyright holders' official policies. Both license checks allow this variant.
 
-For APM CLI 0.35.1, [ScanCode's public-domain identifier](https://scancode-licensedb.aboutcode.org/public-domain.html)
+For APM CLI 0.39.4, [ScanCode's public-domain identifier](https://scancode-licensedb.aboutcode.org/public-domain.html)
 is not a license grant for the entire package. The release's
-[LICENSE-DOCS](https://github.com/microsoft/apm/blob/v0.35.1/LICENSE-DOCS) includes
+[LICENSE-DOCS](https://github.com/microsoft/apm/blob/v0.39.4/LICENSE-DOCS) includes
 a CC0 dedication **for the Creative Commons license text itself**. The
-[NOTICE](https://github.com/microsoft/apm/blob/v0.35.1/NOTICE) identifies APM
+[NOTICE](https://github.com/microsoft/apm/blob/v0.39.4/NOTICE) identifies APM
 software as Apache-2.0, general documentation as CC BY 4.0, and preserves
 third-party terms. Keep those notices and attribution if redistributing.
 Dependency review accepts that finding only for the reviewed version, manifest,
@@ -182,10 +181,10 @@ Release SBOM status:
   max-mode provenance attached to the image index; the GitHub variant also
   attests the digest. The Azure DevOps variant keeps the BuildKit attestations
   unsigned.
-- **Toolkit Python release**: the SBOM is deferred until a consumer, compliance
-  rule, or release-inventory system needs it. The toolkit ships no image and its
+- **Toolkit Python release**: no SBOM is generated; add one when a consumer,
+  compliance rule, or release-inventory system needs it. The toolkit ships no image and its
   dependency set is pinned in `uv.lock`, which remains the installation and
-  audit input. Existing build-provenance attestations remain independent.
+  audit input. Build-provenance attestations are independent of an SBOM.
 - **Opt-in recipe**: copy the kit-supply-chain `sbom.yml.template`: run
   `uv export --locked --no-default-groups --format cyclonedx1.5
   --preview-features sbom-export --output-file sbom/runtime.cdx.json`, then
@@ -200,7 +199,7 @@ subscription. The kit-containers `trivy_image_scan.py.template` remains an opt-i
 template that a consumer pins and adopts by its own policy.
 
 This is not an active image-scan or deployment-attestation gate: Defender must be
-enabled and its findings acted on, and deployments currently enforce image
+enabled and its findings acted on, and deployments enforce image
 digests rather than verifying attestation policy. SBOM inventory, vulnerability
 results and signed build provenance are different evidence. BuildKit's attached
 SBOM is not a separately signed SBOM predicate; GitHub attests the image digest.
@@ -267,7 +266,7 @@ with OSV-reported security fixes exempt, and auto-complete behind the CI build
 validation policy. Both leave major updates open for review. See the
 [starter guide](../packages/starter/README.md).
 
-uv's `uv audit` command is still classified as a preview feature by Astral, so the
+uv's `uv audit` command is classified as a preview feature by Astral, so the
 gate passes `--preview-features audit-command,json-output` explicitly and the
 `required-version` floor guards the behavior it relies on. The sync-time malware
 check remains outside the required gate.
@@ -297,8 +296,8 @@ unaudited dependency from merging.
 ## Residual risks
 
 - uv's project-status audit drops per-project lookup and status-deserialization
-  failures at trace level, including network and not-found errors. This behavior
-  is present in 0.11.9, the tested 0.12.5, and current upstream source. Such failures
+  failures at trace level, including network and not-found errors. The upstream
+  source of 0.11.9, 0.12.5 and the main branch shows this behavior. Such failures
   do not appear in the JSON report and cannot be distinguished from a clean
   status scan by this wrapper. Fully fail-closed status coverage needs an upstream
   strict/error-reporting mode or a separately approved control; parsing trace logs

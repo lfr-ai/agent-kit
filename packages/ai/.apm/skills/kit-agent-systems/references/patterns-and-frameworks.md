@@ -1,6 +1,6 @@
 # Patterns and framework selection
 
-Reviewed 2026-12-03.
+Routing and orchestration evidence reviewed 2026-12-18.
 
 ## Start with the simplest shape
 
@@ -16,22 +16,120 @@ measured simpler shape fails the evaluation.
 | Workflow: evaluator-optimizer | Code with a bounded loop | Clear critique criteria and measurable improvement | No reliable critic |
 | Single agent with tools | Model, within budgets | Open-ended steps over a small tool set | Tools have unbounded side effects |
 | Supervisor with workers (orchestrator-workers) | Supervisor model | Subtasks unknown in advance and separable by skill or context | One context could hold the whole task |
-| Hierarchical supervisors | Several levels of supervisors | Very large tool or domain sets that one supervisor cannot route | Almost always; depth multiplies cost and failure |
 | Handoffs | Current agent transfers control | Conversation moves between specialists, such as triage to billing | The caller needs one combined answer |
 
 Rules that hold for every shape:
 
-- One agent with a good tool set beats several agents with overlapping
-  roles. Split only when context or tool count measurably hurts quality.
-- Workers do not delegate; delegation depth is one unless a design review
-  approves more.
+- Compare against one agent before splitting work. Workers never delegate;
+  the manager owns verification and the final answer.
 - Parallel fan-out bounds concurrency and total cost before launch.
 - A handoff transfers explicit, validated state, not the whole transcript by
   default.
-- Durable pauses, resumption and human approval mid-run are orchestration
-  concerns; use existing `kit-langgraph` guidance or optional `kit-temporal`
-  when the consumer already uses those runtimes. They are not interchangeable
-  persistence formats.
+- Give [long-running execution](#long-running-execution) one owner for
+  progress, retries and cancellation. Do not stack retry loops.
+
+## Route a request
+
+FastAPI's `ai_agents=true` opts into an internal handler, not a public
+inference endpoint. It requires `ai_service=text`, `auth=entra-bearer` and
+`iac=none`. Leave agent clients uninitialized when disabled. When enabled,
+authorize the caller and bound the input before sending any data. Keep the
+Decision deployment, generation deployment, deadline and confidence
+threshold in trusted configuration. Start offline with fake clients.
+
+Use the [Microsoft-Decision-1.1 request](../assets/decision_request.json.template).
+Replace `example-router` with the configured deployment name and `state`
+with the minimum permitted request text. Keep `questions` under application
+control. The `kit-llm-client` provider guide owns the Decision protocol.
+The example's intended label is `fleet`, not an observed prediction.
+
+Validate the `choice` result before dispatch. Stop at `review` for an
+explicit review decision or low confidence (selected probability below the
+configured threshold). Reject malformed answers as protocol errors. Never
+use a confident prediction to bypass caller permissions or data policy.
+
+| Effective route | Execution after routing | Who finishes |
+| --- | --- | --- |
+| `direct` | One generation, no tools or workers | Generator |
+| `agent` | A manager chooses whether to use `word_count` or call read-only `summarize` or `review` as tools | Manager checks the observations and answers |
+| `fleet` | Code runs `summarize` and `review` in parallel on the same input, then joins both results | One synthesis call, no manager tool loop |
+| `review` | Stop for human review; no generated answer, tool call or specialist | Human, outside the run |
+
+The `review` **specialist** critiques the input; it cannot approve anything.
+The `review` **route** runs neither specialist. Enforce the
+[manager tool contract](tools-guardrails-and-evaluation.md#read-only-manager-tools)
+in code. Reserve the whole fan-out budget before launch. On a failed,
+missing or truncated branch, stop rather than synthesizing partial evidence.
+Count routing and every downstream call, including failures, in the run budget.
+
+In Microsoft Agent Framework for Python,
+[`as_tool()`](https://learn.microsoft.com/en-us/agent-framework/agents/tools/#using-an-agent-as-a-function-tool)
+exposes a specialist as a function tool. The manager retains control. Adapt
+the exposed schema to the local contract rather than passing through a
+model-written task. For a fixed fleet, use explicit fan-out and fan-in
+in code or a
+[workflow graph](https://learn.microsoft.com/en-us/agent-framework/concepts/workflows/).
+Neither pattern requires adopting a new framework.
+
+In the [OpenAI Agents SDK](https://openai.github.io/openai-agents-python/multi_agent/),
+use agents as tools when the manager must verify and combine results. A
+handoff changes who owns the answer. Apply authorization at each tool:
+[input and output guardrails](https://openai.github.io/openai-agents-python/guardrails/)
+on the first and last agents do not validate every intermediate call.
+
+### When extra agents earn their cost
+
+- [Towards a Science of Scaling Agent Systems](https://arxiv.org/abs/2512.08296)
+  reports gains on decomposable work but losses on sequential planning and
+  overhead on tool-heavy tasks. Compare both shapes on the same cases and
+  budget rather than assuming more workers help.
+- [Why Do Multi-Agent LLM Systems Fail?](https://arxiv.org/abs/2503.13657)
+  groups failures into system design, inter-agent misalignment and task
+  verification. Test the assignment, what each worker received and whether
+  the manager checked the result, not just the final prose.
+
+## Long-running execution
+
+Choose by what must survive a restart, not just by elapsed time.
+
+- **Single node:** Keep a bounded call in process if losing it is acceptable.
+  Provider background mode can outlive the request for one response. Check
+  storage terms with `kit-llm-client`; a response id is not a job checkpoint.
+- **Application orchestration:** Persist progress across steps, worker loss
+  or human waits. For an existing runtime, use `kit-langgraph` for graph
+  pauses or `kit-temporal` for durable external operations. Their checkpoints
+  and histories are not interchangeable. On Azure Functions, see Microsoft's
+  [durable agent guide](https://learn.microsoft.com/en-us/agent-framework/user-guide/agents/agent-types/durable-agent/create-durable-agent).
+- **Native coding sessions:** Resume repository work through the coding
+  host under its own controls. Neither the session nor its transcript is
+  an application worker, checkpoint or authorization to act.
+
+For [Microsoft Agent Framework checkpoints](https://learn.microsoft.com/en-us/agent-framework/user-guide/workflows/checkpoints)
+keep executor identities and graph topology stable. For
+[LangGraph interrupts](https://docs.langchain.com/oss/python/langgraph/interrupts),
+resume with the same thread id and expect the interrupted node to restart.
+Test recovery with an in-flight checkpoint, not just a fresh run. When an
+external action loses its acknowledgement, check the destination by a durable
+operation id before retrying; a checkpoint does not prove the action failed.
+
+### FastAPI job contract
+
+Check that the pinned starter supports `ai_jobs` before opting in.
+`ai_jobs=true` requires both [`ai_agents=true`](#route-a-request) and
+`data=postgresql`. Run a separate, finite worker that exits after bounded
+work, not a loop in the API process.
+[Azure Container Apps Jobs](https://learn.microsoft.com/en-us/azure/container-apps/jobs)
+can host the worker; the contract includes no generated infrastructure.
+
+1. Authorize submission, status and cancellation for the verified caller.
+   Accept a bounded, ordered list of read-only prompts. The model cannot
+   append steps or replace later prompts with its answers.
+2. Lease the next unfinished step in PostgreSQL. Invoke `AgentRunner.run`
+   once per step attempt. On `review`, record the halt for human handling;
+   do not retry the prompt or run later steps.
+3. Commit progress only under the current lease. After lease expiry, reject
+   stale writes and recover at the first uncommitted step. Apply the
+   [replay and approval rules](tools-guardrails-and-evaluation.md#replay-and-human-approval).
 
 ## Framework selection
 
@@ -79,8 +177,7 @@ Decision rules:
   DSPy modules express measured signatures. Never move access policy into a
   tracing callback or invent an abstraction solely to wrap a decorator.
 - Temporal Activities may invoke the existing LLM port or an existing graph;
-  document which layer owns retries and approvals. Durable replay is not
-  exactly-once billing or permission to replay irreversible tool actions.
+  keep Workflow code deterministic and record which layer owns approvals.
 
 ## Failure modes
 

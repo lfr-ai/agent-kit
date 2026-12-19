@@ -39,7 +39,7 @@ where to look; runtime evidence decides.
 9. **Fix at the cause, not the symptom.** Add a regression test at the hop
    that introduced the deviation, and, if the symptom site should have
    rejected the bad data, an assertion or validation there too.
-10. **Record the chain** in the [stage worksheet](../assets/templates/graph-stages-template.md)
+10. **Record the chain** in the [stage worksheet](../assets/templates/graph-stages.md.template)
     so the next person sees the path and the evidence.
 
 ## Patterns to check along a chain

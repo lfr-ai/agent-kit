@@ -178,7 +178,7 @@ class SupervisorModel(Protocol):
 
 
 class ToolGateway(Protocol):
-    """Allow-listed tool dispatcher, for example ``ToolRegistry``."""
+    """Allow-listed tool dispatcher, for example ``RegistryGateway``."""
 
     def run(
         self, *, name: str, arguments: Mapping[str, object], key: str
@@ -194,6 +194,52 @@ class ToolGateway(Protocol):
             Observation: Bounded result.
         """
         ...
+
+
+class RegistryResult(Protocol):
+    """Read-only view of a tool registry result."""
+
+    @property
+    def content(self) -> str:
+        """Bounded output, empty on failure."""
+        ...
+
+    @property
+    def error(self) -> StrEnum | None:
+        """Stable failure code, absent on success."""
+        ...
+
+
+class Registry(Protocol):
+    """Structural port satisfied by ``ToolRegistry`` in the companion template."""
+
+    def call(
+        self, *, name: str, arguments: Mapping[str, object], idempotency_key: str
+    ) -> RegistryResult:
+        """Validate and execute the proposed call with a stable key."""
+        ...
+
+
+@final
+@dataclass(frozen=True, kw_only=True, slots=True)
+class RegistryGateway:
+    """Adapt a registry without exposing its tools or approval hook to the model."""
+
+    registry: Registry
+
+    def run(
+        self, *, name: str, arguments: Mapping[str, object], key: str
+    ) -> Observation:
+        """Return the bounded result or stable error code for the proposed action."""
+        result = self.registry.call(
+            name=name, arguments=arguments, idempotency_key=key
+        )
+        error = result.error
+        return Observation(
+            action=CallTool(name=name, arguments=arguments),
+            ok=error is None,
+            content=result.content if error is None else error.value,
+        )
 
 
 type Worker = Callable[[str], str]
@@ -273,7 +319,7 @@ class Supervisor:
         seen: dict[Signature, int] = {}
         spent = 0
         for index in range(budget.max_steps):
-            if self._clock() - started > budget.deadline_seconds:
+            if self._clock() - started >= budget.deadline_seconds:
                 return RunResult(
                     outcome=Outcome.DEADLINE,
                     answer=None,
@@ -285,7 +331,8 @@ class Supervisor:
             signature = _describe(turn.action)
             seen[signature] = seen.get(signature, 0) + 1
             stop = self._stop_reason(
-                spent=spent, budget=budget, repeats=seen[signature]
+                spent=spent, budget=budget, repeats=seen[signature],
+                elapsed=self._clock() - started,
             )
             if stop is not None:
                 return RunResult(
@@ -322,7 +369,11 @@ class Supervisor:
         )
 
     @staticmethod
-    def _stop_reason(*, spent: int, budget: Budget, repeats: int) -> Outcome | None:
+    def _stop_reason(
+        *, spent: int, budget: Budget, repeats: int, elapsed: float
+    ) -> Outcome | None:
+        if elapsed >= budget.deadline_seconds:
+            return Outcome.DEADLINE
         if spent > budget.max_cost_micros:
             return Outcome.COST_BUDGET
         if repeats > budget.max_repeats:

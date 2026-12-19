@@ -19,7 +19,7 @@ wrong.
 | Revision starting point | [revision template](../assets/alembic_revision.py.template) |
 | Pytest suite | [migration tests](../assets/test_migrations.py.template) |
 | Review record | [checklist](../assets/migration-checklist.md.template) |
-| Raw SQL header | [SQL header](../assets/migration_header.template.sql) |
+| Raw SQL header | [SQL header](../assets/migration_header.sql.template) |
 | Static scan | [safety checker](../assets/check_migration_safety.py) |
 
 ## Acceptance gates

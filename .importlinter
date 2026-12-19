@@ -44,7 +44,7 @@ forbidden_modules =
 name = Runtime dependencies point inward
 type = layers
 layers =
-    platform_kit_runtime.composition | platform_kit_runtime.ai | platform_kit_runtime.identity | platform_kit_runtime.database | platform_kit_runtime.documents | platform_kit_runtime.logging | platform_kit_runtime.retrieval | platform_kit_runtime.telemetry | platform_kit_runtime.middleware
+    platform_kit_runtime.composition | platform_kit_runtime.agents | platform_kit_runtime.ai | platform_kit_runtime.identity | platform_kit_runtime.database | platform_kit_runtime.documents | platform_kit_runtime.logging | platform_kit_runtime.retrieval | platform_kit_runtime.telemetry | platform_kit_runtime.middleware
     platform_kit_runtime.presentation | platform_kit_runtime.infrastructure | platform_kit_runtime.config
     platform_kit_runtime.application
     platform_kit_runtime.core
@@ -73,6 +73,7 @@ source_modules =
     platform_kit_runtime.core
     platform_kit_runtime.application
 forbidden_modules =
+    aiohttp
     fastapi
     starlette
     pydantic

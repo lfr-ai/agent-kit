@@ -24,7 +24,7 @@ a password, client secret or access key.
 
 Create the runtime identity before the compositions that grant it access, and pass
 its resource ID to Container Apps as `existingIdentityResourceId`. Container Apps
-otherwise creates its own identity that nothing has authorized yet.
+otherwise creates its own identity, which the other compositions do not authorize.
 
 ## Data-plane roles
 
@@ -181,14 +181,15 @@ in its environment, can therefore:
   Contributor can add a federated credential that trusts another repository,
   branch or issuer.
 
-The condition does not exclude the identity's own principal ID. The starter no
-longer grants its deploy identity AcrPush: the registry grants push only to the
-separate image identity named by `imagePushPrincipalId`/`image_push_principal_id`.
-Starters generated before that change still grant the deploy identity AcrPush
-(`deployer()` in Bicep, the client configuration in Terraform), and a
-self-exclusion would deny that assignment. Once every consumer uses the image
-identity, the condition can add
-`@Request[Microsoft.Authorization/roleAssignments:PrincipalId] StringNotEquals <principal ID>`.
+The condition does not exclude the identity's own principal ID, so the deploy
+identity can assign itself any delegable role. The starter's registry grants push
+only to the separate image identity named by
+`imagePushPrincipalId`/`image_push_principal_id`, not to the deploy identity. A
+template that grants the deploy identity AcrPush (`deployer()` in Bicep, the
+client configuration in Terraform) depends on that self-assignment. To forbid
+self-assignment, add
+`@Request[Microsoft.Authorization/roleAssignments:PrincipalId] StringNotEquals <principal ID>`
+to the condition; such templates then fail to deploy.
 
 Bound the identity with controls it cannot change. Contributor excludes
 `Microsoft.Authorization/*/Write`, so it cannot create, change or exempt Azure
@@ -401,5 +402,4 @@ These are tenant or subscription concerns outside an application's templates:
   switching tools needs a reviewed import and state migration.
 - Role assignments can take several minutes to propagate. A first deployment
   whose app starts before its grants apply may need one restart.
-- Built-in role IDs are stable, but role names change; for example, Foundry User
-  was formerly Azure AI User.
+- Built-in role IDs are stable, but role names can change; reference roles by ID.

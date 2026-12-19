@@ -21,6 +21,8 @@ if TYPE_CHECKING:
 # APM lock entries owned by the consumer project use this scope and owner path.
 _PROJECT_SCOPE = "project"
 _ROOT_OWNER = "."
+# Lock formats the pinned APM reads; each keeps the same deployment row fields.
+_LEDGER_VERSIONS = ("1", "2", "3", "4")
 _NATIVE_PROMPT_SUFFIXES = {
     PurePosixPath(runtime.prompt_directory): runtime.prompt_suffix
     for runtime in NativeRuntime
@@ -121,7 +123,10 @@ def _ledger_deployments(
     if lock is None:
         return None
     value = lock.yaml_value
-    if not is_json_object(value) or value.get("lockfile_version") != "1":
+    if (
+        not is_json_object(value)
+        or value.get("lockfile_version") not in _LEDGER_VERSIONS
+    ):
         add_finding(
             findings, "provenance.delivery", "APM ledger is invalid", "apm.lock.yaml"
         )

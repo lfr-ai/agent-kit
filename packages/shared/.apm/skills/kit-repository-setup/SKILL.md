@@ -1,6 +1,6 @@
 ---
 name: kit-repository-setup
-description: Use when bootstrapping repository files, checks, community docs, bots or hooks.
+description: Use when setting up a repository or delivering a pull request.
 license: MIT
 ---
 
@@ -46,10 +46,14 @@ coordinate this procedure with editor setup and verification.
    OpenSSF Scorecard checks to the repository operator; applying them changes
    remote state and is an operator action. Release candidates follow the
    `kit-release` skill.
-8. Treat hosted review services (CodeRabbit, Codecov) as optional advisories;
+8. Give the operator the [pull-request delivery helper](assets/pr_delivery.py)
+   for commit, push, checks, supervised repair and squash merge, following the
+   [delivery reference](references/pull-request-delivery.md). Agents run only
+   the read-only `status` step; the shared tool guard denies the rest.
+9. Treat hosted review services (CodeRabbit, Codecov) as optional advisories;
    they never replace the local gate.
-9. Re-run the checker and the repository's declared gate; report which files
-   were added and which settings still need an operator.
+10. Re-run the checker and the repository's declared gate; report which files
+    were added and which settings still need an operator.
 
 ## Acceptance gates
 

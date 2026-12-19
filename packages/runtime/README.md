@@ -28,7 +28,7 @@ Azure keeps `max_completion_tokens`. No LiteLLM dependency or proxy resource
 is added. See [gateway configuration](docs/ai.md#optional-litellm-gateway).
 
 This is a stateless ChatClient-style interface over an LLM, not conversation
-storage or another framework; public `TextGenerator` types remain unchanged.
+storage or another framework.
 Job aliases have no vendor allowlist. Examples are non-exhaustive; additional
 models need reviewed proxy configuration and evaluation, not application-code
 changes. Azure OpenAI v1 does not serve Claude. A separately operated LiteLLM
@@ -65,7 +65,7 @@ Remove `APP_AI_API_KEY` entirely, including empty values; leave
 the credential. It never uses a default credential chain or Azure CLI login.
 The documented `https://<resource>.services.ai.azure.com/openai/v1/` endpoint is
 also supported. The adapter sends the deployment name to `/openai/v1/chat/completions`
-using bearer authentication, not the legacy Azure deployment/version route.
+using bearer authentication.
 The SDK requests a token before each attempt, retries included, within the
 bounded inference deadline.
 
@@ -78,7 +78,7 @@ requested before each request attempt, within that call's deadline, and sent to
 `disableLocalAuth=true`. Key-based Azure embeddings remain supported; see
 [Retrieval](docs/retrieval.md#embedding-authentication).
 
-Contract sources, reviewed 2026-11-13:
+Contract sources:
 [Microsoft v1 endpoint and scope](https://learn.microsoft.com/en-us/azure/ai-foundry/openai/api-version-lifecycle?view=foundry-classic),
 [OpenAI Python SDK](https://github.com/openai/openai-python),
 [async Azure token provider](https://learn.microsoft.com/en-us/python/api/azure-identity/azure.identity.aio?view=azure-python#azure-identity-aio-get-bearer-token-provider).
@@ -86,25 +86,8 @@ Offline transport and lifecycle tests are not live Azure certification.
 
 ## Redis Entra limitation
 
-Keyless Redis is **not implemented**. On 2026-11-24 the latest stable versions
-were `redis==8.2.0` and `redis-entraid==1.2.2`; this repository locks `redis==8.1.0`.
-The [official provider](https://github.com/redis/redis-py-entraid/blob/v1.2.2/redis_entraid/cred_provider.py)
-delegates async renewal to Redis but exposes no public cleanup method or factory
-option to disable recurring renewal safely.
-In `redis==8.1.0` the [async renewal implementation](https://github.com/redis/redis-py/blob/v8.1.0/redis/auth/token_manager.py#L347)
-does not retain its recurring timer for
-[`stop()`](https://github.com/redis/redis-py/blob/v8.1.0/redis/auth/token_manager.py#L208).
-An isolated offline experiment against 8.1.0 called public `start_async`, recorded
-its scheduled timer, called `stop()`, and failed the assertion that the timer was
-cancelled: `Official async token renewal remains scheduled after stop()`.
-`redis==8.2.0` [retains that timer](https://github.com/redis/redis-py/blob/v8.2.0/redis/auth/token_manager.py#L371)
-so `stop()` cancels it; the provider-level cleanup gap remains until a reviewed
-upgrade re-runs the experiment.
-The experiment is retained in absolute session scratch, not the product test suite,
-because this dependency feature has not been adopted. No production guard was
-skipped or weakened. There is no custom refresh loop or private-API workaround;
-do not wire the proposed Redis Entra settings until a reviewed public lifecycle
-supports shutdown. Existing key-based/local Redis behavior is unchanged.
+Redis-backed sessions and rate limits connect through a Redis URL. The runtime
+does not support Entra token authentication for Redis.
 
 ## Other opt-in features
 
@@ -113,6 +96,8 @@ their facade is imported:
 
 | Feature | Facade | Extra | Guide |
 | --- | --- | --- | --- |
+| Decision 1.1 routing, read-only manager tools and parallel specialists | `platform_kit_runtime.agents` | `ai` | [Bounded agents](docs/ai.md#bounded-agents) |
+| Ordered agent jobs with PostgreSQL checkpoints | `platform_kit_runtime.agents`, `platform_kit_runtime.database` | `ai`, `database` | [Resumable jobs](docs/ai.md#resumable-jobs) |
 | Request ID, security headers, access log, body limit and rate limit middleware | `platform_kit_runtime.middleware` | `ratelimit` for Redis counters | [HTTP middleware](docs/http-middleware.md) |
 | OpenTelemetry server and inference traces over OTLP (Langfuse, Azure Monitor) | `platform_kit_runtime.telemetry` | `telemetry` | [Telemetry](docs/telemetry.md) |
 | PostgreSQL engine, sessions and readiness | `platform_kit_runtime.database` | `database` | [Database](docs/database.md) |
@@ -264,10 +249,10 @@ Internal identity modules are grouped within their owning layers:
   upstream-status translation belongs here, not to the Graph adapter.
 - `presentation/identity/`: request guards, BFF routes and sanitized problems.
 
-Consumer imports remain the public facades: `platform_kit_runtime`,
+Consumer imports are the public facades: `platform_kit_runtime`,
 `.identity`, `.ai`, `.middleware`, `.telemetry`, `.database`, `.retrieval` and
 `.documents`. Internal module paths are not compatibility APIs.
-`infrastructure/azure_openai.py` remains a single adapter module; no one-file
+`infrastructure/azure_openai.py` is a single adapter module; no one-file
 feature package is needed. Infrastructure and presentation never import each
 other; neither core nor application imports SDKs or frameworks.
 
@@ -288,9 +273,9 @@ environment.
 For a no-installer artifact check, set `RUNTIME_TEST_WHEEL` to an already-built
 local wheel and run
 `tests/integration/runtime/test_identity_package.py::test_extracted_wheel_without_installer`.
-It extracts the pure-Python wheel into a temporary directory, retains the
-existing isolated metadata/health/facade assertions, imports every relocated
+It extracts the pure-Python wheel into a temporary directory, runs the
+isolated metadata/health/facade assertions, imports every
 adapter, and enters the BFF lifespan with network connections blocked.
 This checks the wheel's installed layout without exercising an installer or
-altering the workspace environment. The two original installer-based tests
-remain available for workflows that permit installation.
+altering the workspace environment. The installer-based tests
+cover workflows that permit installation.

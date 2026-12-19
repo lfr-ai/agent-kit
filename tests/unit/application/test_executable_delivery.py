@@ -12,6 +12,12 @@ from agent_kit.application.catalog import (
     CompositionError,
     CompositionIssue,
 )
+from agent_kit.core.executables import (
+    BASH_HOOK_LAUNCHER as _BASH_LAUNCHER,
+)
+from agent_kit.core.executables import (
+    POWERSHELL_HOOK_LAUNCHER as _POWERSHELL_LAUNCHER,
+)
 from agent_kit.infrastructure.catalog import FileCatalogAdapter
 
 if TYPE_CHECKING:
@@ -33,8 +39,8 @@ _BROWSER = {
 }
 _HOOK_ENTRY = {
     "type": "command",
-    "bash": "python3 ./scripts/guard.py",
-    "powershell": "python ./scripts/guard.py",
+    "bash": f"{_BASH_LAUNCHER}./scripts/guard.sh",
+    "powershell": f"{_POWERSHELL_LAUNCHER}./scripts/guard.ps1",
     "timeoutSec": 10,
 }
 
@@ -57,7 +63,8 @@ def _ship_hook(root: Path, registration: Mapping[str, object] | None = None) -> 
     (hooks / "scripts").mkdir(parents=True)
     content = _hook() if registration is None else registration
     (hooks / "guard.json").write_text(json.dumps(content), encoding="utf-8")
-    (hooks / "scripts/guard.py").write_text("print('guard')\n", encoding="utf-8")
+    for name in ("guard.sh", "guard.ps1", "guard.py"):
+        (hooks / "scripts" / name).write_text("print('guard')\n", encoding="utf-8")
     manifest = json.loads((bundle / "apm.yml").read_text(encoding="utf-8"))
     manifest["includes"] = [*manifest["includes"], ".apm/hooks/"]
     (bundle / "apm.yml").write_text(json.dumps(manifest), encoding="utf-8")
@@ -117,14 +124,14 @@ def test_executables_stay_empty(source_root: Path) -> None:
 
 
 def test_hook_may_only_run_a_bundled_script(source_root: Path) -> None:
-    _ship_hook(source_root, _hook(bash="python3 ./scripts/missing.py"))
+    _ship_hook(source_root, _hook(bash=f"{_BASH_LAUNCHER}./scripts/missing.sh"))
 
     assert "hooks.registration" in _codes(source_root)
 
 
-def test_hook_scripts_must_be_python_or_policy(source_root: Path) -> None:
+def test_hook_scripts_must_be_launchers_python_or_policy(source_root: Path) -> None:
     hooks = _ship_hook(source_root)
-    (hooks / "scripts/run.sh").write_text("id\n", encoding="utf-8")
+    (hooks / "scripts/run.cmd").write_text("id\n", encoding="utf-8")
 
     assert "hooks.script" in _codes(source_root)
 

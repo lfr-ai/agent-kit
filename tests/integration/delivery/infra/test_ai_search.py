@@ -165,8 +165,7 @@ def test_bicep_format_lint_and_examples(relocated: Path) -> None:
     iac.build_examples(folder, _run)
 
 
-def test_bicep_search_service_and_roles(relocated: Path) -> None:
-    template = json.loads(iac.build_bicep(relocated / "bicep", _run))
+def _assert_bicep_search_service_and_roles(template: dict) -> None:
     resources = template["resources"]
     assert set(resources) == {
         "search",
@@ -218,8 +217,11 @@ def test_bicep_search_service_and_roles(relocated: Path) -> None:
         assert "roleDefinitions" in assignment["properties"]["roleDefinitionId"]
 
 
-def test_bicep_network_operations_and_contract(relocated: Path) -> None:
+def test_compiled_bicep_preserves_search_service_and_network_contract(
+    relocated: Path,
+) -> None:
     template = json.loads(iac.build_bicep(relocated / "bicep", _run))
+    _assert_bicep_search_service_and_roles(template)
     resources = template["resources"]
     guards.assert_endpoint_group(resources["endpoint"], "searchService")
     guards.assert_optional_endpoint(resources)

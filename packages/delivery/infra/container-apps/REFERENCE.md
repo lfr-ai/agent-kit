@@ -119,9 +119,7 @@ and a VNet can link to only one zone with the same name. Link names are
 UUIDv5 (`uuidv5`, namespace `11fb06fb-712d-4ddd-98c7-e71bbd588830`) in
 Terraform, so both tools produce the same names; the tests prove the Bicep
 `guid()` value offline. The zone lock is named `foundation-protection` like the
-other module locks; an existing zone lock named `deletion-protection` from an
-earlier revision is not renamed by Bicep incremental deployments (see
-[rollback](#rollback)).
+other module locks.
 
 **`publicNetworkAccess` semantics.** An internal VIP accepts only `Disabled`, a
 private endpoint needs `Disabled`, and an internal environment cannot be
@@ -175,8 +173,7 @@ then used and only an ID token is returned, which needs **ID tokens** enabled
 on the app registration. No secret exists to leak, rotate or expire. Microsoft
 discourages implicit grant where other flows are viable. Here it only signs
 users in; the app cannot get access or refresh tokens for downstream APIs from
-the token store. Revisit when Container Apps documents a managed-identity
-client assertion. Operators must not add a client secret outside this source.
+the token store. Operators must not add a client secret outside this source.
 
 Operator steps stay outside the pipeline and need Entra application write
 access, not the deployment identity's Azure RBAC:
@@ -225,7 +222,7 @@ unauthenticated, non-sensitive endpoints.
   allowed to remove locks. Terraform destroy removes its locks first; these are
   not `prevent_destroy`. Operator policy/approvals must deny unreviewed destroy,
   replacement and lock removal. Bicep incremental deployment does not remove
-  old resources/locks simply because declarations or conditions disappear.
+  resources/locks whose declarations or conditions disappear.
 - Ingress, public or private, is not authentication, WAF or application
   authorization; custom-domain TLS is only the opt-in managed certificate. The private endpoint limits who can reach the
   environment; zone links, network rules, any edge/WAF and resource-provider
@@ -246,16 +243,13 @@ The telemetry inputs only add environment variables (see the
 [README](README.md#telemetry-opt-in)); the app's own OpenTelemetry SDK exports.
 Omitting both inputs adds no telemetry variables. A supplied
 `existingIdentityResourceId` independently adds its client ID as `AZURE_CLIENT_ID`
-for Azure SDK authentication. Upgrading a caller that supplied that identity
-without Application Insights therefore creates a new revision to add the
-selector. Changing any emitted environment value also creates a revision.
+for Azure SDK authentication, with or without Application Insights. Changing
+any emitted environment value creates a new revision.
 
 Nonsecret `environmentVariables` and Key Vault `secretReferences` are merged with
 these module-owned variables, not used to override them. The five telemetry names
-and the identity selector are reserved even before enabling export. This
-deliberately tightens validation
-for callers that previously used a telemetry name as a secret destination while
-telemetry was disabled; migrate to the module's telemetry inputs before upgrading.
+and the identity selector are reserved even while export is disabled; supply
+telemetry through the module's telemetry inputs.
 The credential-override names `AZURE_CLIENT_SECRET`,
 `AZURE_CLIENT_CERTIFICATE_PATH` and `AZURE_FEDERATED_TOKEN_FILE` are reserved as
 well: `DefaultAzureCredential` tries the environment credential before managed
@@ -264,9 +258,8 @@ Plain map entries and secret-reference destinations cannot collide, including
 case variants within either input or across both. Reserved-name and
 credential-slot checks also ignore case; accepted names retain their casing.
 This rejects ambiguities in applications with case-insensitive settings without
-rejecting single lowercase nonsecret names. The new
-empty map default preserves the empty container environment when no existing
-identity or telemetry is supplied.
+rejecting single lowercase nonsecret names. The empty map default yields an
+empty container environment when no existing identity or telemetry is supplied.
 Azure otherwise uses the last occurrence of a duplicate environment name; this
 module rejects that ambiguity.
 
@@ -293,14 +286,13 @@ module rejects that ambiguity.
 
 **Why not the managed OpenTelemetry agent.** The environment-level
 `appInsightsConfiguration`/`openTelemetryConfiguration` agent first appears in
-the stable `Microsoft.App` 2026-07-01 API; the 2025-07-01 API used here does not have it, and Microsoft's examples still
+the stable `Microsoft.App` 2026-07-01 API; the 2025-07-01 API used here does not have it, and Microsoft's examples
 use preview API versions. Independent of API status, its documented
 limitations conflict with this toolkit: the Application Insights destination
 requires local authentication (test and prod disable it), the agent exports
 over gRPC only (Langfuse accepts OTLP over HTTP only), credential headers must
 be written into the template because Key Vault is not supported, and it runs as
-one non-scalable replica per environment. Revisit when those limitations are
-lifted.
+one non-scalable replica per environment.
 
 ## Langfuse
 
@@ -315,7 +307,7 @@ data), ClickHouse (traces, observations and scores), Redis or Valkey (cache
 and queue) and Azure Blob Storage (events and attachments).
 Langfuse positions Docker Compose for local use and testing only. Its official
 Azure self-hosting architecture requires Kubernetes, which this toolkit does
-not currently provide or enable. That deployment is intentionally excluded,
+not provide or enable. That deployment is intentionally excluded,
 not an alternative generated target. Running the same dependencies on Container
 Apps would leave ClickHouse durability, upgrades, backups and UTC time-zone
 requirements to the consumer, without the vendor's tested deployment.
@@ -364,7 +356,7 @@ group shape with public access disabled, and rejection of production without
 an endpoint and of zones for another region or service, staging policy, extra
 internal DNS links, compute and retention inputs, both custom-domain phases and
 the `publicNetworkAccess` and custom-domain rejections, and the credential-override
-reservation (38 mocked runs). Syntax validation is
+reservation. Syntax validation is
 not a substitute for the operator gates above.
 
 Full Terraform resource validation/mock plans additionally require an
@@ -392,12 +384,11 @@ the telemetry inputs removes their environment variables in a new revision;
 telemetry already exported stays at its destination. Locks may
 block replacements; removing them is a separately approved operator action.
 
-For an existing Bicep deployment, inspect the previous compiled identity lock
-before upgrading. Bicep 0.39.26 omitted the scope for `scope: identity!`, turning
-the intended identity lock into a resource-group lock. The direct resource
-reference avoids that compiler behavior; tests require an emitted scope on
-every lock. An incremental deployment does not remove a previously deployed
-group lock. Its removal requires a separate, reviewed operator action.
+Each lock uses a direct resource reference as its scope, and tests require an
+emitted scope on every lock: Bicep 0.39.26 emits no scope for
+`scope: identity!`, which turns an identity lock into a resource-group lock. An
+incremental deployment never removes an existing resource-group lock; its
+removal requires a separate, reviewed operator action.
 
 Never switch Bicep/Terraform ownership by simply applying the other source:
 review import/state migration and existing resource names first. Deleted log
@@ -409,15 +400,10 @@ incremental Bicep deployment leaves it, still enforcing sign-in; disable it with
 `az containerapp auth update --enabled false` as a reviewed step. Redirect URIs and
 ID-token settings on the app registration are Entra state outside this source.
 
-Changes from this revision:
+Input changes have these limits:
 
-- Staging now requires zones, two replicas and a private topology. Existing
-  staging deployments that were public must keep the previous source revision
-  or migrate deliberately; zone and internal-mode changes replace the environment.
-- The internal DNS zone lock was renamed from `deletion-protection` to
-  `foundation-protection`. Terraform replaces the lock; Bicep incremental
-  deployments add the new lock and leave the old one, which an operator removes
-  after review.
+- Staging requires zones, two replicas and a private topology. Zone and
+  internal-mode changes replace the environment.
 - Reverting `cpu`, `memory` or `logRetentionDays` is an in-place update; logs
   older than a shortened retention are deleted and cannot be restored.
 - Removing `linkedVirtualNetworkIds` entries deletes the links in Terraform but
@@ -438,13 +424,6 @@ Private endpoint changes have their own limits:
   production `CanNotDelete` lock may block deleting connections.
 
 ## Verified official sources
-
-Researched 2026-11-05. Latest releases observed were
-[Bicep 0.48.1](https://github.com/Azure/bicep/releases/tag/v0.48.1),
-[Terraform 1.17.1](https://github.com/hashicorp/terraform/releases/tag/v1.17.1),
-[AzureRM 5.12.0](https://github.com/hashicorp/terraform-provider-azurerm/releases/tag/v5.12.0)
-and [AzAPI 2.13.0](https://github.com/Azure/terraform-provider-azapi/releases/tag/v2.13.0).
-Existing native compilers were retained, not upgraded.
 
 - [Container Apps ARM schema](https://learn.microsoft.com/en-us/azure/templates/microsoft.app/2025-07-01/containerapps)
   and [environment schema](https://learn.microsoft.com/en-us/azure/templates/microsoft.app/2025-07-01/managedenvironments).
@@ -467,7 +446,7 @@ Existing native compilers were retained, not upgraded.
   and [networking: virtual IP and public network access](https://learn.microsoft.com/en-us/azure/container-apps/networking).
 - [Bicep fail guards](https://learn.microsoft.com/en-us/azure/azure-resource-manager/bicep/bicep-functions-flow-control)
   and [Terraform mock tests](https://developer.hashicorp.com/terraform/language/tests/mocking).
-- Telemetry, checked while adding the telemetry inputs:
+- Telemetry:
   [managed OpenTelemetry agent and its limitations](https://learn.microsoft.com/en-us/azure/container-apps/opentelemetry-agents),
   the [stable 2026-07-01 Container Apps REST spec](https://github.com/Azure/azure-rest-api-specs/blob/main/specification/app/resource-manager/Microsoft.App/ContainerApps/stable/2026-07-01/openapi.json)
   (first stable version with `openTelemetryConfiguration`),
@@ -477,14 +456,14 @@ Existing native compilers were retained, not upgraded.
   and [OTLP exporter configuration](https://opentelemetry.io/docs/specs/otel/protocol/exporter/).
 - [AzAPI resource schema](https://github.com/Azure/terraform-provider-azapi/blob/v2.13.0/docs/resources/resource.md)
   and [provider settings](https://github.com/Azure/terraform-provider-azapi/blob/v2.13.0/docs/index.md).
-- Private access, checked 2026-11-12 while adding `privateEndpoint`:
+- Private access (`privateEndpoint`):
   [private endpoint tutorial](https://learn.microsoft.com/en-us/azure/container-apps/how-to-use-private-endpoint),
   [Private Link tutorial for an operator-owned edge](https://learn.microsoft.com/en-us/azure/container-apps/how-to-integrate-with-azure-front-door),
   [public network access and virtual IP](https://learn.microsoft.com/en-us/azure/container-apps/networking),
   [private DNS zone names](https://learn.microsoft.com/en-us/azure/private-link/private-endpoint-dns),
   [private endpoint schema](https://learn.microsoft.com/en-us/azure/templates/microsoft.network/2025-01-01/privateendpoints)
   and [DNS zone group schema](https://learn.microsoft.com/en-us/azure/templates/microsoft.network/2025-01-01/privateendpoints/privatednszonegroups).
-- Entra authentication, checked 2026-11-12 while adding `authentication`:
+- Entra authentication (`authentication`):
   [Container Apps authentication](https://learn.microsoft.com/en-us/azure/container-apps/authentication),
   [Container Apps Microsoft Entra provider](https://learn.microsoft.com/en-us/azure/container-apps/authentication-entra)
   (callback path, issuer, ID tokens and implicit flow without a client secret),
@@ -495,6 +474,6 @@ Existing native compilers were retained, not upgraded.
   and [az ad app update](https://learn.microsoft.com/en-us/cli/azure/ad/app#az-ad-app-update).
 - [AVM Terraform 0.9.0](https://registry.terraform.io/modules/Azure/avm-res-app-containerapp/azurerm/0.9.0)
   adds `random` and `modtm`; not needed here.
-  [AVM Bicep released tags](https://mcr.microsoft.com/v2/bicep/avm/res/app/container-app/tags/list)
-  reached 0.23.0; its wider surface/restoration did not simplify this small
-  composition. Native resources share the documented ARM schemas.
+  The [AVM Bicep module](https://mcr.microsoft.com/v2/bicep/avm/res/app/container-app/tags/list)
+  has a wider surface and needs module restore, which does not simplify this
+  small composition. Native resources share the documented ARM schemas.

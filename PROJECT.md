@@ -6,8 +6,8 @@
   and do not need an Agent Kit Python package or executable.
 - Toolkit version: 0.1.0, pre-release adoption baseline.
 - Package manager: uv; commit `uv.lock`. Task owns local and CI gates.
-- Python: 3.13 baseline. Maintainer APM CLI: `apm-cli==0.35.1` in the dev group.
-- Agent Kit's own CLI is retired. The internal
+- Python: 3.13 baseline. Maintainer APM CLI: `apm-cli==0.39.4` in the dev group.
+- Agent Kit has no command-line entry point of its own. The internal
   [APM adapter](src/agent_kit/infrastructure/apm.py) invokes Microsoft's
   external `apm` executable for maintainer policy and audit checks; it is not
   an Agent Kit command-line entry point.
@@ -35,14 +35,15 @@ Development loop, cheapest first:
 | --- | --- | --- |
 | Each agent edit | Ruff and convention checks on the edited file (bounded, advisory) | Claude/Copilot edit hook |
 | While iterating | One test file or node | `task test -- <path>` |
-| Before committing | Format and lint fixes, ty, import contracts, unit and property tests not marked `slow` | `task check` |
+| Before committing | Format and lint fixes, ty, import contracts, `unit` and `property` tests not marked `slow` | `task check` |
 | Operator `git commit` | File-scoped hygiene, secrets, Ruff, commit message | pre-commit hooks |
 | Operator `git push` | Nothing locally; CI runs every gate | none |
-| Before handoff and in CI | Lock check, every static gate, every test tier including `slow`, coverage | `task verify` |
+| Operator before review, and in CI | Lock check, every static gate, every test tier including `guards`, `integration` and `slow`, coverage | `task verify` |
 
 - `task check`: the fast inner loop; it may rewrite formatting and skips
-  integration tests and the `slow` repository guards that copy the whole
-  catalog. Like Git hooks, it runs `uv run --locked --no-sync` and never
+  integration tests, the repository-contract `guards` tier and `slow` tests.
+  Append the guard file that covers a touched path
+  (`task check -- tests/guards/test_context_budget.py`). Like Git hooks, it runs `uv run --locked --no-sync` and never
   installs, so run `task bootstrap` after pulling a `uv.lock` change.
 - `task verify`: runs `uv lock --check` first, then the read-only static gates
   in parallel with a pass/fail and timing summary, then tests only after every
@@ -74,8 +75,9 @@ Development loop, cheapest first:
   bootstrap also registers it in the user environment for future processes;
   `task checkout:register` repeats that step after moving the clone.
   Fully restart VS Code and terminals to inherit the persisted value.
-- `task bootstrap:azure -- <explicit arguments>` is separate and offline by
-  default. It neither installs tools nor discovers the current Azure account.
+- Azure identity setup is a one-off command, not a Task target:
+  `uv run --locked --no-sync python packages/delivery/scripts/bootstrap_azure.py <explicit arguments>`.
+  It is separate and offline by default. It neither installs tools nor discovers the current Azure account.
   Only an operator's `--apply` permits bounded cloud changes after verifying the
   supplied tenant/subscription. See [Azure bootstrap](packages/delivery/docs/bootstrap.md).
   It grants Reader, not workload deployment or state-backend permissions.
@@ -91,7 +93,7 @@ Development loop, cheapest first:
   all-file hooks after every edit or concurrently in one checkout.
 - Generated applications have a separate cloud-free local workflow; see
   [the starter](packages/starter/README.md#fast-local-path).
-- `task test:matrix` runs the locked tox Python 3.13/3.14 and coverage
+- `uv run --locked --no-sync tox` runs the locked tox Python 3.13/3.14 and coverage
   environments sequentially; use `-- -e unit` for one environment. Do not run
   it concurrently with `task verify`, which writes the same coverage reports.
 - Tool configuration lives in its own file: [ruff.toml](ruff.toml), [ty.toml](ty.toml),
@@ -102,11 +104,13 @@ Development loop, cheapest first:
   [package.json](package.json) with [bun.lock](bun.lock) and
   [bunfig.toml](bunfig.toml) (locked JavaScript tooling), and
   [.secrets.baseline](.secrets.baseline) (detect-secrets).
-- `task precommit`: pre-commit-stage hooks on all files (requires a git repository
-  and Node.js for upstream Node hooks). Duplication runs in CI; locally:
-  `bun run --bun jscpd -c .jscpd.json .`.
-- `task commit`: Conventional Commits; `uv run --locked cz bump --dry-run --yes`
-  previews the next version without changing files.
+- `uv run --locked --no-sync pre-commit run --all-files`: pre-commit-stage hooks
+  on all files (requires a git repository and Node.js for upstream Node hooks).
+  Duplication runs in CI; locally: `bun run --bun jscpd -c .jscpd.json .`.
+- Conventional Commits: `task pr` asks for a message when `--message` is absent,
+  and the `commit-msg` hook runs `cz check` on a plain `git commit`;
+  `task version:preview` previews the next version and changelog without
+  changing files.
 - Versioning, release builds and operator publication (`task version:preview`,
   `task version:prepare`, `task release:build`, `task release:publish`): see
   [releasing](docs/releasing.md#prepare-a-reviewed-version).
@@ -129,7 +133,8 @@ Development loop, cheapest first:
   resolves its pinned source-package closure and owns installation, compilation,
   lockfiles, and installed-file audits.
   See the [consumer walkthrough](docs/setup-completeness.md).
-- `task format`: explicit authoring formatter; never part of the read-only audit.
+- `task check` is the only target that rewrites formatting; `task verify -- lint`,
+  `-- format` and `-- types` run single read-only gates.
 - `task verify -- governance`: community, ownership consistency, and workflow safety.
 - `uv run --locked python -m scripts.checks.governance --publication`: enforce
   personal ownership/private-contact consistency.
@@ -139,7 +144,7 @@ Development loop, cheapest first:
 - `uv run --locked python -m scripts.checks.resources --json`: linked per-skill reference/asset/script census;
   structural resource depth, not semantic or live-runtime certification.
 - `uv run --locked python .agents/guard/verify_agent_config.py`: relocation-safe
-  facade for configuration-only gates; `task verify` already includes these checks.
+  facade for configuration-only gates; `task verify` includes these checks.
 - [VS Code setup](docs/editor.md): workspace-local editor, interpreter, task,
   debugging and customization contracts; no user-global settings are installed.
 - Hosted review templates are [.codecov.yml](.codecov.yml) and

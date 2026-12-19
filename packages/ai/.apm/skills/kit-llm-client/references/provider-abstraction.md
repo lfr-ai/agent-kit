@@ -32,7 +32,42 @@ models; training is optional. A client adapter alone is not an LLMOps system.
 Keep deployment names and application aliases distinct from the underlying
 model ID/version, and verify all three before claiming availability.
 
-## The contract
+## Typed decisions
+
+[Microsoft-Decision-1.1](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/how-to/use-foundry-models-microsoft-decision)
+returns typed answers, not prose, rationales or tool calls. Use a separate
+decision port, not `ChatClient`. Generate a summary or explanation only
+in a separate, permitted generation step.
+
+| Question | Define in `questions` | Interpret the answer |
+| --- | --- | --- |
+| `choice` | Fixed criteria keyed by label, e.g. a route | One label and probabilities for all options. Use the selected label's probability for abstention. |
+| `noul` | A yes/no question, e.g. "Does this require an external action?" with optional true/false criteria | Probability of true in `[0, 1]`. Tune a flagging threshold on labeled cases. Never use it as authorization. |
+| `score` | Criteria ordered low to high, e.g. minor, moderate, major | Probabilities per level and their weighted mean of zero-based indices (here `0` to `2`). Rank by the score; it is not confidence. |
+
+1. Start with the synthetic `decision_request.json.template` in
+   `kit-agent-systems`. That router uses **only** `choice`; `noul` and
+   `score` are alternatives for other tasks. Pin the question name, type,
+   instructions and criteria together. Supply only approved text or JSON
+   as `state`; never let it set questions, endpoint or deployment.
+2. For an authorized deployment, POST JSON to the configured HTTPS Foundry
+   resource endpoint plus `/providers/microsoft/v1/systemone`, not
+   `/openai/v1/`. Set `model` to the **deployment name**, not the catalog
+   id. Prefer Microsoft Entra authentication in the adapter. Keep credentials
+   out of the body and logs. Bound state size, question count, response
+   bytes, spend and time.
+3. Map `answers` by question name, not position. For `answers.route`,
+   require a known label and finite probabilities in `[0, 1]` for exactly
+   the allowed options. Reject missing answers, wrong types and invalid
+   ranges as protocol errors before dispatch. Do not repair with a chat call.
+   Record usage and the returned model separately from the requested
+   deployment; they need not share a name.
+4. Test invalid responses and threshold boundaries with fakes. Tune on
+   representative labels with `kit-llm-evaluation`; vary option order and
+   wording. A well-formed probability is neither proof of safety nor a
+   guarantee of calibration.
+
+## The chat contract
 
 [core.py.template](../assets/core.py.template) defines:
 
@@ -95,8 +130,8 @@ rejecting credentials, queries, fragments and malformed ports. The gateway
 skill's `gateway_client.py.template` settings instead produce a `/v1` base URL.
 For a gateway, construct `AsyncOpenAI` directly from its validated settings and
 inject `client.chat.completions.create` into `AzureOpenAIChatClient`, with
-deployment names mapped to gateway aliases. The historical class name is
-retained for compatibility: its injected operation is not Azure-URL-specific.
+deployment names mapped to gateway aliases. The class name does not restrict
+URLs: its injected operation is not Azure-URL-specific.
 Parsing, refusals and typed errors have one implementation. Do not pass that
 `/v1` URL to the portable Azure factory. The runtime facade has a separate,
 explicit `gateway/<job-alias>` mode: supply its virtual key and a full HTTPS

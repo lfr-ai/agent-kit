@@ -1,10 +1,21 @@
 """Validate this repository's explicit native adapter contract."""
 
+from __future__ import annotations
+
+from itertools import product
 import json
 from pathlib import Path
+import runpy
 import sys
+from typing import TYPE_CHECKING
+
+from jinja2 import StrictUndefined, TemplateError
+from jinja2.sandbox import SandboxedEnvironment
 
 from scripts.edit_feedback import CLAUDE_EDIT_TOOLS, COPILOT_EDIT_TOOLS
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 _ROOT = Path(__file__).resolve().parent.parent.parent
 _COMMAND = "uv run --locked --no-sync python scripts/session_context.py"
@@ -12,28 +23,52 @@ _COMMAND = "uv run --locked --no-sync python scripts/session_context.py"
 _FEEDBACK_COMMAND = "uv run --locked --no-sync python -m scripts.edit_feedback"
 # The answer guard returns a turn whose final message lacks the full answer.
 _ANSWER_COMMAND = "uv run --locked --no-sync python -m scripts.answer_guard"
+_ANSWER_GUARD = "scripts/answer_guard.py"
 # The repository declares no APM packages, so it registers the shared git guard
 # itself; the launcher reads either host's payload and fails closed.
 _GIT_GUARD = "packages/shared/.apm/hooks/scripts/git_guard.py"
-# Every tool call pays this startup, so the stdlib-only guard runs on the project
-# interpreter directly; `uv run` adds seconds per call on synced or slow disks.
-# The `uv run` fallback keeps a fresh clone without .venv from blocking every call.
+# Blocking Copilot hooks deny the call when their launcher fails, so stdlib-only
+# guards run on the project interpreter directly: no lock check, no environment
+# sync and no seconds of `uv run` startup on synced or slow disks. The isolated
+# `uv run` fallback keeps a fresh clone without .venv from blocking every call.
 _GUARD_FALLBACK = "uv run --no-project --offline --no-config python -I"
-_GIT_GUARD_BASH = (
-    f"if [ -x .venv/bin/python ]; then .venv/bin/python -I {_GIT_GUARD}; "
-    f"else {_GUARD_FALLBACK} {_GIT_GUARD}; fi"
-)
-_GIT_GUARD_POWERSHELL = (
-    "if (Test-Path .venv/Scripts/python.exe) "
-    f"{{ .venv/Scripts/python.exe -I {_GIT_GUARD} }} "
-    f"else {{ {_GUARD_FALLBACK} {_GIT_GUARD} }}"
-)
+
+
+def _bash_launcher(script: str) -> str:
+    """Return the POSIX shell launcher for a stdlib-only blocking hook script."""
+    return (
+        f"if [ -x .venv/bin/python ]; then .venv/bin/python -I {script}; "
+        f"else {_GUARD_FALLBACK} {script}; fi"
+    )
+
+
+def _powershell_launcher(script: str) -> str:
+    """Return the PowerShell launcher for a stdlib-only blocking hook script."""
+    return (
+        "if (Test-Path .venv/Scripts/python.exe) "
+        f"{{ .venv/Scripts/python.exe -I {script} }} "
+        f"else {{ {_GUARD_FALLBACK} {script} }}"
+    )
+
+
+_GIT_GUARD_BASH = _bash_launcher(_GIT_GUARD)
+_GIT_GUARD_POWERSHELL = _powershell_launcher(_GIT_GUARD)
+_ANSWER_GUARD_BASH = _bash_launcher(f"{_ANSWER_GUARD} copilot")
+_ANSWER_GUARD_POWERSHELL = _powershell_launcher(f"{_ANSWER_GUARD} copilot")
 # A blocking Claude hook must not depend on the session's working directory.
 _CLAUDE_GIT_GUARD_COMMAND = (
     'py="$CLAUDE_PROJECT_DIR/.venv/Scripts/python.exe"; '
     '[ -x "$py" ] || py="$CLAUDE_PROJECT_DIR/.venv/bin/python"; '
     f'if [ -x "$py" ]; then "$py" -I "$CLAUDE_PROJECT_DIR/{_GIT_GUARD}"; '
     f'else {_GUARD_FALLBACK} "$CLAUDE_PROJECT_DIR/{_GIT_GUARD}"; fi'
+)
+# The Copilot harness also runs repository Claude hooks and copies a command-only
+# entry into its PowerShell slot on Windows, where the bash text cannot parse and
+# every tool call is denied as "hook errored".
+_CLAUDE_GIT_GUARD_POWERSHELL = (
+    '$py = "$env:CLAUDE_PROJECT_DIR/.venv/Scripts/python.exe"; '
+    f'if (Test-Path $py) {{ & $py -I "$env:CLAUDE_PROJECT_DIR/{_GIT_GUARD}" }} '
+    f'else {{ {_GUARD_FALLBACK} "$env:CLAUDE_PROJECT_DIR/{_GIT_GUARD}" }}'
 )
 # Autonomous Copilot modes render only this tool's summary as the final message.
 _COPILOT_COMPLETION_MATCHER = "task_complete"
@@ -332,10 +367,36 @@ _VSCODE_TOOLCHAIN = {
     "chat.tools.terminal.autoApprove": _TERMINAL_APPROVAL,
 }
 
+_WORKSPACE_SETTINGS = ".vscode/settings.json"
+_INTERACTION_SETTINGS_FILES = (
+    _WORKSPACE_SETTINGS,
+    "packages/shared/.apm/skills/kit-editor/assets/settings.json.template",
+)
+_STARTER_SETTINGS = "packages/starter/template/.vscode/settings.json.jinja"
+_DEFAULT_CHAT_CONFIGURATION = "chat.defaultConfiguration"
+_CHAT_CHECKER = (
+    _ROOT / "packages/shared/.apm/skills/kit-editor/assets/check_chat_settings.py"
+)
+
 
 def _differs(value: object, expected: object) -> bool:
     """Compare JSON values strictly, so ``0`` never stands in for ``False``."""
     return value != expected or type(value) is not type(expected)
+
+
+def _shipped_interaction_contract(
+    settings: object, *, source: str, validate: Callable[[object], list[str]]
+) -> list[str]:
+    """Apply the consumer rules, plus forbid shipping an approval override."""
+    failures = [f"{source}: {finding}" for finding in validate(settings)]
+    if isinstance(settings, dict):
+        configuration = settings.get(_DEFAULT_CHAT_CONFIGURATION)
+        if isinstance(configuration, dict) and configuration.keys() - {"mode"}:
+            failures.append(
+                f"{source}: VS Code '{_DEFAULT_CHAT_CONFIGURATION}' must set only "
+                "'mode' in shipped settings, not approvals or other members."
+            )
+    return failures
 
 
 def _vscode_contract(settings: object) -> list[str]:
@@ -364,6 +425,61 @@ def _vscode_contract(settings: object) -> list[str]:
     return failures
 
 
+def _vscode_failures(root: Path) -> list[str]:
+    """Validate interaction defaults wherever editor settings are shipped."""
+    checker = runpy.run_path(str(_CHAT_CHECKER))
+    parse: Callable[[str], object] = checker["parse_settings"]
+    validate: Callable[[object], list[str]] = checker["interaction_failures"]
+    failures: list[str] = []
+    for source in _INTERACTION_SETTINGS_FILES:
+        try:
+            settings = parse((root / source).read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            failures.append(f"{source}: VS Code settings file is missing.")
+            continue
+        except ValueError as exc:
+            failures.append(f"{source}: invalid JSON ({exc}).")
+            continue
+        failures.extend(
+            _shipped_interaction_contract(settings, source=source, validate=validate)
+        )
+        if source == _WORKSPACE_SETTINGS and isinstance(settings, dict):
+            failures.extend(_vscode_contract(settings))
+    failures.extend(_starter_vscode_failures(root, parse=parse, validate=validate))
+    return failures
+
+
+def _starter_vscode_failures(
+    root: Path,
+    *,
+    parse: Callable[[str], object],
+    validate: Callable[[object], list[str]],
+) -> list[str]:
+    """Check interaction defaults in every rendered editor tooling selection."""
+    failures: set[str] = set()
+    try:
+        source = (root / _STARTER_SETTINGS).read_text(encoding="utf-8")
+        template = SandboxedEnvironment(undefined=StrictUndefined).from_string(source)
+        for service, web, iac, ci in product(
+            ("none", "api"),
+            ("none", "react"),
+            ("none", "bicep", "terraform"),
+            ("github", "azure-devops"),
+        ):
+            rendered = template.render(service=service, web=web, iac=iac, ci=ci)
+            settings = parse(rendered)
+            failures.update(
+                _shipped_interaction_contract(
+                    settings, source=_STARTER_SETTINGS, validate=validate
+                )
+            )
+    except FileNotFoundError:
+        failures.add(f"{_STARTER_SETTINGS}: settings file is missing.")
+    except (TemplateError, ValueError) as exc:
+        failures.add(f"{_STARTER_SETTINGS}: cannot render JSON settings ({exc}).")
+    return sorted(failures)
+
+
 def _copilot_hook_failures(root: Path) -> list[str]:
     """Require the reviewed Copilot session, git, edit-feedback and answer hooks."""
     hooks = root / ".github/hooks"
@@ -375,7 +491,8 @@ def _copilot_hook_failures(root: Path) -> list[str]:
             "preToolUse": [
                 {
                     "matcher": _COPILOT_COMPLETION_MATCHER,
-                    "command": f"{_ANSWER_COMMAND} copilot",
+                    "bash": _ANSWER_GUARD_BASH,
+                    "powershell": _ANSWER_GUARD_POWERSHELL,
                     "timeoutSec": _HOOK_TIMEOUT_SECONDS,
                 }
             ]
@@ -411,11 +528,13 @@ def _copilot_hook_failures(root: Path) -> list[str]:
     present = sorted(path.name for path in hooks.glob("*.json"))
     if present != sorted(expected):
         return [f"Copilot hook files {present} differ from the reviewed set."]
-    for name, events in expected.items():
-        document = json.loads((hooks / name).read_text(encoding="utf-8"))
-        if document != {"version": 1, "hooks": events}:
-            return ["Copilot hook contract changed without a contract review."]
-    return []
+    return [
+        f".github/hooks/{name}: Copilot hook contract changed without a contract "
+        "review."
+        for name, events in expected.items()
+        if json.loads((hooks / name).read_text(encoding="utf-8"))
+        != {"version": 1, "hooks": events}
+    ]
 
 
 def _claude_settings_failures(root: Path) -> list[str]:
@@ -444,6 +563,7 @@ def _claude_settings_failures(root: Path) -> list[str]:
                     {
                         "type": "command",
                         "command": _CLAUDE_GIT_GUARD_COMMAND,
+                        "powershell": _CLAUDE_GIT_GUARD_POWERSHELL,
                         "timeout": _HOOK_TIMEOUT_SECONDS,
                         "onFailure": "block",
                     }
@@ -496,8 +616,7 @@ def check(root: Path) -> list[str]:
     """Find changed policy scope or hook execution ownership."""
     failures = _copilot_hook_failures(root)
     failures.extend(_claude_settings_failures(root))
-    vscode = json.loads((root / ".vscode/settings.json").read_text(encoding="utf-8"))
-    failures.extend(_vscode_contract(vscode))
+    failures.extend(_vscode_failures(root))
     if not (root / "scripts/session_context.py").is_file():
         failures.append("Local session context script is missing.")
     if not (root / "scripts/edit_feedback.py").is_file():

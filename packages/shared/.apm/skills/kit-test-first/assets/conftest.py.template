@@ -8,9 +8,9 @@ Copy to 'tests/conftest.py'. It assumes the layout
 
 and registers markers in 'pytest.ini' (see 'pytest.ini.template'). Typical runs:
 
-    pytest -m "unit or property"     inner loop
-    pytest -m integration            boundary tier
-    pytest --run-slow                everything, including tests marked slow
+    pytest -m "(unit or property) and not slow"   inner loop
+    pytest -m integration                         boundary tier alone
+    pytest                                        full gate: every tier, including slow
 """
 
 import os
@@ -40,26 +40,13 @@ settings.register_profile(
 settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "dev"))
 
 
-def pytest_addoption(parser: pytest.Parser) -> None:
-    """Add '--run-slow' so slow tests are opt-in during the inner loop."""
-    parser.addoption(
-        "--run-slow", action="store_true", help="also run tests marked 'slow'"
-    )
-
-
-def pytest_collection_modifyitems(
-    config: pytest.Config, items: list[pytest.Item]
-) -> None:
-    """Mark each test with its tier from its directory and gate slow tests."""
-    run_slow = config.getoption("--run-slow")
-    skip_slow = pytest.mark.skip(reason="slow test; pass --run-slow to include")
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """Mark each test with its tier from its directory."""
     for item in items:
         parts = item.path.parts
         for tier in _TIERS:
             if tier in parts:
                 item.add_marker(getattr(pytest.mark, tier))
-        if "slow" in item.keywords and not run_slow:
-            item.add_marker(skip_slow)
 
 
 @pytest.fixture(autouse=True)

@@ -45,20 +45,21 @@ The checker reads JSON only; the conversion step needs PyYAML or an
 equivalent converter in the consumer. Exit codes: 0 clean, 1 findings, 2
 invalid input. Findings never print configuration values.
 
-### Migration and wiring
+### Wiring
 
-Move copied `llm/gateway_settings.py` to `chat/infrastructure/gateway.py` and
-update imports in the composition root only. Keep the `LLM_GATEWAY_` environment
-prefix: `URL`, `KEY`, `ALIAS`, `TIMEOUT_SECONDS` remain compatible.
+Copy the settings to `chat/infrastructure/gateway.py` (a copied
+`llm/gateway_settings.py` moves there) and update imports in the composition
+root only. The `LLM_GATEWAY_` environment prefix reads `URL`, `KEY`, `ALIAS`
+and `TIMEOUT_SECONDS`.
 `URL` may be a gateway root or end in `/v1`; the loader produces exactly one
 `/v1`, including behind a path prefix. Queries (even empty `?`), fragments,
 userinfo, whitespace, invalid ports and repeated `/v1` are errors.
 Do not trim malformed URLs to make them valid.
 
 Construct the OpenAI SDK client once from `openai_client_kwargs()` and inject
-its `chat.completions.create` into the existing `AzureOpenAIChatClient` from
-`kit-llm-client`. That compatibility name does not impose an Azure URL on the
-injected operation. The direct Azure factory remains separate. Application
+its `chat.completions.create` into `AzureOpenAIChatClient` from
+`kit-llm-client`. That name does not impose an Azure URL on the
+injected operation. The direct Azure factory is separate. Application
 services depend only on `chat.core.ChatClient`; lifespan owns SDK cleanup.
 The proxy is operator-owned, not an automatic service or in-process LiteLLM
 dependency. No client or credential is created at module import.

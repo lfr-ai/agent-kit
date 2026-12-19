@@ -1,5 +1,43 @@
 # Decisions
 
+## 2026-12-14: Pull-request delivery is an operator loop, not an agent action
+
+- Commit, push, open, check, repair and squash merge run through the shared
+  `kit-repository-setup` helper `pr_delivery.py`, exposed as one resumable
+  `task pr` plus the read-only `task pr -- status` preflight, and as editor tasks,
+  here and in starter projects. One source serves both. Separate
+  publish/checks/repair/merge targets were removed: every step is idempotent,
+  so rerunning `task pr` resumes.
+- Every remote step asks on an interactive terminal; the merge pins the checked
+  head. Repairs run in a supervised `copilot -i` session that only edits files.
+- Checks settle before a merge: after a green watch the loop waits for late
+  registrations such as CodeQL, and a failed checks query stops instead of
+  counting as pending. A rerun after the merge finishes locally (switch, pull,
+  delete the branch) and never republishes merged commits.
+- The shared tool guard denies agents the helper and `task pr`, keeping Git
+  and gh writes with the operator.
+- Evidence: `tests/guards/test_shared_pr_delivery.py`, the
+  `pull-request-delivery` guard tests, and the
+  [delivery reference](../packages/shared/.apm/skills/kit-repository-setup/references/pull-request-delivery.md).
+
+## 2026-12-14: Real decisions require interactive input
+
+- Default new Copilot workspace sessions to interactive mode and explicitly
+  disable auto-reply, without changing tool approvals. Existing Autopilot
+  sessions require an operator mode switch; package installation cannot do it.
+- Put portable question handling in shared safety guidance, inherited by every
+  catalog profile. Workers return decisions to the coordinator. Host-generated
+  unavailable replies are unanswered, never consent or acceptance criteria.
+- The native gate checks interactive defaults in all three editor settings
+  sources; checking only the repository settings missed consumer-template drift.
+- A gate is drift protection only while it is green: `7f9340ac` changed the
+  expected answer-guard launcher without the registration, so `native` failed on
+  every run. The `native-contract` pre-commit hook now runs the gate on every
+  commit (a `files` filter misses deletions and imports), and findings name the file.
+- Evidence and sources: [interaction review](../docs/sources.md#user-interaction-review-2026-12-14)
+  and [live acceptance procedure](../docs/editor.md#questions-immediately-answer-themselves).
+  File and packaging checks do not certify a live question UI.
+
 ## 2026-11-23: Azure is the only cloud provider
 
 - Bicep (primary) and Terraform `azurerm`/`azapi` are the only IaC paths.
@@ -13,7 +51,7 @@
   provider-lock write guard; each one is an explicit, still-used exemption.
 - Adding a cloud means adding IaC, delivery and gateway capabilities, plus a
   deliberate change to the guard.
-- Evidence: the [Azure-only guard](../tests/unit/repo_guards/test_azure_only.py)
+- Evidence: the [Azure-only guard](../tests/guards/test_azure_only.py)
   scans the whole checkout, including generated output.
 
 ## 2026-11-23: uv_build builds both Python packages
@@ -32,7 +70,7 @@
   and a rewrite that parses equal, and accepts only empty wheel directory
   entries that hold checked files.
 - Evidence: `task release:build`,
-  [release checks](../tests/unit/repo_guards/test_release_checks.py) and the
+  [release checks](../tests/guards/test_release_checks.py) and the
   offline [runtime package test](../tests/integration/runtime/test_package.py).
 
 ## 2026-11-12: Tiered development loop
@@ -108,8 +146,8 @@
 - The repository registers the shared git guard at project scope for Copilot
   and Claude; Git is read-only for agents here too, and `AGENT_KIT_DIR` only
   lets maintainers edit the guard sources.
-- Evidence: [context budget tests](../tests/unit/repo_guards/test_context_budget.py),
-  [convention tests](../tests/unit/repo_guards/test_convention_asset.py) and
+- Evidence: [context budget tests](../tests/guards/test_context_budget.py),
+  [convention tests](../tests/guards/test_convention_asset.py) and
   `task verify -- profiles`.
 
 ## 2026-11-06: Docstrings are proportional; Raises lists only what the body raises
@@ -124,7 +162,7 @@
   `docstring-one-line` and `docstring-class-sections`.
 - Protocol, abstract and stub contracts keep their `Raises:`. Mention an
   essential propagated failure in prose, or raise it in the public method.
-- Evidence: [docstring contract tests](../tests/unit/repo_guards/test_docstring_contract.py)
+- Evidence: [docstring contract tests](../tests/guards/test_docstring_contract.py)
   and `task verify -- conventions` over source, scripts, packages and templates.
 
 ## 2026-11-03: Native refresh validates everything but writes only changes
@@ -135,7 +173,7 @@
   only changed files and ledger bytes; rollback only the affected paths.
   Do not weaken permissions or add retries to rewrite unchanged output.
 - Evidence: two regression cases failed before the repair; all 110
-  [projection and rollback tests](../tests/unit/repo_guards/test_native_projection.py)
+  [projection and rollback tests](../tests/guards/test_native_projection.py)
   passed afterward, followed by a successful explicit refresh.
 
 ## 2026-10-20: One uv, parallel CI jobs and an aggregate required check
@@ -154,8 +192,8 @@
   required check whose job is skipped after a failed dependency would pass.
 - Evidence: [CI workflow](../.github/workflows/toolkit-ci.yml),
   [PR title workflow](../.github/workflows/toolkit-pr-title.yml),
-  [governance regressions](../tests/unit/repo_guards/test_governance.py) and
-  [toolchain alignment tests](../tests/unit/repo_guards/test_devcontainer.py).
+  [governance regressions](../tests/guards/test_governance.py) and
+  [toolchain alignment tests](../tests/guards/test_devcontainer.py).
 
 ## 2026-10-19: Keep capability resources out of application placement
 
@@ -166,7 +204,7 @@
 - APM's lifecycle lock is user-wide and based on the home directory. Synthetic
   smoke fixtures isolate HOME, USERPROFILE and APM_HOME; APM_HOME alone does not
   isolate that lock. Concurrent coverage runs also need distinct data-file paths.
-- Evidence: [resource regression tests](../tests/unit/repo_guards/test_capability_resources.py),
+- Evidence: [resource regression tests](../tests/guards/test_capability_resources.py),
   [actual smoke boundary](../scripts/apm_smoke.py), and
   [verified native configuration](../docs/sources.md).
 
@@ -179,8 +217,8 @@
   task-specific gates and examples in on-demand resources, not adapter policy.
 - Native MCP examples remain inactive and host-shaped. Matching server names
   alone does not establish command, endpoint, transport or tool equivalence.
-- Evidence: [coverage regressions](../tests/unit/repo_guards/test_capability_coverage.py),
-  [resource regressions](../tests/unit/repo_guards/test_capability_resources.py),
+- Evidence: [coverage regressions](../tests/guards/test_capability_coverage.py),
+  [resource regressions](../tests/guards/test_capability_resources.py),
   and the [acceptance walkthrough](../docs/setup-completeness.md).
 
 ## 2026-10-10: Hexagonal Architecture is the canonical label
@@ -203,7 +241,7 @@
   domain Core. Test copied templates statically; do not make either library a
   production dependency of the toolkit just to validate examples.
 - Evidence: backend profile/session composition and
-  `tests/unit/repo_guards/test_data_library_capabilities.py`; official [Pydantic](../docs/sources.md)
+  `tests/guards/test_data_library_capabilities.py`; official [Pydantic](../docs/sources.md)
   and [Polars](../docs/sources.md) documentation.
 
 ## 2026-10-09: Explicit session allowlists, not global runtime switches

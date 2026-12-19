@@ -44,7 +44,7 @@ jobs:
                   package = unquote(change["package_url"]).partition("@")[0].partition("?")[0].partition("#")[0].lower()
                   if change["change_type"] == "added" and package == "pkg:pypi/apm-cli":
                       additions.add((change["manifest"], change["package_url"], change["license"]))
-          if additions == {("uv.lock", "pkg:pypi/apm-cli@0.35.1", reviewed)}:
+          if additions == {("uv.lock", "pkg:pypi/apm-cli@0.39.4", reviewed)}:
               with open(os.environ["GITHUB_OUTPUT"], "a") as output:
                   print("exception=pkg:pypi/apm-cli,", file=output)
       - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1

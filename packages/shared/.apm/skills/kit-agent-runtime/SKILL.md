@@ -16,6 +16,7 @@ authorization boundary or a sandbox.
 | --- | --- |
 | Select context, skills, and tools for one task | [Context procedure](references/context.md) and [task template](assets/task.md.template) |
 | Split work across a coordinator and workers | [Subagent-driven development](references/subagent-driven-development.md) |
+| Ask for a decision or diagnose an automatic answer | [User interaction](references/user-interaction.md) |
 | Change or review native role definitions | [Native roles](references/native-roles.md) and [agents.json](assets/agents.json) |
 | Add opt-in pre-tool guards | [Guards](references/guards.md) and [hook protocols](references/hook-protocols.md) |
 | Check dependency licenses locally | [License guard](references/license-guard.md) |

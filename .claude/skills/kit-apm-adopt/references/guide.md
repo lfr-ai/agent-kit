@@ -56,5 +56,5 @@ native settings. Roll back through the operator's reviewed workflow; do not
 delete unknown files or change personal settings. Record unavailable native
 checks and hosted protections as unverified.
 
-Sources: [APM 0.35.1](https://github.com/microsoft/apm/releases/tag/v0.35.1),
+Sources: [APM 0.39.4](https://github.com/microsoft/apm/releases/tag/v0.39.4),
 [Agent Skills specification](https://agentskills.io/specification).

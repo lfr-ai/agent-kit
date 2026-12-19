@@ -21,6 +21,10 @@ from platform_kit_runtime.core.database import (
     DatabaseTokenCredential,
     TransactionalSession,
 )
+from platform_kit_runtime.infrastructure.agent_jobs import (
+    AGENT_JOB_METADATA,
+    PostgreSQLAgentJobStore,
+)
 from platform_kit_runtime.infrastructure.database import (
     NAMING_CONVENTION,
     Base,
@@ -31,6 +35,7 @@ from platform_kit_runtime.infrastructure.database import (
 from platform_kit_runtime.presentation.database import session_dependency
 
 __all__: Final[list[str]] = [
+    "AGENT_JOB_METADATA",
     "NAMING_CONVENTION",
     "Base",
     "Database",
@@ -41,6 +46,7 @@ __all__: Final[list[str]] = [
     "DatabaseReadinessProbe",
     "DatabaseSettings",
     "DatabaseTokenCredential",
+    "PostgreSQLAgentJobStore",
     "TransactionalSession",
     "create_database",
     "transaction",

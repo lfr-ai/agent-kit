@@ -1,5 +1,6 @@
 """Public opt-in AI facade and composition root; import does not load the OpenAI SDK."""
 
+from contextlib import AsyncExitStack
 from typing import Final
 
 from platform_kit_runtime.application.ai import TextGenerationService
@@ -43,7 +44,10 @@ __all__: Final[list[str]] = [
 
 
 def create_text_generator(
-    *, config: TextGenerationConfig, token_provider: AsyncTokenProvider | None = None
+    *,
+    config: TextGenerationConfig,
+    token_provider: AsyncTokenProvider | None = None,
+    stack: AsyncExitStack | None = None,
 ) -> TextGenerator:
     """Return async chat inference over Azure v1 or an explicit compatible gateway.
 
@@ -59,6 +63,7 @@ def create_text_generator(
         token_provider (AsyncTokenProvider | None): Required only with Entra mode.
             Called for every inference within its total deadline; the caller owns
             credential renewal and cleanup, including failed application startup.
+        stack: Optional application lifespan stack that closes the SDK pool.
 
     Returns:
         TextGenerator: Typed text-only inference with sanitized errors.
@@ -75,8 +80,9 @@ def create_text_generator(
     sdk = load_openai()
     if sdk is None:
         raise AIDependencyError from AIError()
-    return TextGenerationService(
-        generator=OpenAITextGenerator(
-            config=config, sdk=sdk, token_provider=token_provider
-        )
+    generator = OpenAITextGenerator(
+        config=config, sdk=sdk, token_provider=token_provider
     )
+    if stack is not None:
+        stack.push_async_callback(generator.close)
+    return TextGenerationService(generator=generator)

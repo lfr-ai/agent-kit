@@ -77,7 +77,7 @@ The template uses this layout:
 | --- | --- | --- |
 | `ctrl+k ctrl+alt+v` | run the `Verify` task | disabled while debugging |
 | `ctrl+k ctrl+alt+t` | run the `Test` task | disabled while debugging |
-| `ctrl+k ctrl+alt+l` | run the `Lint` task | |
+| `ctrl+k ctrl+alt+c` | run the `Check` task | writes files |
 | `ctrl+k ctrl+alt+r` | re-run the last task | |
 | `ctrl+k ctrl+alt+x` | terminate a running task | |
 | `ctrl+k ctrl+alt+d` | pick and start a debug configuration | |
@@ -85,7 +85,7 @@ The template uses this layout:
 
 `workbench.action.tasks.runTask` takes the task **label** as `args`. The label
 must match exactly, so keep labels stable once keybindings refer to them. The
-template's `Verify`, `Test` and `Lint` labels are those of the
+template's `Verify`, `Test` and `Check` labels are those of the
 [workspace tasks template](../assets/tasks.json.template). When a repository
 names its tasks differently (for example `Verify toolkit` for its build task),
 change the chord's `args` to that label rather than renaming the task.

@@ -1,5 +1,5 @@
-# Freeze revisions to commit SHAs; the toolkit-static hook (verify.py pins)
-# enforces this. Tool settings live in their own files.
+# Freeze revisions to commit SHAs; task verify -- pins enforces this.
+# Tool settings live in their own files.
 # Local hooks use `language: unsupported`, added in pre-commit 4.4.
 minimum_pre_commit_version: "4.4"
 # Also install the commit-message hook (default: pre-commit only). Repository-wide
@@ -8,7 +8,7 @@ default_install_hook_types: [pre-commit, commit-msg]
 # Hook environments use the .python-version interpreter, not whichever runs pre-commit.
 default_language_version:
   python: python3.13
-# Hooks without `stages` run on commit only, not again at commit-msg.
+# Stage: pre-commit unless stated otherwise. See docs/devtools.md for CI ownership.
 default_stages: [pre-commit]
 
 repos:
@@ -56,7 +56,7 @@ repos:
         exclude: |
           (?x)^tests/(
             integration/(delivery/infra/(guards|iac)|runtime/probes|starter/rendering)|
-            unit/(repo_guards/skill_docs|runtime/openai_fakes)
+            guards/skill_docs|unit/runtime/openai_fakes
           )\.py$
 
   # Configuration schemas: workflows, Dependabot, Taskfile and hosted-app files.
@@ -146,19 +146,19 @@ repos:
   # only `dependency-licenses` syncs a changed lock, after `dependency-audit`.
   - repo: local
     hooks:
-      # Supply chain: lock freshness, vulnerabilities and licenses.
+      # Pre-commit on dependency changes only; CI uses audit and verify instead.
       - id: uv-lock
         name: uv.lock is current
         entry: uv lock --check
         language: unsupported
         pass_filenames: false
-        files: ^(pyproject\.toml|uv\.lock)$
+        files: ^((?:packages/runtime/)?pyproject\.toml|uv\.lock)$
       - id: dependency-audit
         name: Locked dependency vulnerabilities, project statuses and wheel-only installs
         entry: uv run --no-project python scripts/audit_dependencies.py
         language: unsupported
         pass_filenames: false
-        files: ^(pyproject\.toml|uv\.lock|package\.json|bun\.lock)$
+        files: ^((?:packages/runtime/)?pyproject\.toml|uv\.lock|package\.json|bun\.lock)$
       - id: dependency-licenses
         name: Installed dependency licenses
         entry: >-
@@ -166,7 +166,7 @@ repos:
           --allowlist license-allowlist.json
         language: unsupported
         pass_filenames: false
-        files: ^(pyproject\.toml|uv\.lock|license-allowlist\.json)$
+        files: ^((?:packages/runtime/)?pyproject\.toml|uv\.lock|license-allowlist\.json)$
       # Upstream check-executables-have-shebangs selects by the working-tree
       # executable bit: every file on Windows, none on Linux. Index modes are portable.
       - id: executables-have-shebangs
@@ -174,14 +174,22 @@ repos:
         entry: uv run --locked --no-sync python -m scripts.checks.executables
         language: unsupported
         types: [text]
+      # Every local commit; CI runs the same check in the native verify gate.
+      - id: native-contract
+        name: Native agent adapter and editor settings contract
+        entry: uv run --locked --no-sync python -m scripts.checks.native
+        language: unsupported
+        pass_filenames: false
+        # Deleted files and imported modules never reach a `files` filter.
+        always_run: true
       # Python quality and commit messages.
       - id: ruff-check
-        name: Ruff check (read-only; `task format` fixes)
+        name: Ruff check (read-only; `task check` fixes)
         entry: uv run --locked --no-sync ruff check
         language: unsupported
         types_or: [python, pyi]
       - id: ruff-format-check
-        name: Ruff format check (read-only; `task format` fixes)
+        name: Ruff format check (read-only; `task check` fixes)
         entry: uv run --locked --no-sync ruff format --check
         language: unsupported
         types_or: [python, pyi]

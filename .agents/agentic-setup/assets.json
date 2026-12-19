@@ -2,8 +2,8 @@
   "schema_version": 1,
   "assets": {
     "agent-knowledge-base": [
-      ".apm/skills/kit-apm-adopt/assets/PROJECT.template.md",
-      ".apm/skills/kit-apm-adopt/assets/llms.template.txt",
+      ".apm/skills/kit-apm-adopt/assets/PROJECT.md.template",
+      ".apm/skills/kit-apm-adopt/assets/llms.txt.template",
       "packages/shared/.apm/skills/kit-context-onboarding/assets/PROJECT.md.template",
       "packages/shared/.apm/skills/kit-context-onboarding/assets/knowledge-index.md.template",
       "packages/shared/.apm/skills/kit-context-onboarding/assets/check_context.py"
@@ -29,7 +29,7 @@
     ],
     "iac-blueprint": [
       ".apm/skills/kit-apm-audit/assets/apm-audit-steps.yml.template",
-      "packages/iac/.apm/skills/kit-infra-review/assets/templates/infrastructure-evidence-template.md"
+      "packages/iac/.apm/skills/kit-infra-review/assets/templates/infrastructure-evidence.md.template"
     ]
   }
 }

@@ -1,4 +1,4 @@
-# Async text inference
+# Async text inference and bounded agents
 
 An opt-in adapter over the official `openai` Python SDK, used against the Azure
 OpenAI / Microsoft Foundry **v1** API or an explicitly configured LiteLLM
@@ -18,7 +18,7 @@ and [v1 API documentation](https://learn.microsoft.com/azure/foundry/openai/api-
 
 ## Dependency and import boundary
 
-The runtime `ai` extra constraint is `openai>=2.54,<3`; the exact reviewed
+The runtime `ai` extra constraint is `openai>=2.54,<3`; the locked
 maintainer selection is `openai==2.54.0`. The SDK speaks the OpenAI wire
 protocol only and pulls in no other cloud provider's SDK. Re-run the repository
 dependency audit (`task verify -- dependencies`) before changing these
@@ -36,6 +36,8 @@ path for Azure OpenAI and Microsoft Foundry, including resources that set
 `disableLocalAuth=true`:
 
 ```python
+from contextlib import AsyncExitStack
+
 from azure.identity.aio import ManagedIdentityCredential, get_bearer_token_provider
 
 from platform_kit_runtime.ai import (
@@ -49,8 +51,11 @@ from platform_kit_runtime.ai import (
 )
 
 
-def build_generator(credential: ManagedIdentityCredential) -> TextGenerator:
+def build_generator(
+    *, stack: AsyncExitStack, credential: ManagedIdentityCredential
+) -> TextGenerator:
     return create_text_generator(
+        stack=stack,
         config=TextGenerationConfig(
             entra_authentication=True,
             model="openai/<deployment>",
@@ -73,8 +78,9 @@ async def answer(generator: TextGenerator, question: str) -> TextResult:
     )
 ```
 
-Create `ManagedIdentityCredential(client_id=...)` in the application lifespan
-and close it on shutdown, including failed startup; the runtime never closes it.
+Enter `ManagedIdentityCredential(client_id=...)` on the application's
+`AsyncExitStack` before calling `build_generator`. The stack closes the SDK
+pool first and the credential second, including on failed startup.
 For local development, use `DefaultAzureCredential` from `azure.identity.aio`
 with `AZURE_TOKEN_CREDENTIALS=dev`, which limits the chain to developer sign-in.
 Grant the identity **Cognitive Services OpenAI User** (or an equivalent data
@@ -82,11 +88,9 @@ role) on the resource. API-key configurations pass `api_key=...` and no
 `token_provider`, only where Azure permits key authentication; see the provider
 configuration below.
 
-Construct once within the application's lifecycle and reuse the returned
-`TextGenerator`. Application code can inject any implementation of that Protocol,
-or use `TextGenerationService(generator=...)` from `application.ai` for the same
-safe diagnostic boundary. Neither the service nor its factory sends a request; the
-generator owns one SDK client and its connection pool for its lifetime.
+Construct once and reuse the returned `TextGenerator`. The factory makes no
+inference request. Application code can inject any implementation of the
+protocol, including a fake for offline tests.
 
 All configuration, message, request, result and usage records are frozen,
 keyword-only and slotted. Secrets, model selectors, endpoint/version details,
@@ -170,11 +174,12 @@ gateway upstream credentials belong to its operator, not this client.
 
 ```python
 generator = create_text_generator(
+    stack=stack,
     config=TextGenerationConfig(
         model="gateway/review-job",
         api_base="https://gateway.example/team-a/v1/",
         api_key=virtual_key,  # Resolve from the application's approved secret store.
-    )
+    ),
 )
 ```
 
@@ -198,16 +203,14 @@ protocol/path, not the Azure OpenAI v1 endpoint. Follow the portable
 [`kit-llm-client` guidance](../../ai/.apm/skills/kit-llm-client/SKILL.md) and
 verify the selected proxy release and upstream route.
 
-### Compatibility and proxy migration
+### Configuration requirements
 
-This is a breaking source/configuration change from the previous LiteLLM
-adapter: that version accepted arbitrary nonblank LiteLLM model selectors,
-allowed `api_base` to be omitted, and passed through dated `api_version`
-values. The current runtime uses the optional `openai` Python SDK directly and
-accepts the direct Azure routes and explicit optional gateway contract above;
-missing `api_base` and dated API versions now fail validation. To migrate:
+The runtime calls the optional `openai` Python SDK directly and accepts only the
+direct Azure routes and the explicit optional gateway contract above. Missing
+`api_base` and dated API versions fail validation. A valid configuration
+follows these rules:
 
-1. Replace each prior selector with `azure/<deployment>` for Azure OpenAI,
+1. Use `azure/<deployment>` for Azure OpenAI,
    `azure_ai/<deployment>` for Foundry, or `openai/<deployment>` only when
    configuring the full Azure `/openai/v1/` base (including the Entra example).
    The suffix is an Azure deployment name, not a general provider/model route.
@@ -230,7 +233,7 @@ adding another SDK or state/framework layer. Virtual-key management and centrali
 policy remain proxy features; consult LiteLLM's
 [proxy quickstart/client guidance](https://docs.litellm.ai/docs/proxy/quick_start)
 and [virtual-key documentation](https://docs.litellm.ai/docs/proxy/virtual_keys).
-No live gateway or upstream provider behavior has been verified.
+No live gateway or upstream provider behavior is verified.
 
 The runtime does not resolve environment variables itself, create or discover
 credentials, or bundle self-hosted model servers. Microsoft Entra
@@ -241,9 +244,11 @@ project, admin key and webhook secret that the SDK reads from `OPENAI_ORG_ID`,
 `OPENAI_PROJECT_ID`, `OPENAI_ADMIN_KEY` and `OPENAI_WEBHOOK_SECRET`. Because
 `OPENAI_CUSTOM_HEADERS` can override the authorization header, constructing an
 adapter while it is set raises `AIConfigurationError`. At `DEBUG`, the
-released SDK's `openai._base_client` logger records request options, including
-prompt messages (not keys or tokens; an offline test pins this). Keep the
-`openai`, `httpx` and `httpcore` loggers at `INFO` or higher in any environment
+`openai._base_client` logger of openai 2.x records request options, including
+prompt messages (not keys or tokens); openai 3.x does not log them, and an
+offline test pins both behaviors by installed major version. Keep the `openai`
+logger and the SDK's HTTP client loggers (`httpx` and `httpcore` under 2.x;
+`httpx2` and `httpcore2` under 3.x) at `INFO` or higher in any environment
 that handles real prompts; those host-controlled facilities are outside this
 library's logging boundary. Never enable exception-local-variable capture
 for inference frames.
@@ -264,7 +269,7 @@ Caller cancellation propagates as `asyncio.CancelledError`. Deadline expiry
 cancels the awaited SDK operation and becomes `AIUnavailableError`. As with
 Python cooperative cancellation generally, this is not a hard termination
 guarantee: an already accepted remote request may outlive cancellation.
-The runtime does not create its own executor, client pool or background service.
+The runtime uses the SDK's connection pool, not a separate executor or background service.
 
 The adapter validates the SDK's parsed `ChatCompletion` (its `model_dump()`),
 not the original wire bytes. It requires exactly one assistant text choice, no tools,
@@ -293,10 +298,147 @@ safe typed error chained to a new content-free `AIError`. The original vendor
 exception and its context/cause chain are deliberately not retained, so normal
 later exception logging cannot reintroduce their contents.
 
-The application service logs one `ai.inference_failed` warning with the fixed
-`ai_failure` code; it does not log exceptions or request/provider metadata.
-Cancellation is not logged as a failure. Consumers own transport mapping; no
-existing health/problem handlers are modified.
+An `AIError` escaping an agent run produces one `ai.agent_failed` warning,
+including failures in parallel specialists. Standalone text generation logs
+`ai.inference_failed` instead. Both events carry only the fixed `ai_failure`
+code, not exceptions or request/provider metadata. Caller cancellation is not
+logged as a failure. Consumers own transport mapping.
+
+## Bounded agents
+
+Use `platform_kit_runtime.agents` only if a single text request is insufficient.
+It needs the same `ai` extra, a tool-capable Azure OpenAI v1 deployment and a
+separate [Microsoft-Decision-1.1 deployment](https://learn.microsoft.com/azure/foundry/foundry-models/how-to/use-foundry-models-microsoft-decision).
+The latter answers a fixed `choice` question at
+`/providers/microsoft/v1/systemone`. It does not call tools or generate text.
+The [Azure OpenAI Decisions API](https://learn.microsoft.com/azure/foundry/openai/how-to/decisions)
+is a different contract. Both services receive authorized input; review data
+boundaries and spending limits **before** dispatch.
+
+Enter these contexts once per serving lifespan, not once per request. Supply
+a caller-owned managed identity, a keyless `TextGenerationConfig` as in the
+example above (`num_retries=0`) and a `DecisionConfig` with the HTTPS resource
+origin, deployment name and an evaluated threshold in `(0, 1]`.
+
+```python
+from contextlib import AsyncExitStack
+
+from azure.identity.aio import ManagedIdentityCredential, get_bearer_token_provider
+
+from platform_kit_runtime.agents import AgentRunner, DecisionConfig, open_agent_runner
+from platform_kit_runtime.ai import TextGenerationConfig, create_text_generator
+
+
+async def start_runner(
+    *,
+    stack: AsyncExitStack,
+    credential: ManagedIdentityCredential,
+    config: TextGenerationConfig,
+    decision: DecisionConfig,
+) -> AgentRunner:
+    chat = get_bearer_token_provider(credential, "https://ai.azure.com/.default")
+    classify = get_bearer_token_provider(
+        credential, "https://cognitiveservices.azure.com/.default"
+    )
+    generator = create_text_generator(config=config, token_provider=chat, stack=stack)
+    return await stack.enter_async_context(
+        open_agent_runner(
+            config=config,
+            decision=decision,
+            generator=generator,
+            token_provider=chat,
+            decision_token_provider=classify,
+        )
+    )
+```
+
+After authorization call `result = await runner.run(prompt=prompt)`. Keep the
+stack open until all work finishes; then close it before closing the credential.
+An explicit `review` or a selected probability **below** the threshold returns
+`text=None`. Hand that result to a human; never retry it as direct generation.
+Use the [offline calibration procedure](../../ai/.apm/skills/kit-decision-calibration/SKILL.md)
+to compare review load with missed reviews on labeled examples.
+
+| Effective route | Work after the one Decision request |
+| --- | --- |
+| `review` | None. The application owns the review queue. |
+| `direct` | One generation with no tools. |
+| `agent` | Up to three manager turns and two distinct read-only tools: `word_count`, `summarize`, `review`. |
+| `fleet` | Two concurrent specialists summarize and critique the input; a third call synthesizes both. |
+
+The `review` tool is a critique, not approval. Tool calls accept only `{}`;
+the application binds the original prompt. It rejects duplicate IDs, repeated
+tools, batches and unknown tools before execution. No recursive delegation,
+writes, gateway fallback or automatic retries. The input limit is 16,000
+characters; each chat generation is capped at 1,024 output tokens. All calls
+share one cooperative deadline (default 30 seconds, maximum 300). A failed
+specialist cancels its sibling; no partial synthesis. Invalid distributions,
+malformed calls and truncated answers raise `AIProtocolError`, not `review`.
+`AgentResult` reports the effective route, text, ordered manager tool names
+and summed usage on success. It is not a billing ledger for failed attempts.
+
+## Resumable jobs
+
+Use `AgentJobs` for a known sequence of independent, read-only prompts that
+outlives one request. It checkpoints **between** prompts, not inside a tool
+loop. The model cannot append steps. For durable graph interrupts or external
+effects choose a [workflow engine](../../ai/.apm/skills/kit-agent-systems/references/patterns-and-frameworks.md#long-running-execution)
+instead. The [starter](../../starter/README.md#opt-in-to-agents) wires both
+the request and worker lifespans when `ai_jobs=true`.
+
+1. Install the `ai` and `database` extras through the application lock.
+   Include `AGENT_JOB_METADATA` from `platform_kit_runtime.database` alongside
+   `Base.metadata` in the application's Alembic `target_metadata` sequence.
+   Review and apply the migration with the migration identity **before**
+   enabling submission. Neither the API nor the worker creates the table.
+2. The `agent_jobs` table stores **actual prompts and answers** in JSONB.
+   Use only inputs approved for this storage. Restrict access, require TLS
+   and encryption at rest, disable SQL parameter logging and enforce retention
+   including backups. Never queue credentials, bearer tokens or request objects.
+   Where raw persistence is prohibited, use an `AgentJobStore` backed by
+   approved protected content storage instead. Do not enable this adapter.
+3. Construct the service once per process with the active database and runner:
+
+   ```python
+   from platform_kit_runtime.agents import AgentJobs
+   from platform_kit_runtime.database import PostgreSQLAgentJobStore
+
+   jobs = AgentJobs(
+       store=PostgreSQLAgentJobStore(sessions=database.sessions), runner=runner
+   )
+   ```
+
+4. After authorization, supply `job_id` (a stable UUID), `tenant_id` and
+   `subject_id` (verified claims) to `await jobs.submit(..., prompts=prompts)`,
+   `await jobs.status(...)` and `await jobs.cancel(...)`. Only the original
+   owner can replay the same ordered tuple and timeout without extending its
+   deadline. Conflicts, missing jobs and owner mismatches raise `AgentJobError`.
+   Return only the authorized fields; `repr` suppression is not serialization
+   protection. Apply tenant quotas, content controls and admission limits
+   before submission.
+5. Run `await jobs.work_once()` from a separate scheduled worker. A short
+   transaction claims one pending step by version. No connection is held
+   during inference. One successful step stores its result, resets attempts
+   and requeues remaining work. No work or a lost race returns `None`.
+   Recovery requires lease expiry on both clocks. A malformed checkpoint
+   in the current schema is marked failed by version and raises `AgentJobError`.
+   Alert an operator to inspect it under the same access controls. Its original
+   payload is retained, not silently repaired or replayed.
+
+| Boundary | Behavior |
+| --- | --- |
+| Submission | 1-32 ordered prompts, each at most 16,000 characters. The entire job expires after 3,600 seconds by default (1-86,400 accepted). |
+| Execution | One runner call per attempt, at most 300 seconds. The lease is at most 330 seconds, capped by job expiry. Synchronize application and database clocks. |
+| Worker loss | Caller cancellation propagates. After lease expiry, the first uncommitted step can run again, up to three claims per step. This can repeat a paid call. |
+| Terminal state | `succeeded`, `failed`, `review` or `cancelled`. Provider errors fail the job. Review stops the sequence; there is no implicit human approval or resume. |
+| Owner cancellation | A new version fences late results. It cannot retract an accepted remote request. On a version race read the current status before deciding whether to cancel again. |
+
+The store is not a distributed scheduler, a billing ledger or an exactly-once
+effect engine. The worker identity processes eligible jobs across owners.
+Use one approved trust boundary per queue. If authorization must be refreshed
+before each step, enforce that in the consumer before accessing protected
+input; do not substitute a stored token. Keep incompatible releases on
+separate queues or drain before changing prompt, model or tool contracts.
 
 ## Offline verification and source grounding
 
@@ -311,17 +453,25 @@ behavior. Client wire tests do not run a LiteLLM proxy or prove its upstream
 translation. Qualify that separate hop with the reviewed proxy version, Azure
 deployment and representative evaluations before use.
 
-Inspected for openai 2.54.0:
+SDK references (3.x is outside the current package constraint):
 
-- [openai on PyPI](https://pypi.org/project/openai/2.54.0/) and the
+- [openai 2.54.0](https://pypi.org/project/openai/2.54.0/) and
+  [openai 3.60.0](https://pypi.org/project/openai/3.60.0/) on PyPI, and the
   [openai-python repository](https://github.com/openai/openai-python):
   `AsyncOpenAI(api_key=..., base_url=..., timeout=..., max_retries=...,
   default_query=...)` accepts `api_key: str | Callable[[], Awaitable[str]]`
   and awaits a callable before each request attempt; errors derive from
   `APIError`, with `APIStatusError` subclasses per HTTP status and
   `APITimeoutError` subclassing `APIConnectionError`.
+- [openai 3.0.0 release notes](https://github.com/openai/openai-python/releases/tag/v3.0.0):
+  the only breaking change makes HTTPX2 the default client and stops installing
+  `httpx`. The runtime passes no custom HTTP client, transport or configuration
+  object to the SDK; the `auth` extra declares
+  its own `httpx` dependency. The offline wire tests inject an `httpx` client
+  with a mock transport, so they do not exercise the SDK's default HTTPX2
+  transport.
 
-Microsoft Learn, inspected on 2026-11-23:
+Microsoft Learn:
 
 - [Azure OpenAI v1 API](https://learn.microsoft.com/azure/foundry/openai/api-version-lifecycle):
   the `/openai/v1/` base on `openai.azure.com` and `services.ai.azure.com`, no

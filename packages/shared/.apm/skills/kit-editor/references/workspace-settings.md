@@ -50,6 +50,12 @@ see**, so every contributor and agent gets the same result:
   the repository's chosen entry files. AGENTS.md and skill discovery are on by
   default in VS Code, so do not repeat them; only set a discovery key to turn
   something off.
+- Shared interaction defaults when the repository requires real user decisions:
+  use the object `"chat.defaultConfiguration": {"mode": "interactive"}` (not a
+  dotted `chat.defaultConfiguration.mode` key) and `chat.autoReply: false`
+  without setting `approvals`. These deliberate overrides prevent inherited
+  unattended defaults; they do not switch a running Autopilot session. The
+  auto-reply key is experimental: verify it against the installed host.
 
 Keep out of the workspace file:
 
@@ -62,6 +68,33 @@ Keep out of the workspace file:
 The starting point is the [settings template](../assets/settings.json.template).
 Merge it into an existing file key by key; never overwrite a contributor's
 workspace file wholesale.
+
+### Adopt the Copilot question defaults
+
+Edit `.vscode/settings.json` in a single-folder workspace, or the `settings`
+object of the `.code-workspace` file in a multi-root window. In the existing
+`chat.defaultConfiguration` object, change only `mode` to `"interactive"`;
+keep any `approvals` and other members. Set `chat.autoReply` to `false` and fold
+any dotted `chat.defaultConfiguration.*` entries into the object without
+changing their intentional values. Do not copy the whole template or rewrite
+user settings. Installation and updates through APM do not apply this edit.
+
+Run the [read-only checker](../assets/check_chat_settings.py) with Python 3.13+
+from the consumer root. In these examples `SKILL` is the installed `kit-editor`
+directory:
+
+```text
+python SKILL/assets/check_chat_settings.py
+python SKILL/assets/check_chat_settings.py project.code-workspace
+```
+
+The checker reads strict JSON only and can be added to the existing verification
+workflow after checkout or APM installation. If the file uses JSON with
+comments or trailing commas, verify the keys in VS Code instead of rewriting
+the file just to run the check. Open a new Agent-mode chat and confirm a harmless
+question waits for a real answer; checking a file does not exercise the host.
+
+### Watch and search exclusions
 
 The template excludes dependency trees, `.tox`, Terraform providers, coverage
 and test caches from watching and search. `files.exclude` only hides Explorer
@@ -92,7 +125,9 @@ its own keys inside the matching group:
 | Agents | `chat.*`, `github.copilot.*` | Claude entry file off, MCP servers start manually, commit drafts |
 | Search | `search.exclude` | Text search skips generated trees |
 
-Do not commit values that equal the VS Code or extension default; Ruff and ty
+Do not commit values that equal the VS Code or extension default unless an
+intentional shared policy requires overriding inherited user configuration,
+such as the interactive question defaults above. Ruff and ty
 already load the environment's binaries by default (`importStrategy`
 `fromEnvironment`). Indentation and encoding belong to EditorConfig.
 
