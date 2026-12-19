@@ -13,7 +13,7 @@ Taskfile exposes one `pr` target; editor tasks only launch it. Without a step
 name the helper runs the whole delivery (`loop`).
 
 | Task | Runs | Remote change |
-|---|---|---|
+| --- | --- | --- |
 | `task pr -- status` | `status`: read-only preflight | None |
 | `task pr -- [options]` | The whole delivery from any stage | Push, pull request, merge |
 
@@ -61,7 +61,7 @@ as `./merge` or `task pr -- loop merge`.
 ## Subcommands
 
 | Subcommand | Effect | Remote change |
-|---|---|---|
+| --- | --- | --- |
 | `status` | Read-only preflight described above | None |
 | `checks [--required] [--timeout MINUTES] [--interval SECONDS]` | `gh pr checks --watch --fail-fast` (defaults: 60 minutes, 20 seconds); exit 3 while checks are still pending | None |
 | `publish [-m/--message M] [--title T] [--base B] [--draft] [--body-file F]` | Commit only staged changes with hooks, push, open the pull request; a given message or title must be a Conventional Commit | Push, new pull request |
@@ -125,6 +125,11 @@ Exit status: 0 success, 1 failed checks or a refused action, 2 usage error,
 - `copilot -i PROMPT` starts an interactive Copilot CLI session that keeps the
   operator in the loop for tool approvals
   ([Copilot CLI](https://docs.github.com/en/copilot/how-tos/use-copilot-agents/use-copilot-cli)).
+- The repair prompt (Copilot or Claude) limits edits to the files the failures
+  implicate. An approval request from the tool guard in that session means the
+  agent wants to change a tooling, workflow, hook, agent, dependency or
+  repository metadata file. Approve it only when the failure is in that file;
+  otherwise decline it and ask the agent to fix the failure without that edit.
 
 ## Limitations
 

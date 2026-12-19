@@ -402,9 +402,9 @@ def merged_pull_request(
 ) -> PullRequest | None:
     """Return the merged pull request whose head is the local ``HEAD``, if any.
 
-    This is how a rerun after the merge recognises that only the local finish
+    This is how a rerun after the merge recognizes that only the local finish
     remains. ``fetch=False`` keeps the read-only status path offline; a merged
-    head that exists only on GitHub then goes unrecognised.
+    head that exists only on GitHub then goes unrecognized.
 
     Raises:
         DeliveryError: A merged pull request already contains part of ``HEAD``
@@ -904,8 +904,12 @@ def repair_prompt(report: Path) -> str:
     return (
         f"The pull request delivery failed. Read the failure report {report} and any "
         "unresolved review comments (gh pr view --comments), find the root cause of "
-        "each failure and fix it in this working tree. Run the repository's documented "
-        "local checks for the files you change. Do not stage, commit, push, merge or "
+        "each failure and fix it in this working tree. Edit only the files the failures "
+        "implicate; do not reformat, reword or tidy anything else, and change tooling, "
+        "workflow, hook, agent, dependency or repository metadata files only when a "
+        "failure is in them, because those edits stop for operator approval. Run the "
+        "repository's documented local checks for the files you change. Do not stage, "
+        "commit, push, merge or "
         "rerun workflows: the operator reviews and stages your changes manually. "
         "Summarize what you changed when the local checks pass."
     )
