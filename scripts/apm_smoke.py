@@ -448,6 +448,13 @@ def _install_and_audit(
         env=env,
         timeout_seconds=timeout_seconds,
     )
+    # APM 0.39.4 requires a lock before the first hash-enforcing install.
+    run(
+        [apm, "lock", "--target", _RUNTIMES],
+        cwd=package,
+        env=env,
+        timeout_seconds=timeout_seconds,
+    )
     run(
         [
             apm,

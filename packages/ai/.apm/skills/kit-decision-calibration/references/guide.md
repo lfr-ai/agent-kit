@@ -25,7 +25,7 @@ explicit `review` always stops. These thresholds are not recommended defaults.
 | --- | --- |
 | Missed review | `required_review` |
 | Unnecessary review | `total - required_review` |
-| Wrong automation on otherwise automatable tasks | `automated - missed_review` |
+| Wrong automation on tasks eligible for automation | `automated - missed_review` |
 | Review workload | `(total - automated) / total` |
 
 Report counts and mark a rate undefined for an empty denominator. An empty

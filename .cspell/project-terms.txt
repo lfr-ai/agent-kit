@@ -378,6 +378,7 @@ kwonlyargs
 labelledby
 langgraph
 languagetool
+LASTEXITCODE
 lastgroup
 leasttime
 lgplv
@@ -479,6 +480,7 @@ Nosniff
 NOSYSTEM
 notarytool
 notebookedit
+noul
 nowrap
 noxfile
 NTFS
@@ -771,6 +773,7 @@ Supernodes
 Syft
 sysexits
 systemdrive
+systemone
 tabindex
 tablename
 tablist

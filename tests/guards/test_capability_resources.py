@@ -378,13 +378,30 @@ def test_smoke_cli_rejects_invalid_deadlines_before_resolving_apm(
     resolve.assert_not_called()
 
 
-def test_smoke_policy_and_audit_share_the_install_deadline(
+def test_source_smoke_bootstraps_lock_before_strict_install(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    launch = Mock()
+    lock = tmp_path / "apm.lock.yaml"
+
+    def run(command: list[str], **_kwargs: object) -> None:
+        if command[1] == "lock":
+            assert not lock.exists()
+            lock.write_bytes(b"lock")
+        if command[1] == "install":
+            assert lock.is_file()
+            assert command == [
+                "apm",
+                "install",
+                "--target",
+                "copilot,claude",
+                "--no-trust-bin",
+                "--policy",
+                "./apm-policy.yml",
+            ]
+
+    launch = Mock(side_effect=run)
     monkeypatch.setattr(apm_smoke, "run", launch)
     monkeypatch.setattr(apm_smoke, "_delivered", lambda *_args, **_kwargs: True)
-    (tmp_path / "apm.lock.yaml").write_text("fixture", encoding="utf-8")
     assert apm_smoke._install_and_audit(
         tmp_path,
         apm="apm",
@@ -395,7 +412,22 @@ def test_smoke_policy_and_audit_share_the_install_deadline(
         session_skills=("kit-example",),
         timeout_seconds=7,
     )
-    assert len(launch.call_args_list) == 6
+    assert [call.args[0][1] for call in launch.call_args_list] == [
+        "policy",
+        "lock",
+        "install",
+        "compile",
+        "compile",
+        "policy",
+        "audit",
+    ]
+    assert launch.call_args_list[1].args[0] == [
+        "apm",
+        "lock",
+        "--target",
+        "copilot,claude",
+    ]
+    assert all(call.kwargs["cwd"] == tmp_path for call in launch.call_args_list)
     assert all(call.kwargs["timeout_seconds"] == 7 for call in launch.call_args_list)
     assert launch.call_args.args[0] == [
         "apm",
@@ -791,6 +823,7 @@ def test_native_smoke_uses_unchanged_profile_dependencies_with_local_replacement
         "require_explicit_includes": True,
         "scripts": "deny",
     }
+    assert policy["security"]["integrity"]["require_hashes"] is True
 
 
 @pytest.mark.parametrize("tamper_lock", [False, True])
@@ -799,18 +832,22 @@ def test_native_smoke_audits_install_and_frozen_replay(
 ) -> None:
     commands: list[list[str]] = []
     expected = {".claude/agents/kit-debug.md": b"canonical metadata and body"}
+    lock = tmp_path / "apm.lock.yaml"
 
     def run(command: list[str], *, cwd: Path, **_kwargs: object) -> None:
         commands.append(command)
         assert cwd == tmp_path
+        if command[1] == "lock":
+            assert not lock.exists()
+            lock.write_bytes(b"lock")
         if command[1] == "install":
+            assert lock.is_file()
             for name, content in expected.items():
                 target = cwd / name
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(content)
-            (cwd / "apm.lock.yaml").write_bytes(
-                b"changed" if tamper_lock and "--frozen" in command else b"lock"
-            )
+            if tamper_lock and "--frozen" in command:
+                lock.write_bytes(b"changed")
 
     assert (
         apm_native_smoke._exercise(
@@ -826,11 +863,22 @@ def test_native_smoke_audits_install_and_frozen_replay(
     )
     assert [command[1] for command in commands] == [
         "policy",
+        "lock",
         "install",
         "compile",
         "audit",
         "install",
         "audit",
+    ]
+    assert commands[1] == ["released-apm", "lock", "--target", "claude"]
+    assert commands[2] == [
+        "released-apm",
+        "install",
+        "--target",
+        "claude",
+        "--no-trust-bin",
+        "--policy",
+        "./apm-policy.yml",
     ]
     assert commands[-2] == [
         "released-apm",

@@ -81,9 +81,9 @@ observations or a calibration set. Send only `input` to the router. Keep
 
 | Report separately | Calculation or check |
 | --- | --- |
-| Routing errors | Confusion counts by expected vs actual label, before and after thresholding; report invalid outputs separately |
+| Routing errors | Confusion counts by expected vs actual label, before and after applying the threshold; report invalid outputs separately |
 | Missed review | Automated executions on required-review cases / required-review cases |
-| Unnecessary review | Escalations on automatable cases / automatable cases; also report overall review rate |
+| Unnecessary review | Escalations on cases eligible for automation / cases eligible for automation; also report overall review rate |
 | Task and tool errors | Check the answer or required stop independently of the label. Count wrong, repeated or unauthorized calls and incomplete joins. |
 | Cost per success | Total priced usage across routing, generation, tools, workers, synthesis and failed attempts / successful tasks |
 | Latency and load | End-to-end p50/p95, calls and tokens per case, including both parallel branches |

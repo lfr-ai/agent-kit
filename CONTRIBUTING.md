@@ -20,7 +20,8 @@ Generated projections and lockfiles are changed through their owning tools.
 - Write [Conventional Commits](https://www.conventionalcommits.org/); `task pr`
   prompts for one without `--message`, and the `commit-msg` hook runs `cz check`.
 - After cloning, run `task bootstrap` ([what it does](PROJECT.md#commands));
-  `uv run --locked --no-sync pre-commit run --all-files` checks every file. Install uv, Bun, Node.js and Docker before running all hooks.
+  `uv run --locked --no-sync pre-commit run --all-files` checks every file.
+  Install uv, Bun, Node.js and Docker before running all hooks.
   Alternatively, open the repository in the dev container; see
   [dev container](docs/editor.md#dev-container).
   See [developer tooling](docs/devtools.md) for checks and prerequisites.

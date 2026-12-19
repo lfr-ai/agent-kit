@@ -47,7 +47,9 @@ tasks:
       - uv run --locked --no-sync pytest -n auto {{.CLI_ARGS}}
 
   check:
-    desc: Inner loop (writes files) - fix lint and format, then types, imports, and fast unit and property tests; guards/integration are excluded by default, extra paths after -- opt in (e.g. tests/guards/test_x.py)
+    desc: >-
+      Inner loop (writes files) - fix lint and format, then types, imports, and fast unit and property tests;
+      guards/integration are excluded by default, extra paths after -- opt in (e.g. tests/guards/test_x.py)
     cmds:
       - uv run --locked --no-sync ruff check --fix
       - uv run --locked --no-sync ruff format
@@ -102,7 +104,9 @@ tasks:
       - gh release edit {{.TAG | shellQuote}} --repo lfr-ai/agent-kit --draft=false
 
   pr:
-    desc: 'Resumable delivery - commit staged changes only, push, open, watch, repair, squash-merge, back to base (operator; -- -m "fix(x): ..." --merge). Read-only: -- status'
+    desc: >-
+      Resumable delivery - commit staged changes only, push, open, watch, repair, squash-merge,
+      back to base (operator; -- -m "fix(x): ..." --merge). Read-only: -- status
     interactive: true
     cmds:
       - uv run --locked --no-sync python {{.PR_DELIVERY}} {{.CLI_ARGS}}

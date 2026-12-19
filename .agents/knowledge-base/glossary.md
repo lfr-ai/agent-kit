@@ -99,7 +99,8 @@ adapters, layered core) are defined in [architecture](architecture.md).
   scripts, plus Python syntax checks. Structural depth, not semantic completeness.
 - **Guard**: [verify_agent_config.py](../guard/verify_agent_config.py): a facade that runs
   the canonical gates through `scripts/verify.py`; not a separate engine.
-- **Source archive**: `scripts/build_capabilities.py` output (built by `task release:build`): a deterministic ZIP of a composed package
+- **Source archive**: `scripts/build_capabilities.py` output (built by `task release:build`):
+  a deterministic ZIP of a composed package
   and its provenance. Not a native plugin or dependency-resolved bundle.
 
 ## Ownership

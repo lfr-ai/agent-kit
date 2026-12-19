@@ -60,7 +60,7 @@ inventory before upload.
   are vendor guidance: checkpoint one verifiable milestone, resume against
   the actual workspace, and grade the resulting state over repeated trials.
   Report success at least once (`pass@k`) separately from success every
-  time (`pass^k`). [METR's study](https://arxiv.org/abs/2503.14499) and
+  time (`pass^k`). The [study of task length](https://arxiv.org/abs/2503.14499) and
   [time horizons](https://metr.org/time-horizons/) use human task duration
   as a difficulty measure, not a promised autonomous runtime or a worker timeout.
 - [LangGraph checkpoints](https://docs.langchain.com/oss/python/langgraph/checkpointers.md)

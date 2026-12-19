@@ -1,6 +1,7 @@
 """Exercise Copier's APM onboarding foundation without installing capabilities."""
 
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -353,9 +354,12 @@ def test_starter_task_commands_parse_without_installing(
         for path in destination.rglob("*")
         if path.is_file()
     }
+    # The default target launches another Task process, so pass NO_COLOR by environment.
+    task_env = os.environ | {"NO_COLOR": "1"}
     listing = subprocess.run(  # noqa: S603 - resolved Task; no target means default
         [executable],
         cwd=destination,
+        env=task_env,
         capture_output=True,
         text=True,
         check=False,
@@ -376,6 +380,7 @@ def test_starter_task_commands_parse_without_installing(
         result = subprocess.run(  # noqa: S603 - resolved Task; fixed dry-run arguments
             [executable, "--dry", task],
             cwd=destination,
+            env=task_env,
             capture_output=True,
             text=True,
             check=False,
@@ -388,6 +393,7 @@ def test_starter_task_commands_parse_without_installing(
     status = subprocess.run(  # noqa: S603 - resolved Task; fixed dry-run arguments
         [executable, "--dry", "pr", "--", "status"],
         cwd=destination,
+        env=task_env,
         capture_output=True,
         text=True,
         check=False,

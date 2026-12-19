@@ -28,6 +28,7 @@ _CONTRACTS = (
             "APPROVAL_REQUIRED": "approval_required",
             "NOT_FOUND": "not_found",
             "UNAVAILABLE": "unavailable",
+            "OUTPUT_TOO_LARGE": "output_too_large",
         },
     ),
     (

@@ -118,7 +118,8 @@ def test_policy_restricts_transport_and_transitive_trust() -> None:
 
     assert warnings == []
     assert runtime.enforcement == "block"
-    assert runtime.mcp.trust_transitive is False
+    # APM 0.39 represents an unset value as None and evaluates it as false.
+    assert not runtime.mcp.trust_transitive
     assert mcp["self_defined"] == "allow"
     assert mcp["transport"] == {"allow": ["http", "stdio"]}
 

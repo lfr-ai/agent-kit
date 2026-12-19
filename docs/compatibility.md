@@ -44,8 +44,8 @@ configuration.
 ### Smoke process boundaries
 
 `task apm:smoke` gives each APM command a 120-second deadline, including
-policy status, compilation, audit and frozen replay. Override it explicitly
-with `-- --timeout-seconds N` (positive integer). Commands announce their
+policy status, lock generation, compilation, audit and frozen replay. Override it
+explicitly with `-- --timeout-seconds N` (positive integer). Commands announce their
 deadline and elapsed time; vendor stdout/stderr stream directly instead of
 remaining hidden in captured pipes. Standard input is closed.
 Timeouts and interrupts terminate the command's process tree, not just the
@@ -58,6 +58,15 @@ checkout's remote: otherwise APM's automatic organization-policy discovery can
 probe `gh auth token` and remote policy repositories even for a dependency-free
 fixture. Explicit local policy status and audit checks remain mandatory;
 no policy, integrity, trust or provenance check is disabled.
+
+Both the composed-source and native fixtures run `apm lock --target` with
+the selected targets before the first install. This creates a fixture-specific
+lock without deploying files. APM 0.39.4's lock command does not accept
+`--policy`; both the initial install and frozen replay still explicitly select
+`./apm-policy.yml` with `security.integrity.require_hashes: true`.
+The native fixture's local replacements cover the current shared profile.
+If that profile gains a dependency, update the replacements alongside it;
+otherwise lock generation may attempt to resolve the new dependency remotely.
 
 `task apm:smoke` first tests native profile dependency resolution, then the
 composed source selections. `task apm:smoke -- --native` runs only the bounded

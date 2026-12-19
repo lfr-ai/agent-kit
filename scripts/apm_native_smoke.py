@@ -168,6 +168,8 @@ def _exercise(
     )
     selected = ",".join(targets)
     options = ("--target", selected, "--no-trust-bin", "--policy", "./apm-policy.yml")
+    # Use APM's non-deploying bootstrap for the relocated dependency closure.
+    command("lock", "--target", selected)
     command("install", *options)
     for target in targets:
         command("compile", "--target", target)
