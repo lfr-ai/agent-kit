@@ -392,6 +392,7 @@ def test_source_smoke_bootstraps_lock_before_strict_install(
             assert command == [
                 "apm",
                 "install",
+                "--no-frozen",
                 "--target",
                 "copilot,claude",
                 "--no-trust-bin",
@@ -874,6 +875,7 @@ def test_native_smoke_audits_install_and_frozen_replay(
     assert commands[2] == [
         "released-apm",
         "install",
+        "--no-frozen",
         "--target",
         "claude",
         "--no-trust-bin",

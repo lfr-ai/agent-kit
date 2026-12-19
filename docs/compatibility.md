@@ -64,6 +64,9 @@ the selected targets before the first install. This creates a fixture-specific
 lock without deploying files. APM 0.39.4's lock command does not accept
 `--policy`; both the initial install and frozen replay still explicitly select
 `./apm-policy.yml` with `security.integrity.require_hashes: true`.
+The initial install passes `--no-frozen`: the generated lock omits MCP server
+state, and APM installs as `--frozen` whenever `CI` is set and a lock exists.
+The later replay remains explicitly `--frozen`.
 The native fixture's local replacements cover the current shared profile.
 If that profile gains a dependency, update the replacements alongside it;
 otherwise lock generation may attempt to resolve the new dependency remotely.

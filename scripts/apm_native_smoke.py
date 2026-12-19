@@ -169,8 +169,9 @@ def _exercise(
     selected = ",".join(targets)
     options = ("--target", selected, "--no-trust-bin", "--policy", "./apm-policy.yml")
     # Use APM's non-deploying bootstrap for the relocated dependency closure.
+    # The lock omits MCP state, and CI=true would otherwise make install frozen.
     command("lock", "--target", selected)
-    command("install", *options)
+    command("install", "--no-frozen", *options)
     for target in targets:
         command("compile", "--target", target)
     if not _check_delivery(consumer, expected):

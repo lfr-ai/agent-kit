@@ -449,6 +449,7 @@ def _install_and_audit(
         timeout_seconds=timeout_seconds,
     )
     # APM 0.39.4 requires a lock before the first hash-enforcing install.
+    # The lock omits MCP state, and CI=true would otherwise make install frozen.
     run(
         [apm, "lock", "--target", _RUNTIMES],
         cwd=package,
@@ -459,6 +460,7 @@ def _install_and_audit(
         [
             apm,
             "install",
+            "--no-frozen",
             "--target",
             _RUNTIMES,
             "--no-trust-bin",
